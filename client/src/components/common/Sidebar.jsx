@@ -2,23 +2,75 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
+  PackageCheck,
+  ClipboardList,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Boxes,
   FileSpreadsheet,
+  Users,
   Settings,
+  History,
+  FileCheck2,
   X,
   Layers,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import VisteonLogo from './VisteonLogo';
 
-export default function Sidebar({ isOpen, onClose }) {
-  const navItems = [
+const NAV_BY_ROLE = {
+  ADMIN: [
     { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+    { name: 'Availability Checker', path: '/availability', icon: PackageCheck },
+    { name: 'Request Window', path: '/requests', icon: ClipboardList },
     { name: 'Inward', path: '/inward', icon: ArrowDownToLine, badge: 'Stock In' },
     { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
+    { name: 'Inventory', path: '/inventory', icon: Boxes },
+    { name: 'Issue History', path: '/issue-history', icon: History },
     { name: 'Reports', path: '/reports', icon: FileSpreadsheet },
+    { name: 'User Management', path: '/users', icon: Users },
     { name: 'Settings', path: '/settings', icon: Settings },
-  ];
+  ],
+  FLA: [
+    { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+    { name: 'Availability Checker', path: '/availability', icon: PackageCheck },
+    { name: 'Request Window', path: '/requests', icon: ClipboardList },
+    { name: 'Inward', path: '/inward', icon: ArrowDownToLine, badge: 'Stock In' },
+    { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
+    { name: 'Inventory', path: '/inventory', icon: Boxes },
+    { name: 'Issue History', path: '/issue-history', icon: History },
+    { name: 'My Transactions', path: '/my-transactions', icon: History },
+  ],
+  WIP_PROTO: [
+    { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+    { name: 'Availability Checker', path: '/availability', icon: PackageCheck },
+    { name: 'Request Window', path: '/requests', icon: ClipboardList },
+    { name: 'My Requests', path: '/my-requests', icon: FileCheck2 },
+    { name: 'My Inventory', path: '/my-inventory', icon: Boxes },
+    { name: 'Issue History', path: '/issue-history', icon: History },
+  ],
+  WIP_VIPRA: [
+    { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+    { name: 'Availability Checker', path: '/availability', icon: PackageCheck },
+    { name: 'Request Window', path: '/requests', icon: ClipboardList },
+    { name: 'My Requests', path: '/my-requests', icon: FileCheck2 },
+    { name: 'My Inventory', path: '/my-inventory', icon: Boxes },
+    { name: 'Issue History', path: '/issue-history', icon: History },
+  ],
+  WIP_WARRANTY: [
+    { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+    { name: 'Availability Checker', path: '/availability', icon: PackageCheck },
+    { name: 'Request Window', path: '/requests', icon: ClipboardList },
+    { name: 'My Requests', path: '/my-requests', icon: FileCheck2 },
+    { name: 'My Inventory', path: '/my-inventory', icon: Boxes },
+    { name: 'Issue History', path: '/issue-history', icon: History },
+  ],
+};
+
+export default function Sidebar({ isOpen, onClose }) {
+  const { user } = useAuth();
+  const role = user?.role;
+  const navItems = NAV_BY_ROLE[role] || NAV_BY_ROLE.WIP_PROTO;
 
   return (
     <>
@@ -47,10 +99,10 @@ export default function Sidebar({ isOpen, onClose }) {
           </button>
         </div>
 
-        {/* System Program context badge */}
+        {/* Team Context Badge */}
         <div className="px-5 py-3 border-b border-gray-800/80 bg-[#171B20]/30">
           <div className="flex items-center justify-between text-[11px] text-gray-400 font-semibold tracking-wider uppercase">
-            <span>Proto Lab - Menu</span>
+            <span>{user?.team || role || 'Proto Lab'}</span>
             <span className="flex items-center text-emerald-400 font-normal">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1 animate-pulse"></span>
               Live Sync
@@ -114,7 +166,7 @@ export default function Sidebar({ isOpen, onClose }) {
             <span className="font-semibold text-gray-300">VISTEON Proto lab</span>
           </div>
           <p className="text-[11px] text-gray-500 leading-tight">
-            Inventory & Traceability Platform v2.6
+            Team Inventory &amp; Request Platform
           </p>
         </div>
       </aside>

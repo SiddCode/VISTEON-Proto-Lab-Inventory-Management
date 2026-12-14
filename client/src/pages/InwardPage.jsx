@@ -654,6 +654,10 @@ export default function InwardPage() {
         isOpen={createModalOpen}
         onClose={() => setCreateModalOpen(false)}
         onSuccess={() => fetchInventory()}
+        onPrintBarcode={(item) => {
+          setBarcodePart(item);
+          setBarcodeModalOpen(true);
+        }}
       />
 
       <ImportPartsModal

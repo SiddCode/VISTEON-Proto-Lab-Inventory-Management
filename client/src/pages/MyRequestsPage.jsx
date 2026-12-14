@@ -1,0 +1,285 @@
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { requestService } from '../services/requestService';
+import { useAuth } from '../context/AuthContext';
+import { useNotification } from '../context/NotificationContext';
+import { RequestStatusBadge, TeamBadge } from '../components/common/Badge';
+import Pagination from '../components/common/Pagination';
+import EmptyState from '../components/common/EmptyState';
+import { SkeletonRow } from '../components/common/LoadingSpinner';
+import RequestDetailsModal from '../components/requests/RequestDetailsModal';
+import {
+  FileCheck2,
+  RefreshCw,
+  Search,
+  Eye,
+  Ban,
+  PackageCheck,
+  Layers,
+} from 'lucide-react';
+
+export default function MyRequestsPage() {
+  const { user } = useAuth();
+  const { notifySuccess, notifyError } = useNotification();
+  const navigate = useNavigate();
+
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+  const [selectedRequest, setSelectedRequest] = useState(null);
+
+  const fetchMyRequests = async () => {
+    setLoading(true);
+    try {
+      const params = {
+        page: currentPage,
+        limit: 15,
+        status: statusFilter,
+      };
+      if (searchQuery.trim()) params.q = searchQuery.trim();
+      const res = await requestService.getRequests(params);
+      if (res.success) {
+        setRequests(res.requests || []);
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+      }
+    } catch (err) {
+      console.error('Failed to fetch team requests:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMyRequests();
+  }, [currentPage, statusFilter]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setCurrentPage(1);
+      fetchMyRequests();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const handleCancelPending = async (reqItem) => {
+    try {
+      const res = await requestService.cancelRequest(reqItem._id);
+      if (res.success) {
+        notifySuccess(res.message);
+        fetchMyRequests();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Unable to cancel request.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-xs">
+        <div>
+          <div className="flex items-center gap-2">
+            <FileCheck2 className="w-6 h-6 text-[#F58220]" />
+            <h2 className="text-xl sm:text-2xl font-black text-[#20252B] tracking-tight">
+              My Requests
+            </h2>
+            <TeamBadge team={user?.team || user?.role} />
+          </div>
+          <p className="text-xs text-gray-500 mt-1">
+            Track status, issued quantities, FLA remarks, and rejection details for your team&apos;s component requests
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={fetchMyRequests}
+            className="p-2 text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 rounded-xl border border-gray-200"
+            title="Refresh"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            onClick={() => navigate('/availability')}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-xl shadow-xs"
+          >
+            <PackageCheck className="w-4 h-4" />
+            New Component Request
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="sm:col-span-2 relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by Request ID, Part Number, MPN..."
+            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setCurrentPage(1);
+          }}
+          className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
+        >
+          <option value="ALL">All Statuses</option>
+          <option value="PENDING">Pending</option>
+          <option value="ACCEPTED">Accepted</option>
+          <option value="PARTIALLY_ISSUED">Partially Issued</option>
+          <option value="ISSUED">Issued</option>
+          <option value="REJECTED">Rejected</option>
+          <option value="CANCELLED">Cancelled</option>
+        </select>
+      </div>
+
+      {/* My Requests Table */}
+      <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs whitespace-nowrap">
+            <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
+              <tr>
+                <th className="py-3 px-3">Request ID</th>
+                <th className="py-3 px-3">Request Date</th>
+                <th className="py-3 px-3">Components / Part Numbers</th>
+                <th className="py-3 px-3 text-right">Req Qty</th>
+                <th className="py-3 px-3 text-right">Approved Qty</th>
+                <th className="py-3 px-3 text-right">Issued Qty</th>
+                <th className="py-3 px-3 text-center">Overall Status</th>
+                <th className="py-3 px-3">Rejected Items / Reason</th>
+                <th className="py-3 px-3 text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {loading ? (
+                Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} cols={9} />)
+              ) : requests.length === 0 ? (
+                <tr>
+                  <td colSpan={9}>
+                    <EmptyState
+                      title="No Requests Submitted Yet"
+                      description="Browse Availability Checker to add components to your request cart and submit to FLA."
+                    />
+                  </td>
+                </tr>
+              ) : (
+                requests.map((r) => {
+                  const lineItems = r.items && r.items.length > 0 ? r.items : [];
+                  const rejectedLines = lineItems.filter((it) => it.status === 'REJECTED');
+                  const rejectionSummary =
+                    rejectedLines.length > 0
+                      ? rejectedLines
+                          .map((it) => `${it.partNumber}: ${it.rejectionReason || 'Rejected'}`)
+                          .join(' | ')
+                      : r.rejectionReason || '';
+
+                  return (
+                    <tr key={r._id} className="hover:bg-gray-50/70 transition-colors">
+                      <td className="py-3 px-3">
+                        <div className="font-mono font-bold text-[#F58220]">{r.requestId}</div>
+                        {lineItems.length > 1 && (
+                          <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200 text-[10px] font-bold">
+                            <Layers className="w-2.5 h-2.5" />
+                            {lineItems.length} Components
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-gray-600">{new Date(r.requestedAt).toLocaleDateString()}</td>
+                      <td className="py-3 px-3 max-w-[260px]">
+                        {lineItems.length > 1 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {lineItems.map((it) => (
+                              <span
+                                key={it._id}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-[#20252B] font-semibold text-[10px] border border-gray-200"
+                              >
+                                {it.partNumber}
+                                <span className="text-gray-500 font-mono">×{it.requestedQuantity}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="font-bold text-[#20252B]">{r.partNumber}</div>
+                            <div className="font-mono text-[10px] text-gray-500">{r.mpn}</div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-[#20252B]">{r.requestedQuantity}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-blue-700">{r.acceptedQuantity || 0}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">{r.issuedQuantity || 0}</td>
+                      <td className="py-3 px-3 text-center">
+                        <RequestStatusBadge status={r.status} />
+                      </td>
+                      <td className="py-3 px-3 max-w-[220px] truncate text-rose-700 font-medium" title={rejectionSummary || r.flaRemarks}>
+                        {rejectionSummary ? (
+                          rejectionSummary
+                        ) : r.flaRemarks ? (
+                          <span className="text-gray-600 font-normal">{r.flaRemarks}</span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedRequest(r);
+                              setDetailsModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-gray-700 hover:text-[#20252B] bg-gray-100 hover:bg-gray-200 rounded-lg text-[11px] font-semibold"
+                            title="View Line Items & Request Details"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Details
+                          </button>
+                          {r.status === 'PENDING' && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelPending(r)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-700 hover:bg-rose-50 hover:text-rose-700 border border-gray-200"
+                            >
+                              <Ban className="w-3 h-3" />
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          currentPage={pagination.currentPage || currentPage}
+          totalPages={pagination.totalPages}
+          totalItems={pagination.totalItems}
+          limit={pagination.limit}
+          onPageChange={(page) => setCurrentPage(page)}
+        />
+      </div>
+
+      <RequestDetailsModal
+        isOpen={detailsModalOpen}
+        onClose={() => {
+          setDetailsModalOpen(false);
+          setSelectedRequest(null);
+        }}
+        request={selectedRequest}
+      />
+    </div>
+  );
+}

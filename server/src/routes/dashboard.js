@@ -4,9 +4,10 @@ const {
   getDashboardSummary,
   getRecentTransactions,
 } = require('../controllers/dashboardController');
-const { protect } = require('../middleware/auth');
+const { protect, authorize } = require('../middleware/auth');
+const { USER_ROLES } = require('../config/constants');
 
-router.get('/summary', protect, getDashboardSummary);
-router.get('/recent-transactions', protect, getRecentTransactions);
+router.get('/summary', protect, authorize(...USER_ROLES), getDashboardSummary);
+router.get('/recent-transactions', protect, authorize('ADMIN', 'FLA'), getRecentTransactions);
 
 module.exports = router;

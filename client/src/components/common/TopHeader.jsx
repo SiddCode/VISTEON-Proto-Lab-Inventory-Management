@@ -25,9 +25,16 @@ export default function TopHeader({ onToggleSidebar }) {
   const getPageTitle = () => {
     const path = location.pathname;
     if (path.includes('/dashboard')) return 'Dashboard Overview';
+    if (path.includes('/availability')) return 'Component Availability Checker';
+    if (path.includes('/requests')) return 'Request Window';
+    if (path.includes('/my-requests')) return 'My Team Requests';
+    if (path.includes('/my-inventory')) return 'My Team Inventory';
     if (path.includes('/inward')) return 'Component Inward & Registration';
     if (path.includes('/outward')) return 'Stock Outward & Dispatch';
+    if (path.includes('/inventory')) return 'Master Inventory Catalog';
+    if (path.includes('/my-transactions')) return 'Inward & Outward Transactions';
     if (path.includes('/reports')) return 'Outward Transaction Reports';
+    if (path.includes('/users')) return 'Team User Management';
     if (path.includes('/settings')) return 'System Settings';
     return 'Inventory Management';
   };
@@ -45,8 +52,8 @@ export default function TopHeader({ onToggleSidebar }) {
   const handleGlobalSearch = (e) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
-    // Route global search to Inward or Reports depending on preference
-    navigate(`/inward?q=${encodeURIComponent(searchQuery.trim())}`);
+    // Route global search to Availability Checker (accessible by all 5 accounts)
+    navigate(`/availability?q=${encodeURIComponent(searchQuery.trim())}`);
   };
 
   return (
@@ -122,7 +129,7 @@ export default function TopHeader({ onToggleSidebar }) {
               </div>
               <div className="text-[10px] text-gray-500 font-semibold tracking-wide flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                {user?.role || 'OPERATOR'}
+                {user?.team || user?.role}
               </div>
             </div>
             <ChevronDown className="w-4 h-4 text-gray-400 hidden sm:block" />
@@ -135,20 +142,22 @@ export default function TopHeader({ onToggleSidebar }) {
                 <p className="text-sm font-bold text-[#20252B] truncate">{user?.email}</p>
                 <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                   <ShieldCheck className="w-3 h-3" />
-                  {user?.role} Access
+                  {user?.team || user?.role} Team
                 </span>
               </div>
 
-              <button
-                onClick={() => {
-                  setDropdownOpen(false);
-                  navigate('/settings');
-                }}
-                className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-              >
-                <User className="w-4 h-4 text-gray-500" />
-                Profile & Settings
-              </button>
+              {user?.role === 'ADMIN' && (
+                <button
+                  onClick={() => {
+                    setDropdownOpen(false);
+                    navigate('/settings');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+                >
+                  <User className="w-4 h-4 text-gray-500" />
+                  Profile &amp; Settings
+                </button>
+              )}
 
               <div className="border-t border-gray-100 my-1"></div>
 

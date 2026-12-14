@@ -1,0 +1,1301 @@
+const ComponentRequest = require('../models/ComponentRequest');
+const InventoryRecord = require('../models/InventoryRecord');
+const {
+  WIP_ROLES,
+  WIP_TEAMS,
+  ROLE_TO_TEAM,
+  REQUEST_STATUSES,
+} = require('../config/constants');
+const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
+
+const generateRequestId = () => {
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const ts = Date.now().toString().slice(-5);
+  const rand = Math.floor(100 + Math.random() * 900);
+  return `REQ-${yy}${mm}${dd}-${ts}-${rand}`;
+};
+
+/**
+ * Ensures any legacy single-item request created before the parent+items schema
+ * has its equivalent single line item in `requestDoc.items`.
+ */
+const ensureItemsInitialized = async (requestDoc, saveIfChanged = false) => {
+  if (!requestDoc) return requestDoc;
+  if ((!requestDoc.items || requestDoc.items.length === 0) && requestDoc.inventoryRecord) {
+    requestDoc.items = [
+      {
+        inventoryRecord: requestDoc.inventoryRecord,
+        partNumber: requestDoc.partNumber || 'UNKNOWN',
+        mpn: requestDoc.mpn || 'N/A',
+        trackingId: requestDoc.trackingId || 'N/A',
+        barcode: requestDoc.barcode || '',
+        program: requestDoc.program || 'N/A',
+        rack: requestDoc.rack || '',
+        bin: requestDoc.bin || '',
+        storageBox: requestDoc.storageBox || '',
+        requestedQuantity: requestDoc.requestedQuantity || 1,
+        acceptedQuantity: requestDoc.acceptedQuantity || 0,
+        issuedQuantity: requestDoc.issuedQuantity || 0,
+        status: requestDoc.status || REQUEST_STATUSES.PENDING,
+        rejectionReason: requestDoc.rejectionReason || '',
+        flaRemarks: requestDoc.flaRemarks || '',
+        reviewedBy: requestDoc.reviewedBy || null,
+        reviewedByName: requestDoc.reviewedByName || '',
+        reviewedAt: requestDoc.reviewedAt || null,
+        issuedBy: requestDoc.issuedBy || null,
+        issuedByName: requestDoc.issuedByName || '',
+        issuedAt: requestDoc.issuedAt || null,
+        issueHistory: requestDoc.issueHistory || [],
+      },
+    ];
+    requestDoc.itemCount = 1;
+    if (saveIfChanged && typeof requestDoc.save === 'function') {
+      await requestDoc.save();
+    }
+  }
+  return requestDoc;
+};
+
+/**
+ * Recomputes parent ComponentRequest aggregate quantities and overall status
+ * deterministically from all child items[].
+ */
+const recomputeParentFromItems = (requestDoc) => {
+  const items = requestDoc.items || [];
+  if (items.length === 0) return requestDoc;
+
+  let reqSum = 0;
+  let accSum = 0;
+  let issSum = 0;
+
+  let hasPending = false;
+  let hasAccepted = false;
+  let hasPartial = false;
+  let hasIssued = false;
+  let hasRejected = false;
+  let hasCancelled = false;
+
+  for (const item of items) {
+    reqSum += item.requestedQuantity || 0;
+    accSum += item.acceptedQuantity || 0;
+    issSum += item.issuedQuantity || 0;
+
+    switch (item.status) {
+      case REQUEST_STATUSES.PENDING:
+        hasPending = true;
+        break;
+      case REQUEST_STATUSES.ACCEPTED:
+        hasAccepted = true;
+        break;
+      case REQUEST_STATUSES.PARTIALLY_ISSUED:
+        hasPartial = true;
+        break;
+      case REQUEST_STATUSES.ISSUED:
+        hasIssued = true;
+        break;
+      case REQUEST_STATUSES.REJECTED:
+        hasRejected = true;
+        break;
+      case REQUEST_STATUSES.CANCELLED:
+        hasCancelled = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  requestDoc.itemCount = items.length;
+  requestDoc.requestedQuantity = reqSum;
+  requestDoc.acceptedQuantity = accSum;
+  requestDoc.issuedQuantity = issSum;
+
+  if (hasPartial || (hasIssued && (hasPending || hasAccepted))) {
+    requestDoc.status = REQUEST_STATUSES.PARTIALLY_ISSUED;
+  } else if (hasIssued) {
+    requestDoc.status = REQUEST_STATUSES.ISSUED;
+  } else if (hasAccepted) {
+    requestDoc.status = REQUEST_STATUSES.ACCEPTED;
+  } else if (hasPending) {
+    requestDoc.status = REQUEST_STATUSES.PENDING;
+  } else if (hasRejected) {
+    requestDoc.status = REQUEST_STATUSES.REJECTED;
+  } else if (hasCancelled) {
+    requestDoc.status = REQUEST_STATUSES.CANCELLED;
+  }
+
+  return requestDoc;
+};
+
+const populateRequestQuery = (query) =>
+  query
+    .populate('inventoryRecord', 'partNumber mpn trackingId barcode program availableQuantity minStockThreshold rack bin storageBox trackingMode')
+    .populate('items.inventoryRecord', 'partNumber mpn trackingId barcode program availableQuantity minStockThreshold rack bin storageBox trackingMode')
+    .populate('requestedBy', 'name email team')
+    .populate('reviewedBy', 'name email team')
+    .populate('issuedBy', 'name email team');
+
+/**
+ * Shared validation + creation for single or multi-item (bulk) requests.
+ * Requesting team is ALWAYS derived from authenticated user token, never body.
+ */
+const submitValidatedRequest = async ({
+  req,
+  rawItems,
+  requiredDate,
+  purpose,
+  isBulkFlag,
+  requestSource = 'MANUAL',
+  uploadedFilename = '',
+}) => {
+  const authenticatedTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+  if (!WIP_ROLES.includes(req.user.role) || !WIP_TEAMS.includes(authenticatedTeam)) {
+    const err = new Error('Only WIP teams (WIP PROTO, WIP VIPRA, WIP WARRANTY) can submit component requests.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // Never allow frontend to spoof another requesting team
+  if (req.body.requestingTeam && req.body.requestingTeam.trim().toUpperCase() !== authenticatedTeam) {
+    const err = new Error(`Team identity mismatch. You can only submit requests on behalf of ${authenticatedTeam}.`);
+    err.statusCode = 403;
+    throw err;
+  }
+
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    const err = new Error('At least one component item with a positive quantity is required.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (!requiredDate) {
+    const err = new Error('Required Date is mandatory.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const parsedDate = new Date(requiredDate);
+  if (isNaN(parsedDate.getTime())) {
+    const err = new Error('Please provide a valid Required Date.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Validate item structure & reject duplicate component IDs in the same request
+  const seenIds = new Set();
+  const normalizedInputs = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const entry = rawItems[i] || {};
+    const recordId = entry.inventoryRecordId || entry.inventoryRecord;
+    const qty = Number(entry.requestedQuantity);
+
+    if (!recordId) {
+      const err = new Error(`Item #${i + 1}: inventoryRecordId is required.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const idStr = String(recordId);
+    if (seenIds.has(idStr)) {
+      const err = new Error('Duplicate components in the same request are not allowed; combine quantities in your cart.');
+      err.statusCode = 400;
+      throw err;
+    }
+    seenIds.add(idStr);
+
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) {
+      const err = new Error(`Item #${i + 1}: Requested Quantity must be a positive whole number greater than zero.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    normalizedInputs.push({
+      inventoryRecordId: idStr,
+      requestedQuantity: qty,
+      purpose: entry.purpose ? String(entry.purpose).trim() : '',
+    });
+  }
+
+  // Query real-time MongoDB inventory records (never trust frontend stock numbers)
+  const dbRecords = await InventoryRecord.find({
+    _id: { $in: normalizedInputs.map((x) => x.inventoryRecordId) },
+    active: true,
+  });
+  const dbMap = new Map(dbRecords.map((rec) => [String(rec._id), rec]));
+
+  const itemErrors = [];
+  const builtItems = [];
+  let totalRequested = 0;
+
+  for (const input of normalizedInputs) {
+    const inv = dbMap.get(input.inventoryRecordId);
+    if (!inv) {
+      itemErrors.push({
+        inventoryRecordId: input.inventoryRecordId,
+        message: 'Selected component was not found in active FLA inventory.',
+      });
+      continue;
+    }
+
+    if (inv.availableQuantity <= 0) {
+      itemErrors.push({
+        inventoryRecordId: input.inventoryRecordId,
+        partNumber: inv.partNumber,
+        availableQuantity: 0,
+        message: `${inv.partNumber} (${inv.trackingId}) is currently Out of Stock.`,
+      });
+      continue;
+    }
+
+    if (input.requestedQuantity > inv.availableQuantity) {
+      itemErrors.push({
+        inventoryRecordId: input.inventoryRecordId,
+        partNumber: inv.partNumber,
+        availableQuantity: inv.availableQuantity,
+        requestedQuantity: input.requestedQuantity,
+        message: `${inv.partNumber}: requested ${input.requestedQuantity} exceeds available FLA stock (${inv.availableQuantity}).`,
+      });
+      continue;
+    }
+
+    const remainingAfter = inv.availableQuantity - input.requestedQuantity;
+    const minThresh = inv.minStockThreshold ?? 10;
+    const hasThreshWarn = remainingAfter <= minThresh;
+    const warnMsg = hasThreshWarn
+      ? `Warning: This request will reduce stock below the minimum stock threshold of ${minThresh} units. Remaining stock will be ${remainingAfter} units.`
+      : '';
+
+    totalRequested += input.requestedQuantity;
+    builtItems.push({
+      inventoryRecord: inv._id,
+      partNumber: inv.partNumber,
+      mpn: inv.mpn,
+      trackingId: inv.trackingId,
+      barcode: inv.barcode || '',
+      program: inv.program,
+      rack: inv.rack || '',
+      bin: inv.bin || '',
+      storageBox: inv.storageBox || `${inv.rack || ''} / ${inv.bin || ''}`,
+      requestedQuantity: input.requestedQuantity,
+      acceptedQuantity: 0,
+      issuedQuantity: 0,
+      flaAvailableAtRequest: inv.availableQuantity,
+      minThresholdAtRequest: minThresh,
+      remainingAfterRequest: remainingAfter,
+      thresholdWarning: hasThreshWarn,
+      thresholdWarningMessage: warnMsg,
+      purpose: input.purpose || '',
+      status: REQUEST_STATUSES.PENDING,
+    });
+  }
+
+  if (itemErrors.length > 0) {
+    const err = new Error(itemErrors[0].message);
+    err.statusCode = itemErrors.length === 1 && !dbMap.has(normalizedInputs[0].inventoryRecordId) ? 404 : 400;
+    err.availableQuantity = itemErrors[0].availableQuantity;
+    err.itemErrors = itemErrors;
+    throw err;
+  }
+
+  // Guard against accidental duplicate submissions within 5 seconds
+  const fiveSecondsAgo = new Date(Date.now() - 5000);
+  const signature = builtItems
+    .map((b) => `${String(b.inventoryRecord)}:${b.requestedQuantity}`)
+    .sort()
+    .join('|');
+
+  const recentPending = await ComponentRequest.find({
+    requestingTeam: authenticatedTeam,
+    status: REQUEST_STATUSES.PENDING,
+    requestedAt: { $gte: fiveSecondsAgo },
+  }).lean();
+
+  for (const cand of recentPending) {
+    const candSig =
+      cand.items && cand.items.length > 0
+        ? cand.items.map((b) => `${String(b.inventoryRecord)}:${b.requestedQuantity}`).sort().join('|')
+        : `${String(cand.inventoryRecord)}:${cand.requestedQuantity}`;
+    if (candSig === signature) {
+      const err = new Error(`Duplicate submission prevented. Request ${cand.requestId} was already submitted moments ago.`);
+      err.statusCode = 409;
+      err.request = cand;
+      throw err;
+    }
+  }
+
+  const uniquePrograms = Array.from(new Set(builtItems.map((b) => b.program)));
+  const isSingle = builtItems.length === 1 && !isBulkFlag;
+
+  const newRequest = await ComponentRequest.create({
+    requestId: generateRequestId(),
+    isBulk: isBulkFlag || builtItems.length > 1,
+    requestSource,
+    uploadedFilename: uploadedFilename ? String(uploadedFilename).trim() : '',
+    itemCount: builtItems.length,
+    items: builtItems,
+    inventoryRecord: builtItems.length === 1 ? builtItems[0].inventoryRecord : null,
+    partNumber:
+      builtItems.length === 1
+        ? builtItems[0].partNumber
+        : `${builtItems.slice(0, 2).map((b) => b.partNumber).join(', ')}${builtItems.length > 2 ? ` +${builtItems.length - 2} more` : ''}`,
+    mpn: builtItems.length === 1 ? builtItems[0].mpn : `BULK (${builtItems.length} ITEMS)`,
+    trackingId: builtItems.length === 1 ? builtItems[0].trackingId : `MULTI-${builtItems.length}`,
+    barcode: builtItems.length === 1 ? builtItems[0].barcode : '',
+    program: uniquePrograms.join(', '),
+    rack: builtItems.length === 1 ? builtItems[0].rack : '',
+    bin: builtItems.length === 1 ? builtItems[0].bin : '',
+    storageBox: builtItems.length === 1 ? builtItems[0].storageBox : 'MULTIPLE',
+    requestingTeam: authenticatedTeam,
+    requestedQuantity: totalRequested,
+    acceptedQuantity: 0,
+    issuedQuantity: 0,
+    requiredDate: parsedDate,
+    purpose: purpose ? String(purpose).trim() : '',
+    status: REQUEST_STATUSES.PENDING,
+    requestedBy: req.user._id,
+    requestedByName: req.user.name,
+    requestedAt: new Date(),
+  });
+
+  const populated = await populateRequestQuery(ComponentRequest.findById(newRequest._id));
+  return { newRequest: populated || newRequest, isSingle };
+};
+
+// @desc    Submit a single or multi-item component request (WIP teams only)
+// @route   POST /api/requests
+// @access  Private (WIP_PROTO, WIP_VIPRA, WIP_WARRANTY)
+const createRequest = async (req, res, next) => {
+  try {
+    const { inventoryRecordId, requestedQuantity, items, requiredDate, purpose } = req.body || {};
+
+    let rawItems = [];
+    let isBulkFlag = false;
+
+    if (Array.isArray(items)) {
+      rawItems = items;
+      isBulkFlag = true;
+    } else if (inventoryRecordId !== undefined || requestedQuantity !== undefined) {
+      if (!inventoryRecordId || requestedQuantity === undefined) {
+        return res.status(400).json({
+          success: false,
+          message: 'Component selection, Requested Quantity, and Required Date are mandatory.',
+        });
+      }
+      rawItems = [{ inventoryRecordId, requestedQuantity }];
+    }
+
+    const { newRequest } = await submitValidatedRequest({
+      req,
+      rawItems,
+      requiredDate,
+      purpose,
+      isBulkFlag,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Request ${newRequest.requestId} submitted to FLA successfully.`,
+      request: newRequest,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+        availableQuantity: err.availableQuantity,
+        itemErrors: err.itemErrors,
+        request: err.request,
+      });
+    }
+    next(err);
+  }
+};
+
+// @desc    Submit a bulk component request with multiple cart items (WIP teams only)
+// @route   POST /api/requests/bulk
+// @access  Private (WIP_PROTO, WIP_VIPRA, WIP_WARRANTY)
+const createBulkRequest = async (req, res, next) => {
+  try {
+    const { items, requiredDate, purpose } = req.body || {};
+
+    const { newRequest } = await submitValidatedRequest({
+      req,
+      rawItems: items,
+      requiredDate,
+      purpose,
+      isBulkFlag: true,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Bulk request ${newRequest.requestId} (${newRequest.itemCount} components, ${newRequest.requestedQuantity} total units) submitted to FLA successfully.`,
+      request: newRequest,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+        availableQuantity: err.availableQuantity,
+        itemErrors: err.itemErrors,
+        request: err.request,
+      });
+    }
+    next(err);
+  }
+};
+
+// @desc    List component requests (FLA/ADMIN see all; WIP sees only their own team's requests)
+// @route   GET /api/requests
+// @access  Private (All 5 accounts)
+const getRequests = async (req, res, next) => {
+  try {
+    const {
+      status = 'ALL',
+      team = 'ALL',
+      q = '',
+      page = 1,
+      limit = 15,
+    } = req.query;
+
+    const query = {};
+    const isWip = WIP_ROLES.includes(req.user.role);
+    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+
+    if (isWip) {
+      // Security enforcement: WIP teams can ONLY view their own team's requests
+      query.requestingTeam = userTeam;
+    } else if (team && team !== 'ALL') {
+      query.requestingTeam = team;
+    }
+
+    if (status && status !== 'ALL') {
+      query.status = status;
+    }
+
+    if (q && q.trim()) {
+      const searchRegex = new RegExp(q.trim(), 'i');
+      query.$or = [
+        { requestId: searchRegex },
+        { partNumber: searchRegex },
+        { mpn: searchRegex },
+        { trackingId: searchRegex },
+        { program: searchRegex },
+        { purpose: searchRegex },
+        { uploadedFilename: searchRegex },
+        { 'items.partNumber': searchRegex },
+        { 'items.mpn': searchRegex },
+        { 'items.trackingId': searchRegex },
+        { 'items.barcode': searchRegex },
+        { 'items.program': searchRegex },
+      ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
+    const skip = (pageNum - 1) * limitNum;
+
+    const baseScopeQuery = isWip ? { requestingTeam: userTeam } : {};
+
+    const [requestsRaw, totalItems, statusCountsAgg] = await Promise.all([
+      populateRequestQuery(
+        ComponentRequest.find(query)
+          .sort({ requestedAt: -1 })
+          .skip(skip)
+          .limit(limitNum)
+      ),
+      ComponentRequest.countDocuments(query),
+      ComponentRequest.aggregate([
+        { $match: baseScopeQuery },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const requests = [];
+    for (const r of requestsRaw) {
+      await ensureItemsInitialized(r, false);
+      requests.push(r);
+    }
+
+    const statusCounts = {
+      ALL: 0,
+      PENDING: 0,
+      ACCEPTED: 0,
+      REJECTED: 0,
+      PARTIALLY_ISSUED: 0,
+      ISSUED: 0,
+      CANCELLED: 0,
+    };
+    statusCountsAgg.forEach((entry) => {
+      if (statusCounts[entry._id] !== undefined) {
+        statusCounts[entry._id] = entry.count;
+      }
+      statusCounts.ALL += entry.count;
+    });
+
+    res.json({
+      success: true,
+      requests,
+      statusCounts,
+      pagination: {
+        totalItems,
+        totalPages: Math.ceil(totalItems / limitNum) || 1,
+        currentPage: pageNum,
+        limit: limitNum,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    View single request details (enforces team ownership for WIP)
+// @route   GET /api/requests/:id
+// @access  Private
+const getRequestById = async (req, res, next) => {
+  try {
+    const requestDoc = await populateRequestQuery(ComponentRequest.findById(req.params.id));
+
+    if (!requestDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component request not found.',
+      });
+    }
+
+    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+    if (WIP_ROLES.includes(req.user.role) && requestDoc.requestingTeam !== userTeam) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You are not authorized to view another team\'s requests.',
+      });
+    }
+
+    await ensureItemsInitialized(requestDoc, false);
+
+    res.json({
+      success: true,
+      request: requestDoc,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Accept all pending items OR apply granular item-level decisions (FLA / ADMIN only) — NEVER deducts stock!
+// @route   PATCH /api/requests/:id/accept
+// @access  Private (ADMIN, FLA)
+const acceptRequest = async (req, res, next) => {
+  try {
+    const requestDoc = await ComponentRequest.findById(req.params.id);
+    if (!requestDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component request not found.',
+      });
+    }
+
+    await ensureItemsInitialized(requestDoc, false);
+
+    const { acceptedQuantity, flaRemarks, items: itemDecisions } = req.body || {};
+    const now = new Date();
+
+    // Case 1: Granular per-item approval / rejection payload
+    if (Array.isArray(itemDecisions) && itemDecisions.length > 0) {
+      for (const decision of itemDecisions) {
+        const targetItem = requestDoc.items.id(decision.itemId);
+        if (!targetItem) {
+          return res.status(404).json({
+            success: false,
+            message: `Request item ${decision.itemId} not found in request ${requestDoc.requestId}.`,
+          });
+        }
+
+        const act = String(decision.action || 'ACCEPT').toUpperCase();
+        if (act === 'REJECT') {
+          if (targetItem.issuedQuantity > 0) {
+            return res.status(400).json({
+              success: false,
+              message: `Cannot reject ${targetItem.partNumber}; ${targetItem.issuedQuantity} units have already been issued.`,
+            });
+          }
+          if (!decision.rejectionReason || !String(decision.rejectionReason).trim()) {
+            return res.status(400).json({
+              success: false,
+              message: `Mandatory rejection reason required when rejecting ${targetItem.partNumber}.`,
+            });
+          }
+          targetItem.status = REQUEST_STATUSES.REJECTED;
+          targetItem.acceptedQuantity = 0;
+          targetItem.rejectionReason = String(decision.rejectionReason).trim();
+        } else {
+          if (targetItem.status !== REQUEST_STATUSES.PENDING) {
+            return res.status(400).json({
+              success: false,
+              message: `${targetItem.partNumber} is in status ${targetItem.status} and cannot be newly accepted.`,
+            });
+          }
+          const qtyToAccept =
+            decision.acceptedQuantity !== undefined && decision.acceptedQuantity !== ''
+              ? Number(decision.acceptedQuantity)
+              : targetItem.requestedQuantity;
+
+          if (
+            !Number.isFinite(qtyToAccept) ||
+            qtyToAccept <= 0 ||
+            !Number.isInteger(qtyToAccept) ||
+            qtyToAccept > targetItem.requestedQuantity
+          ) {
+            return res.status(400).json({
+              success: false,
+              message: `Approved quantity for ${targetItem.partNumber} must be between 1 and ${targetItem.requestedQuantity}.`,
+            });
+          }
+
+          targetItem.status = REQUEST_STATUSES.ACCEPTED;
+          targetItem.acceptedQuantity = qtyToAccept;
+        }
+
+        if (decision.flaRemarks) targetItem.flaRemarks = String(decision.flaRemarks).trim();
+        targetItem.reviewedBy = req.user._id;
+        targetItem.reviewedByName = req.user.name;
+        targetItem.reviewedAt = now;
+      }
+    } else {
+      // Case 2: Whole-request / accept all pending items
+      const pendingItems = requestDoc.items.filter((it) => it.status === REQUEST_STATUSES.PENDING);
+      if (pendingItems.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Only requests with PENDING items can be accepted. Current status is ${requestDoc.status}.`,
+        });
+      }
+
+      if (!requestDoc.isBulk && requestDoc.items.length === 1) {
+        const single = pendingItems[0];
+        const qtyToAccept =
+          acceptedQuantity !== undefined && acceptedQuantity !== ''
+            ? Number(acceptedQuantity)
+            : single.requestedQuantity;
+
+        if (
+          !Number.isFinite(qtyToAccept) ||
+          qtyToAccept <= 0 ||
+          !Number.isInteger(qtyToAccept) ||
+          qtyToAccept > single.requestedQuantity
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: `Accepted quantity must be between 1 and requested quantity (${single.requestedQuantity}).`,
+          });
+        }
+
+        single.status = REQUEST_STATUSES.ACCEPTED;
+        single.acceptedQuantity = qtyToAccept;
+        single.reviewedBy = req.user._id;
+        single.reviewedByName = req.user.name;
+        single.reviewedAt = now;
+        if (flaRemarks) single.flaRemarks = String(flaRemarks).trim();
+      } else {
+        for (const item of pendingItems) {
+          item.status = REQUEST_STATUSES.ACCEPTED;
+          item.acceptedQuantity = item.requestedQuantity;
+          item.reviewedBy = req.user._id;
+          item.reviewedByName = req.user.name;
+          item.reviewedAt = now;
+          if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
+        }
+      }
+    }
+
+    if (flaRemarks) requestDoc.flaRemarks = String(flaRemarks).trim();
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedByName = req.user.name;
+    requestDoc.reviewedAt = now;
+    recomputeParentFromItems(requestDoc);
+    await requestDoc.save();
+
+    const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+
+    res.json({
+      success: true,
+      message: `Request ${requestDoc.requestId} reviewed (${requestDoc.acceptedQuantity} total units approved). Ready for physical issue.`,
+      request: populated || requestDoc,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Approve or Reject an individual item inside a component request (FLA / ADMIN only) — NEVER deducts stock!
+// @route   PATCH /api/requests/:id/items/:itemId/decision
+// @access  Private (ADMIN, FLA)
+const decideRequestItem = async (req, res, next) => {
+  try {
+    const requestDoc = await ComponentRequest.findById(req.params.id);
+    if (!requestDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component request not found.',
+      });
+    }
+
+    await ensureItemsInitialized(requestDoc, false);
+
+    const targetItem = requestDoc.items.id(req.params.itemId);
+    if (!targetItem) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component line item not found in this request.',
+      });
+    }
+
+    const { action = 'ACCEPT', acceptedQuantity, rejectionReason, flaRemarks } = req.body || {};
+    const act = String(action).toUpperCase();
+    const now = new Date();
+
+    if (act === 'REJECT') {
+      if (targetItem.issuedQuantity > 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot reject ${targetItem.partNumber}; ${targetItem.issuedQuantity} units already issued.`,
+        });
+      }
+      if (!rejectionReason || !String(rejectionReason).trim()) {
+        return res.status(400).json({
+          success: false,
+          message: 'A mandatory rejection reason must be provided.',
+        });
+      }
+      targetItem.status = REQUEST_STATUSES.REJECTED;
+      targetItem.acceptedQuantity = 0;
+      targetItem.rejectionReason = String(rejectionReason).trim();
+    } else if (act === 'ACCEPT') {
+      if (targetItem.status !== REQUEST_STATUSES.PENDING) {
+        return res.status(400).json({
+          success: false,
+          message: `Only PENDING items can be accepted. Item status is ${targetItem.status}.`,
+        });
+      }
+      const qtyToAccept =
+        acceptedQuantity !== undefined && acceptedQuantity !== ''
+          ? Number(acceptedQuantity)
+          : targetItem.requestedQuantity;
+
+      if (
+        !Number.isFinite(qtyToAccept) ||
+        qtyToAccept <= 0 ||
+        !Number.isInteger(qtyToAccept) ||
+        qtyToAccept > targetItem.requestedQuantity
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Approved quantity must be between 1 and ${targetItem.requestedQuantity}.`,
+        });
+      }
+      targetItem.status = REQUEST_STATUSES.ACCEPTED;
+      targetItem.acceptedQuantity = qtyToAccept;
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid action. Allowed actions are 'ACCEPT' or 'REJECT'.",
+      });
+    }
+
+    if (flaRemarks) targetItem.flaRemarks = String(flaRemarks).trim();
+    targetItem.reviewedBy = req.user._id;
+    targetItem.reviewedByName = req.user.name;
+    targetItem.reviewedAt = now;
+
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedByName = req.user.name;
+    requestDoc.reviewedAt = now;
+    recomputeParentFromItems(requestDoc);
+    await requestDoc.save();
+
+    const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+
+    res.json({
+      success: true,
+      message: `${targetItem.partNumber} ${act === 'ACCEPT' ? `approved (${targetItem.acceptedQuantity} units)` : 'rejected'} in ${requestDoc.requestId}.`,
+      request: populated || requestDoc,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Reject remaining unissued items in a request with mandatory reason (FLA / ADMIN only)
+// @route   PATCH /api/requests/:id/reject
+// @access  Private (ADMIN, FLA)
+const rejectRequest = async (req, res, next) => {
+  try {
+    const { rejectionReason, flaRemarks } = req.body || {};
+
+    if (!rejectionReason || !String(rejectionReason).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'A mandatory rejection reason must be provided.',
+      });
+    }
+
+    const requestDoc = await ComponentRequest.findById(req.params.id);
+    if (!requestDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component request not found.',
+      });
+    }
+
+    await ensureItemsInitialized(requestDoc, false);
+
+    const rejectableItems = requestDoc.items.filter(
+      (it) =>
+        it.status === REQUEST_STATUSES.PENDING ||
+        (it.status === REQUEST_STATUSES.ACCEPTED && (it.issuedQuantity || 0) === 0)
+    );
+
+    if (rejectableItems.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot reject request in status ${requestDoc.status}.`,
+      });
+    }
+
+    const now = new Date();
+    const cleanReason = String(rejectionReason).trim();
+
+    for (const item of rejectableItems) {
+      item.status = REQUEST_STATUSES.REJECTED;
+      item.acceptedQuantity = 0;
+      item.rejectionReason = cleanReason;
+      if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
+      item.reviewedBy = req.user._id;
+      item.reviewedByName = req.user.name;
+      item.reviewedAt = now;
+    }
+
+    requestDoc.rejectionReason = cleanReason;
+    if (flaRemarks) requestDoc.flaRemarks = String(flaRemarks).trim();
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedByName = req.user.name;
+    requestDoc.reviewedAt = now;
+
+    recomputeParentFromItems(requestDoc);
+    await requestDoc.save();
+
+    const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+
+    res.json({
+      success: true,
+      message: `Request ${requestDoc.requestId} rejected.`,
+      request: populated || requestDoc,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Issue approved components (single item, selected items, or all remaining) into destination WIP team inventory (FLA / ADMIN only)
+// @route   POST /api/requests/:id/issue
+// @access  Private (ADMIN, FLA)
+const issueRequestComponents = async (req, res, next) => {
+  try {
+    const { issueQuantity, remarks, items: requestedIssueItems, issueAllRemaining } = req.body || {};
+
+    let requestDoc = await ComponentRequest.findById(req.params.id);
+    if (!requestDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component request not found.',
+      });
+    }
+
+    // Ensure legacy single requests have items[0] saved in MongoDB so CAS update operates uniformly
+    await ensureItemsInitialized(requestDoc, true);
+
+    // Destination MUST ALWAYS come strictly from authenticated request record (WIP PROTO / WIP VIPRA / WIP WARRANTY)
+    const destinationTeam = requestDoc.requestingTeam;
+    if (!WIP_TEAMS.includes(destinationTeam)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid destination requesting team '${destinationTeam}'.`,
+      });
+    }
+
+    const actionableItems = requestDoc.items.filter(
+      (it) =>
+        (it.status === REQUEST_STATUSES.ACCEPTED || it.status === REQUEST_STATUSES.PARTIALLY_ISSUED) &&
+        (it.acceptedQuantity || 0) - (it.issuedQuantity || 0) > 0
+    );
+
+    if (actionableItems.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message:
+          requestDoc.status === REQUEST_STATUSES.ISSUED
+            ? `Request ${requestDoc.requestId} has already been fully issued.`
+            : `No ACCEPTED or PARTIALLY_ISSUED items awaiting issue in ${requestDoc.requestId} (current status: ${requestDoc.status}).`,
+      });
+    }
+
+    // Build normalized list of { itemId, issueQuantity, remarks } to process
+    let targetEntries = [];
+    if (Array.isArray(requestedIssueItems) && requestedIssueItems.length > 0) {
+      const seenItemIds = new Set();
+      for (const entry of requestedIssueItems) {
+        const idStr = String(entry.itemId || '');
+        if (!idStr || seenItemIds.has(idStr)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Each selected item must appear once with a valid itemId.',
+          });
+        }
+        seenItemIds.add(idStr);
+
+        const targetItem = requestDoc.items.id(idStr);
+        if (!targetItem) {
+          return res.status(404).json({
+            success: false,
+            message: `Request item ${idStr} not found in ${requestDoc.requestId}.`,
+          });
+        }
+        const remaining = (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0);
+        if (
+          (targetItem.status !== REQUEST_STATUSES.ACCEPTED &&
+            targetItem.status !== REQUEST_STATUSES.PARTIALLY_ISSUED) ||
+          remaining <= 0
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: `${targetItem.partNumber} is not eligible for issue (status: ${targetItem.status}, remaining: ${remaining}).`,
+          });
+        }
+        const qty =
+          entry.issueQuantity !== undefined && entry.issueQuantity !== ''
+            ? Number(entry.issueQuantity)
+            : remaining;
+        if (!Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) {
+          return res.status(400).json({
+            success: false,
+            message: `Issue quantity for ${targetItem.partNumber} must be a positive whole number.`,
+          });
+        }
+        if (qty > remaining) {
+          return res.status(400).json({
+            success: false,
+            message: `Issue quantity (${qty}) for ${targetItem.partNumber} exceeds remaining approved quantity (${remaining}).`,
+          });
+        }
+        targetEntries.push({
+          targetItem,
+          parsedIssueQty: qty,
+          itemRemarks: entry.remarks !== undefined ? String(entry.remarks).trim() : (remarks ? String(remarks).trim() : ''),
+        });
+      }
+    } else if (issueAllRemaining) {
+      targetEntries = actionableItems.map((targetItem) => ({
+        targetItem,
+        parsedIssueQty: (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0),
+        itemRemarks: remarks ? String(remarks).trim() : '',
+      }));
+    } else if (!requestDoc.isBulk && actionableItems.length === 1) {
+      const targetItem = actionableItems[0];
+      const remainingToIssue = (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0);
+      const parsedIssueQty =
+        issueQuantity !== undefined && issueQuantity !== '' ? Number(issueQuantity) : remainingToIssue;
+
+      if (!Number.isFinite(parsedIssueQty) || parsedIssueQty <= 0 || !Number.isInteger(parsedIssueQty)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Issue quantity must be a positive whole number greater than zero.',
+        });
+      }
+
+      if (parsedIssueQty > remainingToIssue) {
+        return res.status(400).json({
+          success: false,
+          message: `Issue quantity (${parsedIssueQty}) cannot exceed remaining accepted quantity (${remainingToIssue}).`,
+        });
+      }
+
+      targetEntries = [
+        {
+          targetItem,
+          parsedIssueQty,
+          itemRemarks: remarks ? String(remarks).trim() : '',
+        },
+      ];
+    } else {
+      // Bulk request with no explicit item list -> issue all remaining approved items
+      targetEntries = actionableItems.map((targetItem) => ({
+        targetItem,
+        parsedIssueQty: (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0),
+        itemRemarks: remarks ? String(remarks).trim() : '',
+      }));
+    }
+
+    const issuedItems = [];
+    const failedItems = [];
+    const now = new Date();
+    const globalNote = remarks ? String(remarks).trim() : '';
+
+    for (const entry of targetEntries) {
+      const { targetItem, parsedIssueQty, itemRemarks } = entry;
+      const expectedIssuedQty = targetItem.issuedQuantity || 0;
+
+      // Pre-check live FLA Central stock
+      const inventoryItem = await InventoryRecord.findOne({
+        _id: targetItem.inventoryRecord,
+        active: true,
+      });
+
+      if (!inventoryItem) {
+        failedItems.push({
+          itemId: String(targetItem._id),
+          partNumber: targetItem.partNumber,
+          statusCode: 404,
+          message: `Linked inventory record for ${targetItem.partNumber} no longer exists or is inactive.`,
+        });
+        continue;
+      }
+
+      if (inventoryItem.availableQuantity < parsedIssueQty) {
+        failedItems.push({
+          itemId: String(targetItem._id),
+          partNumber: targetItem.partNumber,
+          statusCode: 400,
+          availableQuantity: inventoryItem.availableQuantity,
+          remainingAccepted: (targetItem.acceptedQuantity || 0) - expectedIssuedQty,
+          message: `Insufficient stock in FLA Central Inventory for ${targetItem.partNumber}! Requested issue: ${parsedIssueQty}, Currently Available: ${inventoryItem.availableQuantity}.`,
+        });
+        continue;
+      }
+
+      // DOUBLE-CLICK & CONCURRENCY GUARD: Optimistic CAS lock on the exact embedded line item!
+      const claimedDoc = await ComponentRequest.findOneAndUpdate(
+        {
+          _id: requestDoc._id,
+          items: {
+            $elemMatch: {
+              _id: targetItem._id,
+              issuedQuantity: expectedIssuedQty,
+              status: { $in: [REQUEST_STATUSES.ACCEPTED, REQUEST_STATUSES.PARTIALLY_ISSUED] },
+            },
+          },
+        },
+        {
+          $inc: {
+            'items.$.issuedQuantity': parsedIssueQty,
+            issuedQuantity: parsedIssueQty,
+          },
+        },
+        { new: true }
+      );
+
+      if (!claimedDoc) {
+        failedItems.push({
+          itemId: String(targetItem._id),
+          partNumber: targetItem.partNumber,
+          statusCode: 409,
+          message: `Duplicate or concurrent issue prevented for ${targetItem.partNumber}: quantity already claimed or issued.`,
+        });
+        continue;
+      }
+
+      // ATOMIC TRANSFER: Deduct from FLA Central Inventory & add to requestingTeam's TeamInventory
+      let transferResult;
+      try {
+        transferResult = await executeAtomicTeamTransfer({
+          inventoryRecordId: targetItem.inventoryRecord,
+          sourceTeam: 'FLA',
+          destinationTeam,
+          quantity: parsedIssueQty,
+          user: req.user,
+          requestDoc,
+          remarks: itemRemarks,
+        });
+      } catch (transferErr) {
+        // Roll back the CAS issuedQuantity claim on failure so item remains cleanly issuable
+        await ComponentRequest.updateOne(
+          { _id: requestDoc._id, 'items._id': targetItem._id },
+          {
+            $inc: {
+              'items.$.issuedQuantity': -parsedIssueQty,
+              issuedQuantity: -parsedIssueQty,
+            },
+          }
+        );
+
+        failedItems.push({
+          itemId: String(targetItem._id),
+          partNumber: targetItem.partNumber,
+          statusCode: transferErr.statusCode || 400,
+          availableQuantity: transferErr.availableQuantity,
+          message: transferErr.message,
+        });
+        continue;
+      }
+
+      // Record successful transfer immediately in ComponentRequest so no partial-batch loss can occur
+      const freshDoc = await ComponentRequest.findById(requestDoc._id);
+      const updatedItem = freshDoc.items.id(targetItem._id);
+      const isItemFull = (updatedItem.issuedQuantity || 0) >= (updatedItem.acceptedQuantity || 0);
+
+      updatedItem.status = isItemFull
+        ? REQUEST_STATUSES.ISSUED
+        : REQUEST_STATUSES.PARTIALLY_ISSUED;
+      updatedItem.issuedBy = req.user._id;
+      updatedItem.issuedByName = req.user.name;
+      updatedItem.issuedAt = now;
+      if (itemRemarks) {
+        updatedItem.flaRemarks = itemRemarks;
+      }
+      const histEntry = {
+        transaction: transferResult.sourceTransaction._id,
+        transactionId: transferResult.sourceTransaction.transactionId,
+        quantity: parsedIssueQty,
+        remarks: itemRemarks,
+        issuedBy: req.user._id,
+        issuedByName: req.user.name,
+        issuedAt: now,
+      };
+      updatedItem.issueHistory.push(histEntry);
+
+      freshDoc.issuedBy = req.user._id;
+      freshDoc.issuedByName = req.user.name;
+      freshDoc.issuedAt = now;
+      if (globalNote) {
+        freshDoc.flaRemarks = globalNote;
+      }
+      freshDoc.issueHistory.push(histEntry);
+      recomputeParentFromItems(freshDoc);
+      await freshDoc.save();
+
+      requestDoc = freshDoc;
+      issuedItems.push({
+        itemId: String(updatedItem._id),
+        partNumber: updatedItem.partNumber,
+        mpn: updatedItem.mpn,
+        issuedQuantity: parsedIssueQty,
+        status: updatedItem.status,
+        transferId: transferResult.transferId,
+        sourceTransaction: transferResult.sourceTransaction,
+        destinationTransaction: transferResult.destinationTransaction,
+        destinationBalance: transferResult.destinationBalance,
+        sourceBalance: transferResult.sourceBalance,
+        masterRecord: transferResult.masterRecord,
+      });
+    }
+
+    const populatedFinal = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+
+    if (issuedItems.length === 0) {
+      const firstFail = failedItems[0] || { statusCode: 400, message: 'No items could be issued.' };
+      return res.status(firstFail.statusCode || 400).json({
+        success: false,
+        message: firstFail.message,
+        availableQuantity: firstFail.availableQuantity,
+        remainingAccepted: firstFail.remainingAccepted,
+        failedItems,
+        request: populatedFinal || requestDoc,
+      });
+    }
+
+    const firstSuccess = issuedItems[0];
+    const totalNowIssued = issuedItems.reduce((acc, x) => acc + x.issuedQuantity, 0);
+
+    const summaryMsg =
+      failedItems.length > 0
+        ? `Issued ${issuedItems.length} component(s) (${totalNowIssued} units) to ${destinationTeam}; ${failedItems.length} item(s) could not be issued.`
+        : issuedItems.length === 1 && !requestDoc.isBulk
+          ? requestDoc.status === REQUEST_STATUSES.ISSUED
+            ? `Transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Request ${requestDoc.requestId} is now fully ISSUED.`
+            : `Partially transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Remaining: ${requestDoc.acceptedQuantity - requestDoc.issuedQuantity} units.`
+          : `Transferred ${issuedItems.length} component(s) (${totalNowIssued} total units) to ${destinationTeam} Inventory.`;
+
+    res.status(200).json({
+      success: true,
+      partialFailure: failedItems.length > 0,
+      message: summaryMsg,
+      transferId: firstSuccess.transferId,
+      request: populatedFinal || requestDoc,
+      issuedItems,
+      failedItems,
+      // Single-item convenience properties preserved for backward compatibility
+      item: firstSuccess.masterRecord,
+      sourceBalance: firstSuccess.sourceBalance,
+      destinationBalance: firstSuccess.destinationBalance,
+      transaction: firstSuccess.sourceTransaction,
+      destinationTransaction: firstSuccess.destinationTransaction,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Cancel a pending request (Owning WIP team or ADMIN only)
+// @route   PATCH /api/requests/:id/cancel
+// @access  Private
+const cancelRequest = async (req, res, next) => {
+  try {
+    const requestDoc = await ComponentRequest.findById(req.params.id);
+    if (!requestDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Component request not found.',
+      });
+    }
+
+    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+    if (req.user.role !== 'ADMIN' && requestDoc.requestingTeam !== userTeam) {
+      return res.status(403).json({
+        success: false,
+        message: 'You are not authorized to cancel another team\'s request.',
+      });
+    }
+
+    await ensureItemsInitialized(requestDoc, false);
+
+    if (requestDoc.status !== REQUEST_STATUSES.PENDING || (requestDoc.issuedQuantity || 0) > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Only PENDING requests can be cancelled. Current status is ${requestDoc.status}.`,
+      });
+    }
+
+    for (const item of requestDoc.items) {
+      if (item.status === REQUEST_STATUSES.PENDING) {
+        item.status = REQUEST_STATUSES.CANCELLED;
+      }
+    }
+
+    requestDoc.status = REQUEST_STATUSES.CANCELLED;
+    requestDoc.cancelledAt = new Date();
+    recomputeParentFromItems(requestDoc);
+    await requestDoc.save();
+
+    res.json({
+      success: true,
+      message: `Request ${requestDoc.requestId} cancelled successfully.`,
+      request: requestDoc,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = {
+  submitValidatedRequest,
+  createRequest,
+  createBulkRequest,
+  getRequests,
+  getRequestById,
+  acceptRequest,
+  decideRequestItem,
+  rejectRequest,
+  issueRequestComponents,
+  cancelRequest,
+};

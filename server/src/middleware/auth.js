@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { USER_ROLES } = require('../config/constants');
 
 const protect = async (req, res, next) => {
   let token;
@@ -36,6 +37,13 @@ const protect = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: 'This user account has been deactivated.',
+      });
+    }
+
+    if (!USER_ROLES.includes(user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'This account is not assigned to a valid VISTEON team role.',
       });
     }
 

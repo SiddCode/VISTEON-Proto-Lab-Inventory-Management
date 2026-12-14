@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import Modal from '../common/Modal';
+import BarcodeRenderer from '../common/BarcodeRenderer';
 import { inventoryService } from '../../services/inventoryService';
 import { useNotification } from '../../context/NotificationContext';
-import { PlusCircle, Info, Barcode } from 'lucide-react';
+import { PlusCircle, Info, Barcode, Lock, CheckCircle2, Printer } from 'lucide-react';
 
 const PREDEFINED_PROGRAMS = [
   'Renault Nissan',
@@ -16,21 +17,22 @@ const PREDEFINED_PROGRAMS = [
   'PSA',
 ];
 
-export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
+const PREDEFINED_RACKS = ['Rack A', 'Rack B', 'Rack C', 'Rack D'];
+
+export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBarcode }) {
   const { notifySuccess, notifyError } = useNotification();
-  
+
   const getTodayDate = () => new Date().toISOString().split('T')[0];
 
   const initialForm = {
     partNumber: '',
     mpn: '',
     trackingId: '',
-    barcode: '',
     program: 'Renault Nissan',
     trackingMode: 'QUANTITY',
     quantity: '',
     minStockThreshold: '10',
-    rack: 'RACK-01',
+    rack: '',
     bin: 'BIN-01',
     remarks: '',
     inwardDate: getTodayDate(),
@@ -39,6 +41,13 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
   const [formData, setFormData] = useState(initialForm);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [createdItem, setCreatedItem] = useState(null);
+
+  const handleClose = () => {
+    setCreatedItem(null);
+    setErrors({});
+    onClose();
+  };
 
   const validateForm = () => {
     const errs = {};
@@ -56,7 +65,9 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
     ) {
       errs.minStockThreshold = 'Minimum Stock Threshold must be 0 or a positive number';
     }
-    if (!formData.rack.trim()) errs.rack = 'Rack Number / ID is required';
+    if (!formData.rack || !PREDEFINED_RACKS.includes(formData.rack)) {
+      errs.rack = 'Please select a valid Rack (Rack A, Rack B, Rack C, or Rack D)';
+    }
     if (!formData.bin.trim()) errs.bin = 'Bin Number / ID is required';
 
     setErrors(errs);
@@ -77,27 +88,31 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
 
     setSubmitting(true);
     try {
+      const cleanRack = formData.rack.trim().toUpperCase();
+      const cleanBin = formData.bin.trim().toUpperCase();
+
       const payload = {
-        ...formData,
         partNumber: formData.partNumber.trim().toUpperCase(),
         mpn: formData.mpn.trim().toUpperCase(),
         trackingId: formData.trackingId.trim().toUpperCase(),
-        barcode: formData.barcode.trim().toUpperCase() || undefined,
-        rack: formData.rack.trim().toUpperCase(),
-        bin: formData.bin.trim().toUpperCase(),
-        storageBox: `${formData.rack.trim().toUpperCase()} / ${formData.bin.trim().toUpperCase()}`,
+        program: formData.program,
+        trackingMode: formData.trackingMode,
+        rack: cleanRack,
+        bin: cleanBin,
+        storageBox: `${cleanRack} / ${cleanBin}`,
         quantity: Number(formData.quantity),
         minStockThreshold: Number(formData.minStockThreshold),
         remarks: formData.remarks.trim(),
+        inwardDate: formData.inwardDate,
       };
 
       const res = await inventoryService.createPart(payload);
       if (res.success) {
         notifySuccess(res.message || 'Part registered successfully!');
+        setCreatedItem(res.item);
         setFormData(initialForm);
         setErrors({});
         onSuccess?.(res.item);
-        onClose();
       }
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to register component. Please verify details.';
@@ -108,239 +123,323 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Register New Component (Inward)" maxWidth="max-w-2xl">
-      <div className="bg-blue-50/70 border border-blue-200/80 rounded-lg p-3.5 mb-5 flex items-start gap-2.5 text-xs text-blue-900">
-        <Info className="w-4 h-4 flex-shrink-0 text-blue-600 mt-0.5" />
-        <div>
-          <span className="font-semibold">VISTEON Standard:</span> Every component receives an automatic, unique
-          Code 128 barcode. Location is organized into Rack and Bin. Threshold triggers individual low-stock alerts.
-        </div>
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Part Number & MPN */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Part Number <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              name="partNumber"
-              placeholder="e.g. VP-IC-8200-RN"
-              value={formData.partNumber}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
-                errors.partNumber ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.partNumber && <p className="text-xs text-red-600 mt-1">{errors.partNumber}</p>}
+    <Modal isOpen={isOpen} onClose={handleClose} title="Register New Component (Inward)" maxWidth="max-w-2xl">
+      {createdItem ? (
+        <div className="space-y-5 py-2">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-start gap-3">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
+            <div className="text-xs text-emerald-900 space-y-1">
+              <div className="font-bold text-sm text-emerald-950">
+                Component Registered Successfully
+              </div>
+              <p>
+                <span className="font-semibold">{createdItem.partNumber}</span> ({createdItem.trackingId}) has been saved to inventory at{' '}
+                <span className="font-mono font-bold">{createdItem.storageBox}</span>.
+              </p>
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              MPN (Material Part Number) <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              name="mpn"
-              placeholder="e.g. 24810-7294R"
-              value={formData.mpn}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
-                errors.mpn ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.mpn && <p className="text-xs text-red-600 mt-1">{errors.mpn}</p>}
-          </div>
-        </div>
-
-        {/* Tracking ID & Barcode */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Tracking ID (Lot / Serial Unit) <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              name="trackingId"
-              placeholder="e.g. TRK-RN-9021"
-              value={formData.trackingId}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm uppercase font-mono rounded-lg border ${
-                errors.trackingId ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.trackingId && <p className="text-xs text-red-600 mt-1">{errors.trackingId}</p>}
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center justify-between">
-              <span>Barcode ID (Optional)</span>
-              <span className="text-[10px] text-gray-400 font-normal">Auto-generated if blank</span>
-            </label>
-            <div className="relative">
+          {/* Read-only System-Generated Barcode Display */}
+          <div className="bg-gray-50 border border-gray-200 rounded-xl p-5 flex flex-col items-center text-center space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-600">
+              <Lock className="w-3.5 h-3.5 text-[#F58220]" />
+              System-Generated Unique Barcode (Code 128)
+            </div>
+            <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 shadow-2xs">
+              <BarcodeRenderer value={createdItem.barcode} height={54} width={1.8} />
+            </div>
+            <div className="w-full max-w-sm">
               <input
                 type="text"
-                name="barcode"
-                placeholder="Leave blank for auto-generated Code 128"
-                value={formData.barcode}
-                onChange={handleChange}
-                className="w-full pl-8 pr-3 py-2 text-sm uppercase font-mono rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+                readOnly
+                value={createdItem.barcode}
+                className="w-full text-center px-3 py-1.5 text-xs font-mono font-bold bg-gray-100 text-[#20252B] border border-gray-300 rounded-lg cursor-not-allowed select-all"
               />
-              <Barcode className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={() => setCreatedItem(null)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#F58220] bg-[#FFF3E8] hover:bg-[#FFE6CE] rounded-lg transition-colors"
+            >
+              <PlusCircle className="w-4 h-4" />
+              Register Another Part
+            </button>
+
+            <div className="flex items-center gap-2.5">
+              {onPrintBarcode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const itemToPrint = createdItem;
+                    handleClose();
+                    onPrintBarcode(itemToPrint);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#20252B] bg-white border border-gray-300 hover:bg-gray-50 rounded-lg transition-colors"
+                >
+                  <Printer className="w-4 h-4 text-[#F58220]" />
+                  Print Barcode Label
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-5 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-xs transition-colors"
+              >
+                Done
+              </button>
             </div>
           </div>
         </div>
-
-        {/* Program & Quantities */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Program <span className="text-red-500">*</span>
-            </label>
-            <select
-              name="program"
-              value={formData.program}
-              onChange={handleChange}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-            >
-              {PREDEFINED_PROGRAMS.map((prog) => (
-                <option key={prog} value={prog}>
-                  {prog}
-                </option>
-              ))}
-            </select>
+      ) : (
+        <>
+          <div className="bg-blue-50/70 border border-blue-200/80 rounded-lg p-3.5 mb-5 flex items-start gap-2.5 text-xs text-blue-900">
+            <Info className="w-4 h-4 flex-shrink-0 text-blue-600 mt-0.5" />
+            <div>
+              <span className="font-semibold">VISTEON Standard:</span> Every component receives an automatic, unique
+              Code 128 barcode generated by the server. Location is organized into Rack (Rack A–D) and Bin. Threshold triggers individual low-stock alerts.
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Initial Quantity <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="number"
-              name="quantity"
-              min="0"
-              step="1"
-              placeholder="e.g. 50"
-              value={formData.quantity}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm rounded-lg border ${
-                errors.quantity ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.quantity && <p className="text-xs text-red-600 mt-1">{errors.quantity}</p>}
-          </div>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Part Number & MPN */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Part Number <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  name="partNumber"
+                  placeholder="e.g. VP-IC-8200-RN"
+                  value={formData.partNumber}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
+                    errors.partNumber ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.partNumber && <p className="text-xs text-red-600 mt-1">{errors.partNumber}</p>}
+              </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Min Threshold <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="number"
-              name="minStockThreshold"
-              min="0"
-              step="1"
-              placeholder="e.g. 15"
-              value={formData.minStockThreshold}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm rounded-lg border ${
-                errors.minStockThreshold ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.minStockThreshold && (
-              <p className="text-xs text-red-600 mt-1">{errors.minStockThreshold}</p>
-            )}
-          </div>
-        </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  MPN (Material Part Number) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  name="mpn"
+                  placeholder="e.g. 24810-7294R"
+                  value={formData.mpn}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
+                    errors.mpn ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.mpn && <p className="text-xs text-red-600 mt-1">{errors.mpn}</p>}
+              </div>
+            </div>
 
-        {/* Rack, Bin, Inward Date */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Rack Number / ID <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              name="rack"
-              placeholder="e.g. RACK-03"
-              value={formData.rack}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
-                errors.rack ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.rack && <p className="text-xs text-red-600 mt-1">{errors.rack}</p>}
-          </div>
+            {/* Tracking ID & Auto-Generated Read-Only Barcode */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Tracking ID (Lot / Serial Unit) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  name="trackingId"
+                  placeholder="e.g. TRK-RN-9021"
+                  value={formData.trackingId}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm uppercase font-mono rounded-lg border ${
+                    errors.trackingId ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.trackingId && <p className="text-xs text-red-600 mt-1">{errors.trackingId}</p>}
+              </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Bin Number / ID <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              name="bin"
-              placeholder="e.g. BIN-12"
-              value={formData.bin}
-              onChange={handleChange}
-              className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
-                errors.bin ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-              } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-            />
-            {errors.bin && <p className="text-xs text-red-600 mt-1">{errors.bin}</p>}
-          </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center justify-between">
+                  <span>Barcode ID (Code 128)</span>
+                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-semibold">
+                    Auto-Generated
+                  </span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    name="barcode"
+                    readOnly
+                    tabIndex={-1}
+                    value="AUTO-GENERATED ON SAVE (VIS-BC-...)"
+                    aria-label="Barcode ID (Auto-Generated)"
+                    className="w-full pl-8 pr-8 py-2 text-xs font-mono font-semibold text-gray-500 bg-gray-100 rounded-lg border border-gray-300 cursor-not-allowed select-none focus:outline-none"
+                  />
+                  <Barcode className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
+            </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Inward Date <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="date"
-              name="inwardDate"
-              value={formData.inwardDate}
-              onChange={handleChange}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-            />
-          </div>
-        </div>
+            {/* Program & Quantities */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Program <span className="text-red-500">*</span>
+                </label>
+                <select
+                  name="program"
+                  value={formData.program}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+                >
+                  {PREDEFINED_PROGRAMS.map((prog) => (
+                    <option key={prog} value={prog}>
+                      {prog}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        {/* Remarks */}
-        <div>
-          <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-            Remarks / Batch Notes (Optional)
-          </label>
-          <textarea
-            name="remarks"
-            rows={2}
-            placeholder="Add supplier notes, incoming inspection references, or special instructions..."
-            value={formData.remarks}
-            onChange={handleChange}
-            className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all resize-none"
-          />
-        </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Initial Quantity <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  name="quantity"
+                  min="0"
+                  step="1"
+                  placeholder="e.g. 50"
+                  value={formData.quantity}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm rounded-lg border ${
+                    errors.quantity ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.quantity && <p className="text-xs text-red-600 mt-1">{errors.quantity}</p>}
+              </div>
 
-        {/* Actions */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className={`inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white rounded-lg shadow-sm bg-[#F58220] hover:bg-[#DF7215] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#F58220] transition-all ${
-              submitting ? 'opacity-70 cursor-not-allowed' : ''
-            }`}
-          >
-            <PlusCircle className="w-4 h-4" />
-            {submitting ? 'Registering Part...' : 'Create Part'}
-          </button>
-        </div>
-      </form>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Min Threshold <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  name="minStockThreshold"
+                  min="0"
+                  step="1"
+                  placeholder="e.g. 15"
+                  value={formData.minStockThreshold}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm rounded-lg border ${
+                    errors.minStockThreshold ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.minStockThreshold && (
+                  <p className="text-xs text-red-600 mt-1">{errors.minStockThreshold}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Rack Dropdown, Bin, Inward Date */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Rack Number <span className="text-red-500">*</span>
+                </label>
+                <select
+                  name="rack"
+                  value={formData.rack}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm rounded-lg border bg-white ${
+                    errors.rack ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                >
+                  <option value="" disabled>
+                    Select Rack...
+                  </option>
+                  {PREDEFINED_RACKS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                {errors.rack && <p className="text-xs text-red-600 mt-1">{errors.rack}</p>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Bin Number / ID <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  name="bin"
+                  placeholder="e.g. BIN-12"
+                  value={formData.bin}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
+                    errors.bin ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.bin && <p className="text-xs text-red-600 mt-1">{errors.bin}</p>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Inward Date <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  name="inwardDate"
+                  value={formData.inwardDate}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+                />
+              </div>
+            </div>
+
+            {/* Remarks */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                Remarks / Batch Notes (Optional)
+              </label>
+              <textarea
+                name="remarks"
+                rows={2}
+                placeholder="Add supplier notes, incoming inspection references, or special instructions..."
+                value={formData.remarks}
+                onChange={handleChange}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all resize-none"
+              />
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={handleClose}
+                disabled={submitting}
+                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className={`inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white rounded-lg shadow-sm bg-[#F58220] hover:bg-[#DF7215] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#F58220] transition-all ${
+                  submitting ? 'opacity-70 cursor-not-allowed' : ''
+                }`}
+              >
+                <PlusCircle className="w-4 h-4" />
+                {submitting ? 'Registering Part...' : 'Create Part'}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
     </Modal>
   );
 }

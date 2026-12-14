@@ -1,6 +1,12 @@
 const InventoryRecord = require('../models/InventoryRecord');
+const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
-const { TRANSACTION_TYPES, PREDEFINED_PROGRAMS } = require('../config/constants');
+const {
+  TRANSACTION_TYPES,
+  PREDEFINED_PROGRAMS,
+  PREDEFINED_RACKS,
+  ALLOWED_RACKS_UPPER,
+} = require('../config/constants');
 
 // Generate unique transaction ID
 const generateTxnId = (type) => {
@@ -15,6 +21,29 @@ const generateUniqueBarcode = () => {
   const timestamp = Date.now().toString().slice(-6);
   const random = Math.floor(1000 + Math.random() * 9000);
   return `VIS-BC-${timestamp}-${random}`;
+};
+
+// Generate guaranteed-unique Code 128 barcode verified against DB and optional in-memory set
+const generateGuaranteedUniqueBarcode = async (usedBarcodesSet = null) => {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const candidate = generateUniqueBarcode();
+    if (usedBarcodesSet && usedBarcodesSet.has(candidate)) {
+      continue;
+    }
+    const exists = await InventoryRecord.exists({ barcode: candidate });
+    if (!exists) {
+      if (usedBarcodesSet) {
+        usedBarcodesSet.add(candidate);
+      }
+      return candidate;
+    }
+  }
+  // Fallback with high-entropy suffix if 25 sequential attempts collide
+  const fallback = `VIS-BC-${Date.now().toString().slice(-6)}-${Math.floor(100000 + Math.random() * 900000)}`;
+  if (usedBarcodesSet) {
+    usedBarcodesSet.add(fallback);
+  }
+  return fallback;
 };
 
 // @desc    Get inventory list with search, filters, pagination
@@ -201,22 +230,28 @@ const createPart = async (req, res, next) => {
     if ((!cleanRack || !cleanBin) && storageBox) {
       if (storageBox.includes('/')) {
         const parts = storageBox.split('/');
-        cleanRack = cleanRack || parts[0].trim().toUpperCase() || 'RACK-01';
+        cleanRack = cleanRack || parts[0].trim().toUpperCase();
         cleanBin = cleanBin || parts[1].trim().toUpperCase() || 'BIN-01';
       } else {
-        cleanRack = cleanRack || 'RACK-01';
         cleanBin = cleanBin || storageBox.trim().toUpperCase() || 'BIN-01';
       }
     }
 
-    if (!cleanRack) cleanRack = 'RACK-01';
+    if (!cleanRack || !ALLOWED_RACKS_UPPER.includes(cleanRack)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid Rack '${cleanRack || 'Missing'}'. Allowed racks are: ${PREDEFINED_RACKS.join(', ')}.`,
+      });
+    }
+
     if (!cleanBin) cleanBin = 'BIN-01';
     const combinedLocation = `${cleanRack} / ${cleanBin}`;
 
     const cleanPartNumber = partNumber.trim().toUpperCase();
     const cleanMpn = mpn.trim().toUpperCase();
     const cleanTrackingId = trackingId.trim().toUpperCase();
-    const cleanBarcode = barcode ? barcode.trim().toUpperCase() : generateUniqueBarcode();
+    // Always generate a unique Code 128 barcode safely on the backend (manual entry disallowed)
+    const cleanBarcode = await generateGuaranteedUniqueBarcode();
     const parsedQty = Number(initialQty);
     const parsedThreshold = minStockThreshold !== undefined && minStockThreshold !== '' 
       ? Number(minStockThreshold) 
@@ -245,15 +280,6 @@ const createPart = async (req, res, next) => {
       });
     }
 
-    // Check Barcode uniqueness
-    const existingBarcode = await InventoryRecord.findOne({ barcode: cleanBarcode });
-    if (existingBarcode) {
-      return res.status(400).json({
-        success: false,
-        message: `Barcode '${cleanBarcode}' is already assigned to part ${existingBarcode.partNumber}. Barcodes must be unique.`,
-      });
-    }
-
     const effectiveDate = inwardDate ? new Date(inwardDate) : new Date();
 
     // Create the inventory record
@@ -275,6 +301,25 @@ const createPart = async (req, res, next) => {
       updatedBy: req.user?._id,
     });
 
+    // Create FLA Central Inventory balance
+    await TeamInventory.create({
+      inventoryRecord: newRecord._id,
+      owningTeam: 'FLA',
+      availableQuantity: parsedQty,
+      receivedQuantity: parsedQty,
+      assignedLocation: combinedLocation,
+      rack: cleanRack,
+      pin: cleanBin,
+      bin: cleanBin,
+      locationStatus: 'ASSIGNED',
+      locationAssignedAt: effectiveDate,
+      locationAssignedBy: req.user?._id,
+      locationAssignedByName: req.user?.name || 'FLA',
+      receivedDate: effectiveDate,
+      lastTransferredBy: req.user?._id,
+      active: true,
+    });
+
     // Create initial INWARD movement transaction if quantity > 0
     if (parsedQty > 0) {
       await StockTransaction.create({
@@ -291,6 +336,7 @@ const createPart = async (req, res, next) => {
         storageBox: combinedLocation,
         quantity: parsedQty,
         transactionDate: effectiveDate,
+        destinationTeam: 'FLA',
         remarks: remarks ? `Initial Registration: ${remarks.trim()}` : 'Initial Part Registration',
         processedBy: req.user?._id,
         processedByName: req.user?.name || 'System Operator',
@@ -328,7 +374,14 @@ const updatePart = async (req, res, next) => {
     const { rack, bin, storageBox, minStockThreshold, remarks, program } = req.body;
 
     if (rack) {
-      item.rack = rack.trim().toUpperCase();
+      const cleanRack = rack.trim().toUpperCase();
+      if (cleanRack !== item.rack && !ALLOWED_RACKS_UPPER.includes(cleanRack)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid Rack '${cleanRack}'. Allowed racks are: ${PREDEFINED_RACKS.join(', ')}.`,
+        });
+      }
+      item.rack = cleanRack;
     }
     if (bin) {
       item.bin = bin.trim().toUpperCase();
@@ -361,6 +414,18 @@ const updatePart = async (req, res, next) => {
     item.updatedBy = req.user?._id;
     await item.save();
 
+    // Keep FLA TeamInventory location metadata synced
+    await TeamInventory.updateOne(
+      { inventoryRecord: item._id, owningTeam: 'FLA' },
+      {
+        $set: {
+          rack: item.rack,
+          bin: item.bin,
+          assignedLocation: item.storageBox,
+        },
+      }
+    );
+
     res.json({
       success: true,
       message: 'Inventory metadata updated successfully',
@@ -385,6 +450,18 @@ const deletePart = async (req, res, next) => {
     item.updatedBy = req.user?._id;
     await item.save();
 
+    // Keep FLA TeamInventory location metadata synced
+    await TeamInventory.updateOne(
+      { inventoryRecord: item._id, owningTeam: 'FLA' },
+      {
+        $set: {
+          rack: item.rack,
+          bin: item.bin,
+          assignedLocation: item.storageBox,
+        },
+      }
+    );
+
     res.json({
       success: true,
       message: `Part ${item.partNumber} (${item.trackingId}) deactivated successfully`,
@@ -402,4 +479,5 @@ module.exports = {
   deletePart,
   generateTxnId,
   generateUniqueBarcode,
+  generateGuaranteedUniqueBarcode,
 };

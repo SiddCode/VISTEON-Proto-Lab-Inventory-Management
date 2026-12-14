@@ -1,30 +1,37 @@
 const ExcelJS = require('exceljs');
 const InventoryRecord = require('../models/InventoryRecord');
+const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
-const { TRANSACTION_TYPES, PREDEFINED_PROGRAMS } = require('../config/constants');
-const { generateTxnId, generateUniqueBarcode } = require('./inventoryController');
+const {
+  TRANSACTION_TYPES,
+  PREDEFINED_PROGRAMS,
+  PREDEFINED_RACKS,
+  ALLOWED_RACKS_UPPER,
+  TRACKING_MODES,
+} = require('../config/constants');
+const {
+  generateTxnId,
+  generateGuaranteedUniqueBarcode,
+} = require('./inventoryController');
 
 // Helper to parse location string into rack & bin
 const parseLocation = (locStr) => {
-  if (!locStr) return { rack: 'RACK-01', bin: 'BIN-01' };
+  if (!locStr) return { rack: '', bin: 'BIN-01' };
   const str = String(locStr).trim();
 
   if (str.includes('/')) {
     const parts = str.split('/');
-    const r = parts[0].trim().toUpperCase() || 'RACK-01';
+    const r = parts[0].trim().toUpperCase();
     const b = parts[1].trim().toUpperCase() || 'BIN-01';
     return { rack: r, bin: b };
   }
 
-  // If starts with RACK or BIN
+  // If starts with RACK
   if (/^RACK/i.test(str)) {
     return { rack: str.toUpperCase(), bin: 'BIN-01' };
   }
-  if (/^BIN/i.test(str)) {
-    return { rack: 'RACK-01', bin: str.toUpperCase() };
-  }
 
-  return { rack: 'RACK-01', bin: str.toUpperCase() };
+  return { rack: '', bin: str.toUpperCase() || 'BIN-01' };
 };
 
 // Normalize header strings
@@ -109,6 +116,7 @@ const mapRowToPart = (row, headerMap) => {
   const mpn = getVal('mpn', 'materialpartnumber', 'materialpartno');
   const trackingId = getVal('tracking', 'trackingid', 'trackingno', 'serial');
   const program = getVal('program', 'customerprogram', 'oem');
+  const trackingModeStr = getVal('trackingmode', 'trackingtype', 'mode');
   const qtyStr = getVal('qty', 'quantity', 'availablequantity', 'availableqty');
   const locationStr = getVal('location', 'storagebox', 'storage');
   const rackVal = getVal('rack', 'racknumber', 'rackid');
@@ -125,17 +133,22 @@ const mapRowToPart = (row, headerMap) => {
     bin = bin || parsedLoc.bin;
   }
 
+  const cleanRack = rack ? rack.trim().toUpperCase() : '';
+  const cleanBin = bin ? bin.trim().toUpperCase() : 'BIN-01';
+  const cleanTrackingMode = trackingModeStr ? trackingModeStr.trim().toUpperCase() : TRACKING_MODES.QUANTITY;
+
   return {
     rowNumber: row._rowNumber,
     partNumber: partNumber.trim().toUpperCase(),
     mpn: mpn.trim().toUpperCase(),
     trackingId: trackingId.trim().toUpperCase(),
     program: program.trim(),
+    trackingMode: cleanTrackingMode,
     quantity: qtyStr !== '' ? Number(qtyStr) : 0,
     minStockThreshold: thresholdStr !== '' ? Number(thresholdStr) : 10,
-    rack: rack.trim().toUpperCase(),
-    bin: bin.trim().toUpperCase(),
-    storageBox: `${rack.trim().toUpperCase()} / ${bin.trim().toUpperCase()}`,
+    rack: cleanRack,
+    bin: cleanBin,
+    storageBox: cleanRack ? `${cleanRack} / ${cleanBin}` : cleanBin,
     barcode: barcode ? barcode.trim().toUpperCase() : '',
     remarks: remarks.trim(),
   };
@@ -209,6 +222,16 @@ const previewImport = async (req, res, next) => {
         rowErrors.push(`Invalid Program '${row.program}'. Allowed: ${PREDEFINED_PROGRAMS.join(', ')}`);
       }
 
+      // Tracking Mode validation
+      if (row.trackingMode && !Object.values(TRACKING_MODES).includes(row.trackingMode)) {
+        rowErrors.push(`Invalid Tracking Mode '${row.trackingMode}'. Allowed: ${Object.values(TRACKING_MODES).join(', ')}`);
+      }
+
+      // Rack validation (Rack A, Rack B, Rack C, Rack D)
+      if (!row.rack || !ALLOWED_RACKS_UPPER.includes(row.rack)) {
+        rowErrors.push(`Invalid Rack '${row.rack || 'Missing'}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}`);
+      }
+
       // Quantity validation
       if (isNaN(row.quantity) || row.quantity < 0) {
         rowErrors.push(`Invalid quantity '${row.quantity}'. Must be non-negative number.`);
@@ -229,12 +252,16 @@ const previewImport = async (req, res, next) => {
         }
       }
 
-      // Duplicate Barcode within file check (if barcode given)
+      // Duplicate Barcode within file & database check (if barcode given)
       if (row.barcode) {
         if (fileBarcodeSet.has(row.barcode)) {
           rowErrors.push(`Duplicate Barcode '${row.barcode}' appears multiple times in file`);
         } else {
           fileBarcodeSet.add(row.barcode);
+          const dbBarcodeOwner = existingBarcodeMap.get(row.barcode);
+          if (dbBarcodeOwner && dbBarcodeOwner.trackingId.toUpperCase() !== row.trackingId) {
+            rowErrors.push(`Barcode '${row.barcode}' is already assigned to existing record (${dbBarcodeOwner.trackingId})`);
+          }
         }
       }
 
@@ -301,6 +328,12 @@ const executeImport = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'No rows provided to import' });
     }
 
+    // Load existing barcodes into a Set to prevent batch collisions
+    const existingBarcodesDocs = await InventoryRecord.find({}, 'barcode');
+    const usedBarcodes = new Set(
+      existingBarcodesDocs.map((d) => (d.barcode ? d.barcode.toUpperCase() : '')).filter(Boolean)
+    );
+
     let importedCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
@@ -309,6 +342,16 @@ const executeImport = async (req, res, next) => {
 
     for (const row of targetRows) {
       try {
+        if (row.isValid === false) {
+          failedCount++;
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: row.trackingId,
+            reason: (row.errors && row.errors.join('; ')) || 'Row failed validation during preview',
+          });
+          continue;
+        }
+
         if (!row.partNumber || !row.mpn || !row.trackingId) {
           failedCount++;
           failureDetails.push({ rowNumber: row.rowNumber, trackingId: row.trackingId, reason: 'Missing required fields' });
@@ -318,23 +361,69 @@ const executeImport = async (req, res, next) => {
         const cleanPartNumber = row.partNumber.trim().toUpperCase();
         const cleanMpn = row.mpn.trim().toUpperCase();
         const cleanTrackingId = row.trackingId.trim().toUpperCase();
-        const cleanBarcode = row.barcode ? row.barcode.trim().toUpperCase() : generateUniqueBarcode();
-        const cleanRack = row.rack ? row.rack.trim().toUpperCase() : 'RACK-01';
+        const cleanRack = row.rack ? row.rack.trim().toUpperCase() : '';
         const cleanBin = row.bin ? row.bin.trim().toUpperCase() : 'BIN-01';
-        const combinedLoc = `${cleanRack} / ${cleanBin}`;
-        const parsedQty = Number(row.quantity) >= 0 ? Number(row.quantity) : 0;
-        const parsedThreshold = Number(row.minStockThreshold) >= 0 ? Number(row.minStockThreshold) : 10;
-        const program = row.program || 'Renault Nissan';
+        const cleanTrackingMode = row.trackingMode
+          ? row.trackingMode.trim().toUpperCase()
+          : TRACKING_MODES.QUANTITY;
 
-        // Check existing
+        if (!cleanRack || !ALLOWED_RACKS_UPPER.includes(cleanRack)) {
+          failedCount++;
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: cleanTrackingId,
+            reason: `Invalid Rack '${cleanRack || 'Missing'}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}`,
+          });
+          continue;
+        }
+
+        if (!Object.values(TRACKING_MODES).includes(cleanTrackingMode)) {
+          failedCount++;
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: cleanTrackingId,
+            reason: `Invalid Tracking Mode '${cleanTrackingMode}'. Allowed: ${Object.values(TRACKING_MODES).join(', ')}`,
+          });
+          continue;
+        }
+
+        const combinedLoc = `${cleanRack} / ${cleanBin}`;
+        const parsedQty = Number(row.quantity);
+        const parsedThreshold = row.minStockThreshold !== undefined && row.minStockThreshold !== '' ? Number(row.minStockThreshold) : 10;
+        if (isNaN(parsedQty) || parsedQty < 0 || isNaN(parsedThreshold) || parsedThreshold < 0) {
+          failedCount++;
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: cleanTrackingId,
+            reason: 'Quantity and Minimum Stock Threshold must be valid non-negative numbers',
+          });
+          continue;
+        }
+
+        const matchingProgram = PREDEFINED_PROGRAMS.find(
+          (p) => p.toLowerCase() === String(row.program || '').trim().toLowerCase()
+        );
+        if (row.program && !matchingProgram) {
+          failedCount++;
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: cleanTrackingId,
+            reason: `Invalid Program '${row.program}'`,
+          });
+          continue;
+        }
+        const program = matchingProgram || 'Renault Nissan';
+
+        // Check existing by Tracking ID
         const existing = await InventoryRecord.findOne({ trackingId: cleanTrackingId });
 
         if (existing) {
+          // NEVER overwrite existing.barcode during stock updates or imports
           if (effectiveMode === 'SKIP_DUPLICATES') {
             skippedCount++;
             continue;
           } else if (effectiveMode === 'UPDATE_METADATA') {
-            // Update permitted metadata only — DO NOT ALTER STOCK!
+            // Update permitted metadata only — DO NOT ALTER STOCK OR BARCODE!
             existing.rack = cleanRack;
             existing.bin = cleanBin;
             existing.storageBox = combinedLoc;
@@ -342,10 +431,14 @@ const executeImport = async (req, res, next) => {
             if (row.remarks) existing.remarks = row.remarks.trim();
             existing.updatedBy = req.user?._id;
             await existing.save();
+            await TeamInventory.updateOne(
+              { inventoryRecord: existing._id, owningTeam: 'FLA' },
+              { $set: { rack: cleanRack, bin: cleanBin, assignedLocation: combinedLoc } }
+            );
             updatedCount++;
             continue;
           } else if (effectiveMode === 'IMPORT_AS_INWARD_RECEIPT') {
-            // Record genuine inward receipt transaction if qty > 0
+            // Record genuine inward receipt transaction if qty > 0 — preserve existing barcode
             if (parsedQty > 0) {
               const updated = await InventoryRecord.findOneAndUpdate(
                 { _id: existing._id },
@@ -362,6 +455,27 @@ const executeImport = async (req, res, next) => {
                 { new: true }
               );
 
+              await TeamInventory.findOneAndUpdate(
+                { inventoryRecord: updated._id, owningTeam: 'FLA' },
+                {
+                  $inc: { receivedQuantity: parsedQty },
+                  $set: {
+                    availableQuantity: updated.availableQuantity,
+                    rack: cleanRack,
+                    bin: cleanBin,
+                    assignedLocation: combinedLoc,
+                    lastTransferredBy: req.user?._id,
+                    active: true,
+                  },
+                  $setOnInsert: {
+                    inventoryRecord: updated._id,
+                    owningTeam: 'FLA',
+                    receivedDate: new Date(),
+                  },
+                },
+                { upsert: true }
+              );
+
               await StockTransaction.create({
                 transactionId: generateTxnId(TRANSACTION_TYPES.INWARD),
                 type: TRANSACTION_TYPES.INWARD,
@@ -376,6 +490,7 @@ const executeImport = async (req, res, next) => {
                 storageBox: combinedLoc,
                 quantity: parsedQty,
                 transactionDate: new Date(),
+                destinationTeam: 'FLA',
                 referenceNumber: 'EXCEL-IMPORT-RECEIPT',
                 remarks: `Stock Receipt imported via Excel: ${row.remarks || 'Batch inward'}`,
                 processedBy: req.user?._id,
@@ -390,6 +505,23 @@ const executeImport = async (req, res, next) => {
           }
         }
 
+        // For new records: verify supplied barcode uniqueness or auto-generate a guaranteed unique Code 128 barcode
+        let cleanBarcode = row.barcode ? row.barcode.trim().toUpperCase() : '';
+        if (cleanBarcode) {
+          if (usedBarcodes.has(cleanBarcode)) {
+            failedCount++;
+            failureDetails.push({
+              rowNumber: row.rowNumber,
+              trackingId: cleanTrackingId,
+              reason: `Duplicate Barcode '${cleanBarcode}' already exists in inventory or earlier in this batch`,
+            });
+            continue;
+          }
+          usedBarcodes.add(cleanBarcode);
+        } else {
+          cleanBarcode = await generateGuaranteedUniqueBarcode(usedBarcodes);
+        }
+
         // Create new record
         const newRecord = await InventoryRecord.create({
           partNumber: cleanPartNumber,
@@ -397,6 +529,7 @@ const executeImport = async (req, res, next) => {
           trackingId: cleanTrackingId,
           barcode: cleanBarcode,
           program,
+          trackingMode: cleanTrackingMode,
           availableQuantity: parsedQty,
           minStockThreshold: parsedThreshold,
           rack: cleanRack,
@@ -406,6 +539,20 @@ const executeImport = async (req, res, next) => {
           lastInwardDate: new Date(),
           createdBy: req.user?._id,
           updatedBy: req.user?._id,
+        });
+
+        // Create FLA Central Inventory balance
+        await TeamInventory.create({
+          inventoryRecord: newRecord._id,
+          owningTeam: 'FLA',
+          availableQuantity: parsedQty,
+          receivedQuantity: parsedQty,
+          assignedLocation: combinedLoc,
+          rack: cleanRack,
+          bin: cleanBin,
+          receivedDate: new Date(),
+          lastTransferredBy: req.user?._id,
+          active: true,
         });
 
         // Create initial INWARD movement if qty > 0
@@ -424,6 +571,7 @@ const executeImport = async (req, res, next) => {
             storageBox: combinedLoc,
             quantity: parsedQty,
             transactionDate: new Date(),
+            destinationTeam: 'FLA',
             referenceNumber: 'EXCEL-INITIAL-IMPORT',
             remarks: 'Initial stock from Excel upload',
             processedBy: req.user?._id,
@@ -662,9 +810,148 @@ const exportEnhancedExcel = async (req, res, next) => {
   }
 };
 
+// @desc    Download demo bulk upload sample workbook (.xlsx) without modifying MongoDB
+// @route   GET /api/inventory/import/sample
+// @access  Private
+const downloadSampleImportExcel = async (req, res, next) => {
+  try {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'VISTEON Inventory SaaS';
+    workbook.created = new Date();
+
+    const worksheet = workbook.addWorksheet('Bulk Import Sample', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+      pageSetup: { fitToPage: true, orientation: 'landscape' },
+    });
+
+    worksheet.columns = [
+      { header: 'Part Number', key: 'partNumber', width: 22 },
+      { header: 'MPN', key: 'mpn', width: 20 },
+      { header: 'Tracking ID', key: 'trackingId', width: 22 },
+      { header: 'Program', key: 'program', width: 18 },
+      { header: 'Tracking Mode', key: 'trackingMode', width: 16 },
+      { header: 'Quantity', key: 'quantity', width: 12 },
+      { header: 'Minimum Stock Threshold', key: 'minStockThreshold', width: 24 },
+      { header: 'Rack', key: 'rack', width: 14 },
+      { header: 'Bin', key: 'bin', width: 14 },
+      { header: 'Remarks', key: 'remarks', width: 34 },
+    ];
+
+    const headerRow = worksheet.getRow(1);
+    headerRow.height = 28;
+    headerRow.eachCell((cell) => {
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFF58220' }, // Visteon Orange
+      };
+      cell.font = {
+        name: 'Segoe UI',
+        bold: true,
+        color: { argb: 'FFFFFFFF' },
+        size: 11,
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: cell.col === 6 || cell.col === 7 ? 'center' : 'left',
+      };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+        bottom: { style: 'medium', color: { argb: 'FFD97706' } },
+      };
+    });
+
+    const sampleRows = [
+      {
+        partNumber: 'VP-DEMO-IC-101',
+        mpn: '24810-DEMO-01',
+        trackingId: 'TRK-DEMO-RN-001',
+        program: 'Renault Nissan',
+        trackingMode: 'QUANTITY',
+        quantity: 45,
+        minStockThreshold: 15,
+        rack: 'Rack A',
+        bin: 'BIN-01',
+        remarks: 'Sample cluster display IC batch',
+      },
+      {
+        partNumber: 'VP-DEMO-MCU-202',
+        mpn: 'MPC5748G-DEMO-02',
+        trackingId: 'TRK-DEMO-MH-002',
+        program: 'Mahindra',
+        trackingMode: 'QUANTITY',
+        quantity: 30,
+        minStockThreshold: 10,
+        rack: 'Rack B',
+        bin: 'BIN-04',
+        remarks: 'Sample automotive microcontroller lot',
+      },
+      {
+        partNumber: 'VP-DEMO-HUD-303',
+        mpn: 'HUD-OPT-DEMO-03',
+        trackingId: 'TRK-DEMO-TT-003',
+        program: 'Tata',
+        trackingMode: 'SERIALIZED',
+        quantity: 1,
+        minStockThreshold: 1,
+        rack: 'Rack C',
+        bin: 'BIN-07',
+        remarks: 'Sample serialized HUD optical prototype unit',
+      },
+      {
+        partNumber: 'VP-DEMO-CAN-404',
+        mpn: 'TJA1043-DEMO-04',
+        trackingId: 'TRK-DEMO-MS-004',
+        program: 'Maruti Suzuki',
+        trackingMode: 'QUANTITY',
+        quantity: 120,
+        minStockThreshold: 25,
+        rack: 'Rack D',
+        bin: 'BIN-12',
+        remarks: 'Sample high-speed CAN transceiver reel',
+      },
+    ];
+
+    sampleRows.forEach((sample, index) => {
+      const row = worksheet.addRow(sample);
+      row.height = 22;
+      row.eachCell((cell, colNumber) => {
+        cell.font = { name: 'Segoe UI', size: 10 };
+        cell.alignment = {
+          vertical: 'middle',
+          horizontal: colNumber === 6 || colNumber === 7 ? 'center' : 'left',
+        };
+        if (colNumber === 1 || colNumber === 2 || colNumber === 3) {
+          cell.numFmt = '@';
+        }
+        cell.border = {
+          bottom: { style: 'thin', color: { argb: 'FFF3F4F6' } },
+        };
+        if (index % 2 === 1) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFF9FAFB' },
+          };
+        }
+      });
+    });
+
+    const filename = 'Visteon_Bulk_Import_Sample.xlsx';
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   previewImport,
   executeImport,
   exportPrimaryExcel,
   exportEnhancedExcel,
+  downloadSampleImportExcel,
 };

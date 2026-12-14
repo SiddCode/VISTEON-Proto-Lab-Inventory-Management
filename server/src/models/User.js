@@ -1,9 +1,15 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-const { USER_ROLES } = require('../config/constants');
+const { USER_ROLES, TEAM_NAMES, ROLE_TO_TEAM } = require('../config/constants');
 
 const userSchema = new mongoose.Schema(
   {
+    accountKey: {
+      type: String,
+      enum: USER_ROLES,
+      unique: true,
+      sparse: true,
+    },
     name: {
       type: String,
       required: [true, 'Please enter name'],
@@ -26,7 +32,12 @@ const userSchema = new mongoose.Schema(
     role: {
       type: String,
       enum: USER_ROLES,
-      default: 'OPERATOR',
+      required: true,
+    },
+    team: {
+      type: String,
+      enum: TEAM_NAMES,
+      required: true,
     },
     active: {
       type: Boolean,
@@ -37,6 +48,17 @@ const userSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+// Ensure team and accountKey remain synchronized with role
+userSchema.pre('validate', function (next) {
+  if (this.role && ROLE_TO_TEAM[this.role]) {
+    this.team = ROLE_TO_TEAM[this.role];
+    if (!this.accountKey) {
+      this.accountKey = this.role;
+    }
+  }
+  next();
+});
 
 // Hash password before saving if modified
 userSchema.pre('save', async function (next) {

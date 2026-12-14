@@ -1,0 +1,513 @@
+import React, { useState, useEffect } from 'react';
+import { teamInventoryService } from '../../services/teamInventoryService';
+import { useAuth } from '../../context/AuthContext';
+import { useNotification } from '../../context/NotificationContext';
+import { TeamBadge } from '../common/Badge';
+import {
+  MapPin,
+  Plus,
+  Edit2,
+  Trash2,
+  Check,
+  X,
+  Power,
+  Lock,
+  RefreshCw,
+} from 'lucide-react';
+
+const TEAM_TABS = [
+  { key: 'FLA', label: 'FLA Central Inventory' },
+  { key: 'WIP_PROTO', label: 'WIP PROTO Inventory' },
+  { key: 'WIP_VIPRA', label: 'WIP VIPRA Inventory' },
+  { key: 'WIP_WARRANTY', label: 'WIP WARRANTY Inventory' },
+];
+
+export default function TeamStorageConfigPanel({ forcedTeam = null }) {
+  const { user } = useAuth();
+  const { notifySuccess, notifyError } = useNotification();
+
+  const isWip = ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'].includes(user?.role);
+  const [selectedTeam, setSelectedTeam] = useState(
+    forcedTeam || (isWip ? user.role : 'FLA')
+  );
+
+  const [racks, setRacks] = useState([]);
+  const [canEdit, setCanEdit] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  // Add Rack state
+  const [newRackName, setNewRackName] = useState('');
+  const [newRackPins, setNewRackPins] = useState('');
+  const [creatingRack, setCreatingRack] = useState(false);
+
+  // Inline Edit Rack state
+  const [editingRackId, setEditingRackId] = useState(null);
+  const [editRackName, setEditRackName] = useState('');
+
+  // Add Pin inputs per rack
+  const [pinInputs, setPinInputs] = useState({});
+
+  // Inline Edit Pin state
+  const [editingPinKey, setEditingPinKey] = useState(null); // `${rackId}:${pinId}`
+  const [editPinCode, setEditPinCode] = useState('');
+
+  const activeTeam = forcedTeam || (isWip ? user.role : selectedTeam);
+
+  const fetchLocations = async () => {
+    setLoading(true);
+    try {
+      const res = await teamInventoryService.getTeamLocations({
+        team: activeTeam,
+        includeInactive: 'true',
+      });
+      if (res.success) {
+        setRacks(res.racks || []);
+        setCanEdit(Boolean(res.canEdit));
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to load storage locations.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchLocations();
+  }, [activeTeam]);
+
+  const handleCreateRack = async (e) => {
+    e.preventDefault();
+    if (!newRackName.trim() || creatingRack) return;
+
+    const pinsArray = newRackPins
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setCreatingRack(true);
+    try {
+      const res = await teamInventoryService.createRack({
+        team: activeTeam,
+        name: newRackName.trim(),
+        pins: pinsArray,
+      });
+      if (res.success) {
+        notifySuccess(res.message);
+        setNewRackName('');
+        setNewRackPins('');
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to add Rack.');
+    } finally {
+      setCreatingRack(false);
+    }
+  };
+
+  const handleSaveRackEdit = async (rackId) => {
+    if (!editRackName.trim()) {
+      notifyError('Rack name cannot be empty.');
+      return;
+    }
+    try {
+      const res = await teamInventoryService.updateRack(rackId, { name: editRackName.trim() });
+      if (res.success) {
+        notifySuccess(res.message);
+        setEditingRackId(null);
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to rename Rack.');
+    }
+  };
+
+  const handleToggleRackActive = async (rack) => {
+    try {
+      const res = await teamInventoryService.updateRack(rack._id, { active: !rack.active });
+      if (res.success) {
+        notifySuccess(res.message);
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Cannot update Rack status.');
+    }
+  };
+
+  const handleDeleteRack = async (rack) => {
+    if (!window.confirm(`Delete Rack '${rack.name}' from ${activeTeam.replace('_', ' ')}?`)) return;
+    try {
+      const res = await teamInventoryService.deleteRack(rack._id);
+      if (res.success) {
+        notifySuccess(res.message);
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Cannot delete Rack.');
+    }
+  };
+
+  const handleAddPin = async (e, rackId) => {
+    e.preventDefault();
+    const code = (pinInputs[rackId] || '').trim();
+    if (!code) return;
+    try {
+      const res = await teamInventoryService.addPin(rackId, { code });
+      if (res.success) {
+        notifySuccess(res.message);
+        setPinInputs((prev) => ({ ...prev, [rackId]: '' }));
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to add Pin.');
+    }
+  };
+
+  const handleSavePinEdit = async (rackId, pinId) => {
+    if (!editPinCode.trim()) {
+      notifyError('Pin code cannot be empty.');
+      return;
+    }
+    try {
+      const res = await teamInventoryService.updatePin(rackId, pinId, { code: editPinCode.trim() });
+      if (res.success) {
+        notifySuccess(res.message);
+        setEditingPinKey(null);
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to rename Pin.');
+    }
+  };
+
+  const handleTogglePinActive = async (rackId, pin) => {
+    try {
+      const res = await teamInventoryService.updatePin(rackId, pin._id, { active: !pin.active });
+      if (res.success) {
+        notifySuccess(res.message);
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Cannot update Pin status.');
+    }
+  };
+
+  const handleDeletePin = async (rackId, pin) => {
+    if (!window.confirm(`Delete Pin '${pin.code}'?`)) return;
+    try {
+      const res = await teamInventoryService.deletePin(rackId, pin._id);
+      if (res.success) {
+        notifySuccess(res.message);
+        fetchLocations();
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Cannot delete Pin.');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header + Team Switcher (for ADMIN & FLA) */}
+      <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <MapPin className="w-5 h-5 text-[#F58220]" />
+            <div>
+              <h3 className="text-sm font-black text-[#20252B]">
+                Independent Team Storage Location Configuration (Rack &amp; Pin)
+              </h3>
+              <p className="text-[11px] text-gray-500">
+                Each team manages its own physical Racks and Pins independently. Components with stock cannot be deleted or disabled until relocated.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <TeamBadge team={activeTeam.replace('_', ' ')} />
+            <button
+              type="button"
+              onClick={fetchLocations}
+              className="p-1.5 text-gray-500 hover:text-gray-700 bg-gray-50 border border-gray-200 rounded-lg"
+              title="Refresh Locations"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {!isWip && !forcedTeam && (
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
+            {TEAM_TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setSelectedTeam(t.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  activeTeam === t.key
+                    ? 'bg-[#20252B] text-white'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!canEdit && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-900 flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>
+              <strong>View-Only Administrative Mode:</strong> Only {activeTeam.replace('_', ' ')} or ADMIN can add, edit, disable, or delete {activeTeam.replace('_', ' ')} Racks &amp; Pins.
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Add Rack Form */}
+      {canEdit && (
+        <form
+          onSubmit={handleCreateRack}
+          className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+        >
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
+              New Rack Name ({activeTeam.replace('_', ' ')}) <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={newRackName}
+              onChange={(e) => setNewRackName(e.target.value)}
+              placeholder="e.g. PROTO-RACK-3"
+              className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
+              Initial Pins (Comma-Separated, Optional)
+            </label>
+            <input
+              type="text"
+              value={newRackPins}
+              onChange={(e) => setNewRackPins(e.target.value)}
+              placeholder="e.g. PR3-P01, PR3-P02, PR3-P03"
+              className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={creatingRack}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-2xs"
+          >
+            <Plus className="w-4 h-4" />
+            {creatingRack ? 'Adding Rack...' : 'Add Rack'}
+          </button>
+        </form>
+      )}
+
+      {/* Racks & Pins Grid */}
+      {loading ? (
+        <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-xs text-gray-500">
+          Loading storage Racks &amp; Pins...
+        </div>
+      ) : racks.length === 0 ? (
+        <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-xs text-gray-500">
+          No Racks configured yet for {activeTeam.replace('_', ' ')}.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {racks.map((rack) => (
+            <div
+              key={rack._id}
+              className={`bg-white rounded-xl border shadow-xs overflow-hidden ${
+                rack.active ? 'border-gray-200' : 'border-gray-200 opacity-70 bg-gray-50'
+              }`}
+            >
+              {/* Rack Card Header */}
+              <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
+                {editingRackId === rack._id ? (
+                  <div className="flex items-center gap-1.5 flex-1">
+                    <input
+                      type="text"
+                      value={editRackName}
+                      onChange={(e) => setEditRackName(e.target.value)}
+                      className="px-2 py-1 text-xs font-bold border border-gray-300 rounded bg-white flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSaveRackEdit(rack._id)}
+                      className="p-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded"
+                      title="Save Rack Name"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingRackId(null)}
+                      className="p-1 text-gray-500 hover:bg-gray-200 rounded"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono font-black text-sm text-[#20252B]">{rack.name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        rack.active
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-gray-200 text-gray-600 border-gray-300'
+                      }`}
+                    >
+                      {rack.active ? 'Active' : 'Disabled'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-50 text-[#C96311] border border-orange-200">
+                      {rack.componentCount || 0} SKU(s) stored
+                    </span>
+                  </div>
+                )}
+
+                {canEdit && editingRackId !== rack._id && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRackId(rack._id);
+                        setEditRackName(rack.name);
+                      }}
+                      className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded"
+                      title="Edit Rack Name"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleRackActive(rack)}
+                      className="p-1.5 text-gray-500 hover:text-amber-700 hover:bg-amber-50 rounded"
+                      title={rack.active ? 'Disable Unused Rack' : 'Enable Rack'}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteRack(rack)}
+                      className="p-1.5 text-gray-500 hover:text-rose-700 hover:bg-rose-50 rounded"
+                      title="Delete Empty Rack"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Pins List & Add Pin Form */}
+              <div className="p-4 space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {(rack.pins || []).length === 0 ? (
+                    <span className="text-[11px] text-gray-400">No Pins configured under this Rack.</span>
+                  ) : (
+                    rack.pins.map((pin) => {
+                      const pKey = `${rack._id}:${pin._id}`;
+                      return editingPinKey === pKey ? (
+                        <div key={pin._id} className="inline-flex items-center gap-1 bg-white border border-[#F58220] rounded-lg px-2 py-1">
+                          <input
+                            type="text"
+                            value={editPinCode}
+                            onChange={(e) => setEditPinCode(e.target.value)}
+                            className="w-20 text-[11px] font-mono font-bold focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSavePinEdit(rack._id, pin._id)}
+                            className="text-emerald-700 hover:text-emerald-900"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPinKey(null)}
+                            className="text-gray-500"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          key={pin._id}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
+                            pin.active
+                              ? 'bg-gray-50 border-gray-200 text-[#20252B]'
+                              : 'bg-gray-100 border-gray-300 text-gray-400 line-through'
+                          }`}
+                        >
+                          <span className="font-bold">{pin.code}</span>
+                          {pin.componentCount > 0 && (
+                            <span className="px-1 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                              {pin.componentCount}
+                            </span>
+                          )}
+                          {canEdit && (
+                            <div className="inline-flex items-center gap-0.5 ml-1 border-l border-gray-300 pl-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPinKey(pKey);
+                                  setEditPinCode(pin.code);
+                                }}
+                                className="text-gray-400 hover:text-blue-700"
+                                title="Edit Pin Number"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePinActive(rack._id, pin)}
+                                className="text-gray-400 hover:text-amber-700"
+                                title={pin.active ? 'Disable Unused Pin' : 'Enable Pin'}
+                              >
+                                <Power className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePin(rack._id, pin)}
+                                className="text-gray-400 hover:text-rose-700"
+                                title="Delete Empty Pin"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {canEdit && rack.active && (
+                  <form onSubmit={(e) => handleAddPin(e, rack._id)} className="flex gap-2 pt-2 border-t border-gray-100">
+                    <input
+                      type="text"
+                      value={pinInputs[rack._id] || ''}
+                      onChange={(e) =>
+                        setPinInputs((prev) => ({ ...prev, [rack._id]: e.target.value }))
+                      }
+                      placeholder={`Add Pin under ${rack.name} (e.g. P-04)`}
+                      className="flex-1 px-2.5 py-1.5 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F58220] focus:bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#20252B] hover:bg-gray-800 rounded-lg"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#F58220]" />
+                      Add Pin
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

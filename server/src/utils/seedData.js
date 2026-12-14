@@ -4,6 +4,8 @@ const InventoryRecord = require('../models/InventoryRecord');
 const StockTransaction = require('../models/StockTransaction');
 const Settings = require('../models/Settings');
 const { PREDEFINED_PROGRAMS, TRANSACTION_TYPES } = require('../config/constants');
+const migrateAndEnsureFixedAccounts = require('./migrateTeams');
+const migrateTeamInventoryBalances = require('./migrateTeamInventory');
 
 const seedDatabase = async ({ forceReset = false } = {}) => {
   console.log(`[Seed] Starting VISTEON Inventory Database Seeding (forceReset: ${forceReset})...`);
@@ -11,9 +13,13 @@ const seedDatabase = async ({ forceReset = false } = {}) => {
   // 1. If explicit forceReset is requested, clear existing records
   if (forceReset) {
     console.log('[Seed] Force reset active: purging existing collections...');
+    const TeamInventory = require('../models/TeamInventory');
+    const ComponentRequest = require('../models/ComponentRequest');
     await Promise.all([
       User.deleteMany({}),
       InventoryRecord.deleteMany({}),
+      TeamInventory.deleteMany({}),
+      ComponentRequest.deleteMany({}),
       StockTransaction.deleteMany({}),
       Settings.deleteMany({}),
     ]);
@@ -32,36 +38,15 @@ const seedDatabase = async ({ forceReset = false } = {}) => {
     console.log('[Seed] Default settings created.');
   }
 
-  // 3. Ensure Default Users exist idempotently without overwriting
-  let adminUser = await User.findOne({ email: 'admin@visteon.com' });
-  if (!adminUser) {
-    adminUser = await User.create({
-      name: 'Visteon Operations Lead',
-      email: 'admin@visteon.com',
-      password: process.env.DEFAULT_ADMIN_PASSWORD || 'admin123',
-      role: 'ADMIN',
-    });
-    console.log('[Seed] Admin user created: admin@visteon.com');
-  } else {
-    console.log('[Seed] Admin user verified: admin@visteon.com');
-  }
-
-  let operatorUser = await User.findOne({ email: 'operator@visteon.com' });
-  if (!operatorUser) {
-    operatorUser = await User.create({
-      name: 'Plant Operator',
-      email: 'operator@visteon.com',
-      password: process.env.DEFAULT_OPERATOR_PASSWORD || 'operator123',
-      role: 'OPERATOR',
-    });
-    console.log('[Seed] Operator user created: operator@visteon.com');
-  } else {
-    console.log('[Seed] Operator user verified: operator@visteon.com');
-  }
+  // 3. Migrate & Ensure the 5 Fixed Team Accounts exist idempotently without overwriting existing data
+  await migrateAndEnsureFixedAccounts();
+  const adminUser = await User.findOne({ accountKey: 'ADMIN' });
+  const flaUser = await User.findOne({ accountKey: 'FLA' });
 
   // 4. Check if inventory records already exist
   const existingPartsCount = await InventoryRecord.countDocuments();
   if (existingPartsCount > 0 && !forceReset) {
+    await migrateTeamInventoryBalances();
     console.log(`[Seed] Database already contains ${existingPartsCount} active inventory records. Preserving existing inventory & transactions (idempotent).`);
     return;
   }
@@ -323,11 +308,12 @@ const seedDatabase = async ({ forceReset = false } = {}) => {
       recipient: out.recipient,
       referenceNumber: out.ref,
       remarks: out.remarks,
-      processedBy: operatorUser._id,
-      processedByName: operatorUser.name,
+      processedBy: (flaUser || adminUser)._id,
+      processedByName: (flaUser || adminUser).name,
     });
   }
 
+  await migrateTeamInventoryBalances();
   console.log('[Seed] VISTEON Database successfully seeded with enhanced parts and transactions!');
 };
 

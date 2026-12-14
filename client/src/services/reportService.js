@@ -6,6 +6,11 @@ export const reportService = {
     return response.data;
   },
 
+  async getTransferReport(params = {}) {
+    const response = await api.get('/reports/transfers', { params });
+    return response.data;
+  },
+
   async exportOutwardCsv(params = {}) {
     const response = await api.get('/reports/outward/export', {
       params,

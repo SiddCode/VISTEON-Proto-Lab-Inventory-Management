@@ -92,6 +92,10 @@ app.get('/', (req, res) => {
     endpoints: {
       health: '/api/health',
       auth: '/api/auth',
+      availability: '/api/availability',
+      requests: '/api/requests',
+      teamInventory: '/api/team-inventory',
+      users: '/api/users',
       inventory: '/api/inventory',
       stock: '/api/stock',
       dashboard: '/api/dashboard',
@@ -130,6 +134,12 @@ app.get('/api/health', (req, res) => {
 
 // Mount modular API routes
 app.use('/api/auth', authLimiter, require('./routes/auth'));
+app.use('/api/availability', require('./routes/availability'));
+app.use('/api/requests', require('./routes/requests'));
+app.use('/api/team-inventory', require('./routes/teamInventory'));
+app.use('/api/team-locations', require('./routes/teamLocations'));
+app.use('/api/issue-history', require('./routes/issueHistory'));
+app.use('/api/users', require('./routes/users'));
 app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/stock', require('./routes/stock'));
 app.use('/api/dashboard', require('./routes/dashboard'));

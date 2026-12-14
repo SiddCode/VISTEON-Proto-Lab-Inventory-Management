@@ -1,5 +1,6 @@
 const StockTransaction = require('../models/StockTransaction');
-const { TRANSACTION_TYPES, PREDEFINED_PROGRAMS } = require('../config/constants');
+const { TRANSACTION_TYPES, PREDEFINED_PROGRAMS, INVENTORY_TEAMS } = require('../config/constants');
+const { getTeamInventoryTotals } = require('./teamInventoryController');
 
 // Helper to build outward transaction query from request params
 const buildOutwardQuery = (params) => {
@@ -170,7 +171,151 @@ const exportOutwardCsv = async (req, res, next) => {
   }
 };
 
+// @desc    Get categorized movement & transfer report distinguishing inward receipts, FLA issues/transfers, team receipts, and returns without double counting
+// @route   GET /api/reports/transfers
+// @access  Private (ADMIN, FLA)
+const getTransferAndCategoryReport = async (req, res, next) => {
+  try {
+    const {
+      category = 'ALL', // ALL | FLA_INWARD | FLA_ISSUES | TEAM_RECEIPTS | TEAM_RETURNS
+      team = 'ALL',
+      q = '',
+      startDate,
+      endDate,
+      page = 1,
+      limit = 20,
+    } = req.query;
+
+    const query = {};
+
+    if (category === 'FLA_INWARD') {
+      query.type = TRANSACTION_TYPES.INWARD;
+      query.sourceTeam = { $in: ['', null] };
+    } else if (category === 'FLA_ISSUES') {
+      query.type = TRANSACTION_TYPES.OUTWARD;
+    } else if (category === 'TEAM_RECEIPTS') {
+      query.type = TRANSACTION_TYPES.TRANSFER_IN;
+    } else if (category === 'TEAM_RETURNS') {
+      query.type = TRANSACTION_TYPES.TEAM_RETURN;
+    } else {
+      query.type = {
+        $in: [
+          TRANSACTION_TYPES.INWARD,
+          TRANSACTION_TYPES.OUTWARD,
+          TRANSACTION_TYPES.TRANSFER_IN,
+          TRANSACTION_TYPES.TEAM_RETURN,
+        ],
+      };
+    }
+
+    if (team && team !== 'ALL' && INVENTORY_TEAMS.includes(team)) {
+      query.$or = [{ sourceTeam: team }, { destinationTeam: team }];
+    }
+
+    if (q && q.trim()) {
+      const searchRegex = new RegExp(q.trim(), 'i');
+      const searchCond = [
+        { transferId: searchRegex },
+        { transactionId: searchRegex },
+        { requestId: searchRegex },
+        { partNumber: searchRegex },
+        { mpn: searchRegex },
+        { trackingId: searchRegex },
+        { recipient: searchRegex },
+      ];
+      if (query.$or) {
+        query.$and = [{ $or: query.$or }, { $or: searchCond }];
+        delete query.$or;
+      } else {
+        query.$or = searchCond;
+      }
+    }
+
+    if (startDate || endDate) {
+      query.transactionDate = {};
+      if (startDate) query.transactionDate.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.transactionDate.$lte = end;
+      }
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [transactions, totalItems, categoryBreakdownAgg, stockTotalsResult] = await Promise.all([
+      StockTransaction.find(query)
+        .sort({ transactionDate: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .populate('processedBy', 'name team')
+        .lean(),
+      StockTransaction.countDocuments(query),
+      StockTransaction.aggregate([
+        {
+          $group: {
+            _id: {
+              type: '$type',
+              hasSourceTeam: { $ne: [{ $ifNull: ['$sourceTeam', ''] }, ''] },
+              hasDestTeam: { $ne: [{ $ifNull: ['$destinationTeam', ''] }, ''] },
+            },
+            units: { $sum: '$quantity' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      getTeamInventoryTotals(),
+    ]);
+
+    const categorySummary = {
+      flaInwardReceipts: { units: 0, count: 0 },
+      flaDirectOutward: { units: 0, count: 0 },
+      flaTransfersToTeams: { units: 0, count: 0 },
+      teamReceipts: { units: 0, count: 0 },
+      teamReturnsToFla: { units: 0, count: 0 },
+    };
+
+    categoryBreakdownAgg.forEach((b) => {
+      const t = b._id.type;
+      if (t === TRANSACTION_TYPES.INWARD && !b._id.hasSourceTeam) {
+        categorySummary.flaInwardReceipts.units += b.units;
+        categorySummary.flaInwardReceipts.count += b.count;
+      } else if (t === TRANSACTION_TYPES.OUTWARD && !b._id.hasDestTeam) {
+        categorySummary.flaDirectOutward.units += b.units;
+        categorySummary.flaDirectOutward.count += b.count;
+      } else if (t === TRANSACTION_TYPES.OUTWARD && b._id.hasDestTeam) {
+        categorySummary.flaTransfersToTeams.units += b.units;
+        categorySummary.flaTransfersToTeams.count += b.count;
+      } else if (t === TRANSACTION_TYPES.TRANSFER_IN) {
+        categorySummary.teamReceipts.units += b.units;
+        categorySummary.teamReceipts.count += b.count;
+      } else if (t === TRANSACTION_TYPES.TEAM_RETURN) {
+        categorySummary.teamReturnsToFla.units += b.units;
+        categorySummary.teamReturnsToFla.count += b.count;
+      }
+    });
+
+    res.json({
+      success: true,
+      transactions,
+      categorySummary,
+      consolidatedStock: stockTotalsResult,
+      pagination: {
+        totalItems,
+        totalPages: Math.ceil(totalItems / limitNum) || 1,
+        currentPage: pageNum,
+        limit: limitNum,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getOutwardReport,
   exportOutwardCsv,
+  getTransferAndCategoryReport,
 };

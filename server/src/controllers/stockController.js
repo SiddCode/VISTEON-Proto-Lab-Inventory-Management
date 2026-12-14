@@ -1,4 +1,5 @@
 const InventoryRecord = require('../models/InventoryRecord');
+const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
 const { TRANSACTION_TYPES } = require('../config/constants');
 const { generateTxnId } = require('./inventoryController');
@@ -80,6 +81,28 @@ const receiveStock = async (req, res, next) => {
 
     const effectiveDate = inwardDate ? new Date(inwardDate) : new Date();
 
+    // Sync FLA Central Inventory balance in TeamInventory
+    await TeamInventory.findOneAndUpdate(
+      { inventoryRecord: updatedRecord._id, owningTeam: 'FLA' },
+      {
+        $inc: { receivedQuantity: parsedQty },
+        $set: {
+          availableQuantity: updatedRecord.availableQuantity,
+          rack: updatedRecord.rack,
+          bin: updatedRecord.bin,
+          assignedLocation: updatedRecord.storageBox,
+          lastTransferredBy: req.user?._id,
+          active: true,
+        },
+        $setOnInsert: {
+          inventoryRecord: updatedRecord._id,
+          owningTeam: 'FLA',
+          receivedDate: effectiveDate,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
     // Create immutable stock transaction
     const transaction = await StockTransaction.create({
       transactionId: generateTxnId(TRANSACTION_TYPES.INWARD),
@@ -95,6 +118,7 @@ const receiveStock = async (req, res, next) => {
       storageBox: updatedRecord.storageBox,
       quantity: parsedQty,
       transactionDate: effectiveDate,
+      destinationTeam: 'FLA',
       referenceNumber: referenceNumber ? referenceNumber.trim() : '',
       remarks: remarks ? remarks.trim() : 'Stock Inward Receipt',
       processedBy: req.user?._id,
@@ -194,6 +218,26 @@ const issueStock = async (req, res, next) => {
       });
     }
 
+    // Keep FLA Central Inventory balance synced
+    await TeamInventory.findOneAndUpdate(
+      { inventoryRecord: updatedRecord._id, owningTeam: 'FLA' },
+      {
+        $set: {
+          availableQuantity: updatedRecord.availableQuantity,
+          lastTransferredBy: req.user?._id,
+        },
+        $setOnInsert: {
+          inventoryRecord: updatedRecord._id,
+          owningTeam: 'FLA',
+          assignedLocation: updatedRecord.storageBox,
+          rack: updatedRecord.rack,
+          bin: updatedRecord.bin,
+          receivedDate: updatedRecord.lastInwardDate || new Date(),
+        },
+      },
+      { upsert: true }
+    );
+
     const effectiveDate = outwardDate ? new Date(outwardDate) : new Date();
 
     // Create immutable outward stock transaction
@@ -211,6 +255,7 @@ const issueStock = async (req, res, next) => {
       storageBox: updatedRecord.storageBox,
       quantity: parsedQty,
       transactionDate: effectiveDate,
+      sourceTeam: 'FLA',
       recipient: recipient ? recipient.trim() : 'General Assembly / Dispatch',
       referenceNumber: referenceNumber ? referenceNumber.trim() : '',
       remarks: remarks ? remarks.trim() : 'Stock Outward Dispatch',
@@ -240,6 +285,7 @@ const getTransactions = async (req, res, next) => {
       q,
       startDate,
       endDate,
+      mine,
       sortBy = 'transactionDate',
       sortOrder = 'desc',
       page = 1,
@@ -247,6 +293,10 @@ const getTransactions = async (req, res, next) => {
     } = req.query;
 
     const query = {};
+
+    if (mine === 'true' && req.user?._id) {
+      query.processedBy = req.user._id;
+    }
 
     if (type && type !== 'ALL') {
       query.type = type;

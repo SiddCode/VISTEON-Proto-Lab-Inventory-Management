@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
 
 const generateToken = (id) => {
   return jwt.sign(
@@ -53,12 +54,20 @@ const login = async (req, res, next) => {
       });
     }
 
-    // 4. Verify account active state
+    // 4. Verify account active state & valid fixed team role
     if (!user.active) {
       console.warn(`[Auth] Login rejected: Account deactivated for email ${cleanEmail}`);
       return res.status(403).json({
         success: false,
         message: 'This account has been deactivated. Please contact administrator.',
+      });
+    }
+
+    if (!USER_ROLES.includes(user.role)) {
+      console.warn(`[Auth] Login rejected: Legacy/invalid role for email ${cleanEmail}`);
+      return res.status(403).json({
+        success: false,
+        message: 'This account does not belong to one of the 5 authorized VISTEON teams.',
       });
     }
 
@@ -75,8 +84,9 @@ const login = async (req, res, next) => {
 
     // 6. Generate signed JWT token
     const token = generateToken(user._id);
+    const resolvedTeam = user.team || ROLE_TO_TEAM[user.role];
 
-    console.log(`[Auth] Login successful: ${cleanEmail} (ID: ${user._id}, Role: ${user.role})`);
+    console.log(`[Auth] Login successful: ${cleanEmail} (ID: ${user._id}, Role: ${user.role}, Team: ${resolvedTeam})`);
 
     // Explicitly guarantee application/json response header
     res.setHeader('Content-Type', 'application/json');
@@ -86,9 +96,11 @@ const login = async (req, res, next) => {
       token,
       user: {
         id: user._id,
+        accountKey: user.accountKey || user.role,
         name: user.name,
         email: user.email,
         role: user.role,
+        team: resolvedTeam,
       },
     });
   } catch (err) {
@@ -118,9 +130,11 @@ const getMe = async (req, res, next) => {
       success: true,
       user: {
         id: user._id,
+        accountKey: user.accountKey || user.role,
         name: user.name,
         email: user.email,
         role: user.role,
+        team: user.team || ROLE_TO_TEAM[user.role],
       },
     });
   } catch (err) {
@@ -128,44 +142,17 @@ const getMe = async (req, res, next) => {
   }
 };
 
-// @desc    Register a new user (Admin only)
+// @desc    Public/arbitrary registration is disabled (only 5 fixed accounts managed by ADMIN)
 // @route   POST /api/auth/register
-// @access  Private/Admin
-const register = async (req, res, next) => {
-  try {
-    const { name, email, password, role } = req.body;
-
-    const userExists = await User.findOne({ email: email.toLowerCase().trim() });
-    if (userExists) {
-      return res.status(400).json({
-        success: false,
-        message: 'User with this email already exists',
-      });
-    }
-
-    const user = await User.create({
-      name,
-      email: email.toLowerCase().trim(),
-      password,
-      role: role || 'OPERATOR',
-    });
-
-    res.status(201).json({
-      success: true,
-      message: 'User created successfully',
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-    });
-  } catch (err) {
-    next(err);
-  }
+// @access  Private/Admin (blocked)
+const register = async (req, res) => {
+  return res.status(403).json({
+    success: false,
+    message: 'Arbitrary user registration is disabled. Only the 5 fixed accounts (ADMIN, FLA, WIP PROTO, WIP VIPRA, WIP WARRANTY) are permitted.',
+  });
 };
 
-// @desc    Update password / profile
+// @desc    Update password / profile (never allows changing role or team)
 // @route   PUT /api/auth/profile
 // @access  Private
 const updateProfile = async (req, res, next) => {
@@ -173,6 +160,13 @@ const updateProfile = async (req, res, next) => {
     const user = await User.findById(req.user.id).select('+password');
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (req.body.role || req.body.team || req.body.accountKey) {
+      return res.status(403).json({
+        success: false,
+        message: 'Users are not permitted to change their assigned role or team.',
+      });
     }
 
     if (req.body.name) {
@@ -197,9 +191,11 @@ const updateProfile = async (req, res, next) => {
       message: 'Profile updated successfully',
       user: {
         id: user._id,
+        accountKey: user.accountKey || user.role,
         name: user.name,
         email: user.email,
         role: user.role,
+        team: user.team || ROLE_TO_TEAM[user.role],
       },
     });
   } catch (err) {

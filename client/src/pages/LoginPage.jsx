@@ -223,35 +223,17 @@ export default function LoginPage() {
             </div>
           </form>
 
-          {/* Quick Demo Access Credentials */}
+          {/* Authorized Team Access Notice (No hardcoded passwords) */}
           <div className="mt-6 pt-5 border-t border-gray-100">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2.5 text-center">
-              Quick One-Click Demo Credentials
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2 text-center">
+              Authorized VISTEON Team Portals
             </p>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => fillCredentials('admin@visteon.com', 'admin123')}
-                className="flex flex-col items-start p-2.5 rounded-lg border border-gray-200 hover:border-[#F58220] hover:bg-[#FFF3E8]/40 transition-colors text-left"
-              >
-                <span className="font-bold text-[#20252B] flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#F58220]" />
-                  Admin
-                </span>
-                <span className="text-[10px] text-gray-500 truncate w-full">admin@visteon.com</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => fillCredentials('operator@visteon.com', 'operator123')}
-                className="flex flex-col items-start p-2.5 rounded-lg border border-gray-200 hover:border-[#F58220] hover:bg-[#FFF3E8]/40 transition-colors text-left"
-              >
-                <span className="font-bold text-[#20252B] flex items-center gap-1">
-                  <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                  Operator
-                </span>
-                <span className="text-[10px] text-gray-500 truncate w-full">operator@visteon.com</span>
-              </button>
+            <div className="flex flex-wrap justify-center gap-1.5 text-[10px] font-semibold text-gray-600">
+              <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200">ADMIN</span>
+              <span className="px-2 py-0.5 rounded bg-[#FFF3E8] text-[#C96311] border border-[#F58220]/30">FLA</span>
+              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">WIP PROTO</span>
+              <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">WIP VIPRA</span>
+              <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200">WIP WARRANTY</span>
             </div>
           </div>
         </div>

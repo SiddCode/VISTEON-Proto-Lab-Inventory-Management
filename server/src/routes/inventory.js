@@ -19,27 +19,29 @@ const {
   executeImport,
   exportPrimaryExcel,
   exportEnhancedExcel,
+  downloadSampleImportExcel,
 } = require('../controllers/excelController');
 
 const { protect, authorize } = require('../middleware/auth');
 
-// Export routes (Must be before /:id)
-router.get('/export/excel', protect, exportPrimaryExcel);
-router.get('/export/enhanced', protect, exportEnhancedExcel);
+// Export routes (Must be before /:id) — Restricted to ADMIN and FLA
+router.get('/export/excel', protect, authorize('ADMIN', 'FLA'), exportPrimaryExcel);
+router.get('/export/enhanced', protect, authorize('ADMIN', 'FLA'), exportEnhancedExcel);
 
-// Import routes (Must be before /:id)
-router.post('/import/preview', protect, upload.single('file'), previewImport);
-router.post('/import/confirm', protect, executeImport);
+// Import routes (Must be before /:id) — Restricted to ADMIN and FLA
+router.get('/import/sample', protect, authorize('ADMIN', 'FLA'), downloadSampleImportExcel);
+router.post('/import/preview', protect, authorize('ADMIN', 'FLA'), upload.single('file'), previewImport);
+router.post('/import/confirm', protect, authorize('ADMIN', 'FLA'), executeImport);
 
-// Base inventory routes
+// Base inventory routes — Restricted to ADMIN and FLA
 router.route('/')
-  .get(protect, getInventory)
-  .post(protect, createPart);
+  .get(protect, authorize('ADMIN', 'FLA'), getInventory)
+  .post(protect, authorize('ADMIN', 'FLA'), createPart);
 
-// Single record routes
+// Single record routes — Restricted to ADMIN and FLA (delete ADMIN only)
 router.route('/:id')
-  .get(protect, getInventoryById)
-  .patch(protect, updatePart)
+  .get(protect, authorize('ADMIN', 'FLA'), getInventoryById)
+  .patch(protect, authorize('ADMIN', 'FLA'), updatePart)
   .delete(protect, authorize('ADMIN'), deletePart);
 
 module.exports = router;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { reportService } from '../services/reportService';
-import { ProgramBadge } from '../components/common/Badge';
+import { ProgramBadge, TransactionTypeBadge } from '../components/common/Badge';
 import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import LoadingSpinner, { SkeletonRow } from '../components/common/LoadingSpinner';
@@ -22,6 +22,12 @@ import {
 
 export default function ReportsPage() {
   const { notifySuccess, notifyError } = useNotification();
+
+  const [reportTab, setReportTab] = useState('OUTWARD'); // OUTWARD | TRANSFERS
+  const [transferData, setTransferData] = useState(null);
+  const [transferCategory, setTransferCategory] = useState('ALL');
+  const [transferTeam, setTransferTeam] = useState('ALL');
+  const [transferPage, setTransferPage] = useState(1);
 
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -76,15 +82,48 @@ export default function ReportsPage() {
     }
   };
 
+  const fetchTransferReports = async () => {
+    setLoading(true);
+    try {
+      const params = {
+        page: transferPage,
+        limit: 20,
+        category: transferCategory,
+        team: transferTeam,
+      };
+      if (searchQuery.trim()) params.q = searchQuery.trim();
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
+
+      const res = await reportService.getTransferReport(params);
+      if (res.success) {
+        setTransferData(res);
+      }
+    } catch (err) {
+      console.error('Failed to load transfer reports:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    fetchReports();
-  }, [currentPage, programFilter, recipientFilter, startDate, endDate, sortBy, sortOrder]);
+    if (reportTab === 'OUTWARD') {
+      fetchReports();
+    } else {
+      fetchTransferReports();
+    }
+  }, [reportTab, currentPage, programFilter, recipientFilter, startDate, endDate, sortBy, sortOrder, transferCategory, transferTeam, transferPage]);
 
   // Debounced search
   useEffect(() => {
     const timer = setTimeout(() => {
-      setCurrentPage(1);
-      fetchReports();
+      if (reportTab === 'OUTWARD') {
+        setCurrentPage(1);
+        fetchReports();
+      } else {
+        setTransferPage(1);
+        fetchTransferReports();
+      }
     }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
@@ -144,25 +183,182 @@ export default function ReportsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200 text-xs font-bold">
+            <button
+              onClick={() => setReportTab('OUTWARD')}
+              className={`px-3 py-1.5 rounded-lg transition-colors ${
+                reportTab === 'OUTWARD' ? 'bg-[#20252B] text-white' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Outward Ledger
+            </button>
+            <button
+              onClick={() => setReportTab('TRANSFERS')}
+              className={`px-3 py-1.5 rounded-lg transition-colors ${
+                reportTab === 'TRANSFERS' ? 'bg-[#20252B] text-white' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Team Transfers &amp; Consolidated Audit
+            </button>
+          </div>
+
           <button
-            onClick={fetchReports}
+            onClick={() => (reportTab === 'OUTWARD' ? fetchReports() : fetchTransferReports())}
             className="p-2 text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 rounded-xl border border-gray-200 transition-colors"
             title="Refresh Ledger"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
 
-          <button
-            onClick={handleExportCsv}
-            disabled={exporting || summary.totalTransactions === 0}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-xl shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
-          >
-            <Download className="w-4 h-4" />
-            {exporting ? 'Generating CSV...' : 'Export Filtered CSV'}
-          </button>
+          {reportTab === 'OUTWARD' && (
+            <button
+              onClick={handleExportCsv}
+              disabled={exporting || summary.totalTransactions === 0}
+              className={`inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-xl shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
+            >
+              <Download className="w-4 h-4" />
+              {exporting ? 'Generating CSV...' : 'Export Filtered CSV'}
+            </button>
+          )}
         </div>
       </div>
+
+      {reportTab === 'TRANSFERS' ? (
+        <div className="space-y-6">
+          {/* Category Breakdown + Consolidated Stock */}
+          {transferData?.categorySummary && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+              <div className="p-3.5 bg-[#20252B] text-white rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-gray-400 block">Consolidated Stock</span>
+                <span className="text-xl font-black">{transferData.consolidatedStock?.consolidatedTotalUnits ?? 0}</span>
+                <span className="block text-[10px] text-[#F58220]">All 4 Teams (No Double Count)</span>
+              </div>
+              <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-emerald-700 block">FLA Inward Receipts</span>
+                <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.flaInwardReceipts.units}</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.flaInwardReceipts.count} txns</span>
+              </div>
+              <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-[#C96311] block">FLA Transfers to WIP</span>
+                <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.flaTransfersToTeams.units}</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.flaTransfersToTeams.count} issues</span>
+              </div>
+              <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-blue-700 block">Team Receipts</span>
+                <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.teamReceipts.units}</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.teamReceipts.count} receipts</span>
+              </div>
+              <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-purple-700 block">Team Returns</span>
+                <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.teamReturnsToFla.units}</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.teamReturnsToFla.count} returns</span>
+              </div>
+              <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-gray-500 block">Direct Outward</span>
+                <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.flaDirectOutward.units}</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.flaDirectOutward.count} dispatches</span>
+              </div>
+            </div>
+          )}
+
+          {/* Filters */}
+          <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search Transfer ID, Request ID, Part No..."
+                className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg"
+              />
+            </div>
+            <select
+              value={transferCategory}
+              onChange={(e) => {
+                setTransferCategory(e.target.value);
+                setTransferPage(1);
+              }}
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg"
+            >
+              <option value="ALL">All Movement Categories</option>
+              <option value="FLA_INWARD">FLA Inward Receipts</option>
+              <option value="FLA_ISSUES">FLA Issues / Transfers</option>
+              <option value="TEAM_RECEIPTS">Team Receipts (TRANSFER_IN)</option>
+              <option value="TEAM_RETURNS">Team Returns (TEAM_RETURN)</option>
+            </select>
+            <select
+              value={transferTeam}
+              onChange={(e) => {
+                setTransferTeam(e.target.value);
+                setTransferPage(1);
+              }}
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg"
+            >
+              <option value="ALL">All Teams</option>
+              <option value="FLA">FLA Central</option>
+              <option value="WIP_PROTO">WIP PROTO</option>
+              <option value="WIP_VIPRA">WIP VIPRA</option>
+              <option value="WIP_WARRANTY">WIP WARRANTY</option>
+            </select>
+          </div>
+
+          <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs whitespace-nowrap">
+                <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="py-3 px-4">Transfer / TXN ID</th>
+                    <th className="py-3 px-4">Category</th>
+                    <th className="py-3 px-4">Request ID</th>
+                    <th className="py-3 px-4">Part Number</th>
+                    <th className="py-3 px-4">Source &rarr; Destination</th>
+                    <th className="py-3 px-4 text-right">Qty</th>
+                    <th className="py-3 px-4">Processed By</th>
+                    <th className="py-3 px-4">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {loading ? (
+                    <SkeletonRow cols={8} />
+                  ) : !transferData?.transactions?.length ? (
+                    <tr>
+                      <td colSpan={8}><EmptyState title="No Transfer Movements Found" description="Adjust filters above." /></td>
+                    </tr>
+                  ) : (
+                    transferData.transactions.map((tx) => (
+                      <tr key={tx._id} className="hover:bg-gray-50/70">
+                        <td className="py-3 px-4 font-mono font-bold text-[#20252B]">
+                          {tx.transferId || tx.transactionId}
+                          <span className="block text-[10px] text-gray-400">{tx.transactionId}</span>
+                        </td>
+                        <td className="py-3 px-4"><TransactionTypeBadge type={tx.type} /></td>
+                        <td className="py-3 px-4 font-mono text-[#F58220] font-bold">{tx.requestId || '—'}</td>
+                        <td className="py-3 px-4 font-bold">{tx.partNumber}</td>
+                        <td className="py-3 px-4 font-mono text-gray-700">
+                          {tx.sourceTeam || 'EXTERNAL'} &rarr; {tx.destinationTeam || tx.recipient || 'EXTERNAL'}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-black">{tx.quantity}</td>
+                        <td className="py-3 px-4 text-gray-600">{tx.processedByName}</td>
+                        <td className="py-3 px-4 text-gray-600">{new Date(tx.transactionDate).toLocaleString()}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              currentPage={transferData?.pagination?.currentPage || transferPage}
+              totalPages={transferData?.pagination?.totalPages || 1}
+              totalItems={transferData?.pagination?.totalItems || 0}
+              limit={transferData?.pagination?.limit || 20}
+              onPageChange={(page) => setTransferPage(page)}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Summary KPI Badges for Active Filter */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -433,6 +629,8 @@ export default function ReportsPage() {
           onPageChange={(page) => setCurrentPage(page)}
         />
       </div>
+        </>
+      )}
 
       {/* Transaction Details Modal */}
       <TransactionDetailsModal

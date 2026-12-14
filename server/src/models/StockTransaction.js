@@ -109,6 +109,89 @@ const stockTransactionSchema = new mongoose.Schema(
       type: String,
       default: 'System',
     },
+    // Optional reference when outward transaction originates from ComponentRequest
+    requestId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      index: true,
+      default: '',
+    },
+    componentRequest: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ComponentRequest',
+      index: true,
+      default: null,
+    },
+    requestingTeam: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
+    // Inter-team transfer & audit fields
+    transferId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      index: true,
+      default: '',
+    },
+    sourceTeam: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      index: true,
+      default: '',
+    },
+    destinationTeam: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      index: true,
+      default: '',
+    },
+    linkedTransactionId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    // Immutable team-issue stock & destination snapshots
+    previousTeamStock: {
+      type: Number,
+      default: null,
+    },
+    totalStockAfterIssue: {
+      type: Number,
+      default: null,
+    },
+    purpose: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    destinationBalance: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TeamInventory',
+      default: null,
+      index: true,
+    },
+    destinationRack: {
+      type: String,
+      trim: true,
+      default: 'Location Pending',
+    },
+    destinationPin: {
+      type: String,
+      trim: true,
+      default: 'Location Pending',
+    },
+    destinationLocationStatus: {
+      type: String,
+      enum: ['LOCATION_PENDING', 'ASSIGNED'],
+      default: 'LOCATION_PENDING',
+    },
   },
   {
     timestamps: true,
@@ -117,5 +200,8 @@ const stockTransactionSchema = new mongoose.Schema(
 
 stockTransactionSchema.index({ type: 1, transactionDate: -1 });
 stockTransactionSchema.index({ type: 1, program: 1 });
+stockTransactionSchema.index({ transferId: 1, type: 1 });
+stockTransactionSchema.index({ sourceTeam: 1, destinationTeam: 1, transactionDate: -1 });
+stockTransactionSchema.index({ type: 1, destinationTeam: 1, transactionDate: -1 });
 
 module.exports = mongoose.model('StockTransaction', stockTransactionSchema);

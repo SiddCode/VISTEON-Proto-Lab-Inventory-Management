@@ -6,11 +6,11 @@ const {
   getTransactions,
   getTransactionById,
 } = require('../controllers/stockController');
-const { protect } = require('../middleware/auth');
+const { protect, authorize } = require('../middleware/auth');
 
-router.post('/inward', protect, receiveStock);
-router.post('/outward', protect, issueStock);
-router.get('/transactions', protect, getTransactions);
-router.get('/transactions/:id', protect, getTransactionById);
+router.post('/inward', protect, authorize('ADMIN', 'FLA'), receiveStock);
+router.post('/outward', protect, authorize('ADMIN', 'FLA'), issueStock);
+router.get('/transactions', protect, authorize('ADMIN', 'FLA'), getTransactions);
+router.get('/transactions/:id', protect, authorize('ADMIN', 'FLA'), getTransactionById);
 
 module.exports = router;

@@ -40,6 +40,24 @@ export const inventoryService = {
     return response.data;
   },
 
+  async downloadSampleImportExcel() {
+    const response = await api.get('/inventory/import/sample', {
+      responseType: 'blob',
+    });
+
+    const blob = new Blob([response.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'Visteon_Bulk_Import_Sample.xlsx');
+    document.body.appendChild(link);
+    link.click();
+    link.parentNode.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  },
+
   async exportPrimaryExcel(params = {}) {
     const response = await api.get('/inventory/export/excel', {
       params,
