@@ -14,7 +14,7 @@ import {
   Clock,
 } from 'lucide-react';
 
-export default function RecentlyIssuedSection({ refreshTrigger = 0 }) {
+export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigger = 0 }) {
   const navigate = useNavigate();
 
   const [issues, setIssues] = useState([]);
@@ -31,6 +31,7 @@ export default function RecentlyIssuedSection({ refreshTrigger = 0 }) {
     setLoading(true);
     try {
       const params = { page: 1, limit: 8 };
+      if (teamFilter) params.team = teamFilter;
       if (partFilter.trim()) params.partNumber = partFilter.trim();
       if (issueIdFilter.trim()) params.issueId = issueIdFilter.trim();
       if (fromDate) params.fromDate = fromDate;
@@ -52,7 +53,7 @@ export default function RecentlyIssuedSection({ refreshTrigger = 0 }) {
       fetchRecentlyIssued();
     }, 250);
     return () => clearTimeout(timer);
-  }, [partFilter, issueIdFilter, fromDate, toDate, refreshTrigger]);
+  }, [teamFilter, partFilter, issueIdFilter, fromDate, toDate, refreshTrigger]);
 
   const handleViewDetails = async (item) => {
     setSelectedIssue(item);

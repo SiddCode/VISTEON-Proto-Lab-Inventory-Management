@@ -1,9 +1,11 @@
 const TeamStorageLocation = require('../models/TeamStorageLocation');
 const TeamInventory = require('../models/TeamInventory');
+const StockTransaction = require('../models/StockTransaction');
 const {
   INVENTORY_TEAMS,
   WIP_ROLES,
   TEAM_DISPLAY_TO_KEY,
+  TRANSACTION_TYPES,
 } = require('../config/constants');
 
 /**
@@ -285,6 +287,14 @@ const updateRack = async (req, res, next) => {
         });
         await bal.save();
       }
+      await StockTransaction.updateMany(
+        {
+          destinationTeam: rackDoc.owningTeam,
+          destinationRack: oldName,
+          type: { $in: [TRANSACTION_TYPES.TRANSFER_IN, TRANSACTION_TYPES.OUTWARD] },
+        },
+        { $set: { destinationRack: rackDoc.name } }
+      );
     }
 
     res.json({
@@ -472,6 +482,15 @@ const updatePin = async (req, res, next) => {
         });
         await bal.save();
       }
+      await StockTransaction.updateMany(
+        {
+          destinationTeam: rackDoc.owningTeam,
+          destinationRack: rackDoc.name,
+          destinationPin: oldCode,
+          type: { $in: [TRANSACTION_TYPES.TRANSFER_IN, TRANSACTION_TYPES.OUTWARD] },
+        },
+        { $set: { destinationPin: pinDoc.code } }
+      );
     }
 
     res.json({

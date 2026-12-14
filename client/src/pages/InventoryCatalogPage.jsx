@@ -16,6 +16,7 @@ import BarcodeModal from '../components/inward/BarcodeModal';
 import PartDetailsModal from '../components/inward/PartDetailsModal';
 import AssignTeamLocationModal from '../components/inventory/AssignTeamLocationModal';
 import TeamStorageConfigPanel from '../components/inventory/TeamStorageConfigPanel';
+import RecentlyIssuedSection from '../components/inventory/RecentlyIssuedSection';
 import {
   Boxes,
   Search,
@@ -75,6 +76,7 @@ export default function InventoryCatalogPage() {
   const [barcodePart, setBarcodePart] = useState(null);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [locationBalance, setLocationBalance] = useState(null);
+  const [issueRefreshKey, setIssueRefreshKey] = useState(0);
 
   const fetchData = async () => {
     if (viewMode === 'LOCATIONS') {
@@ -268,6 +270,11 @@ export default function InventoryCatalogPage() {
           </div>
         )}
       </div>
+
+      {/* Separate Recently Issued Components Section when inspecting any WIP Team */}
+      {(viewMode === 'WIP_PROTO' || viewMode === 'WIP_VIPRA' || viewMode === 'WIP_WARRANTY') && (
+        <RecentlyIssuedSection teamFilter={viewMode} refreshTrigger={issueRefreshKey} />
+      )}
 
       {/* Table Views or Storage Locations Config */}
       {viewMode === 'LOCATIONS' ? (
@@ -513,7 +520,10 @@ export default function InventoryCatalogPage() {
           setLocationBalance(null);
         }}
         balance={locationBalance}
-        onSuccess={() => fetchData()}
+        onSuccess={() => {
+          fetchData();
+          setIssueRefreshKey((k) => k + 1);
+        }}
       />
 
       <BarcodeModal
