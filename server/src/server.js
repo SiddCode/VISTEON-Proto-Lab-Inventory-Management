@@ -8,22 +8,51 @@ const path = require('path');
 const fs = require('fs');
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
+const { isDemoMode } = require('./config/runtimeMode');
+const { validateJwtConfig } = require('./config/jwtConfig');
 
-// Load environment variables
+// Load environment variables BEFORE checking runtime mode and security config
 dotenv.config();
 
-// Connect to MongoDB
-connectDB().then(async () => {
-  // Idempotent initial seed check: ensure default accounts exist without overwriting production data
-  try {
-    const seedDatabase = require('./utils/seedData');
-    await seedDatabase({ forceReset: false });
-  } catch (seedErr) {
-    console.warn('[Startup] Auto-seed check notice:', seedErr.message);
+// Fail fast at startup if required JWT signing secret is missing or invalid
+try {
+  validateJwtConfig();
+} catch (jwtErr) {
+  console.error(`[Startup Error] ${jwtErr.message}`);
+  if (require.main === module) {
+    process.exit(1);
   }
-}).catch((err) => {
-  console.error('[Startup] Failed to connect to DB initially:', err.message);
-});
+  throw jwtErr;
+}
+
+const DEMO_ACTIVE = isDemoMode();
+
+if (DEMO_ACTIVE) {
+  try {
+    const { ensureDemoInitialized } = require('./demo/demoStore');
+    ensureDemoInitialized();
+    console.log('[Startup] DEMO_MODE=true active — MongoDB connection and seeding disabled (ephemeral in-memory mode).');
+  } catch (demoErr) {
+    console.error(`[Startup Error] ${demoErr.message}`);
+    if (require.main === module) {
+      process.exit(1);
+    }
+    throw demoErr;
+  }
+} else {
+  // Connect to MongoDB (Production / Local DB Mode)
+  connectDB().then(async () => {
+    // Idempotent initial seed check: ensure default accounts exist without overwriting production data
+    try {
+      const seedDatabase = require('./utils/seedData');
+      await seedDatabase({ forceReset: false });
+    } catch (seedErr) {
+      console.warn('[Startup] Auto-seed check notice:', seedErr.message);
+    }
+  }).catch((err) => {
+    console.error('[Startup] Failed to connect to DB initially:', err.message);
+  });
+}
 
 const app = express();
 
@@ -63,6 +92,13 @@ const authLimiter = rateLimit({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
+if (DEMO_ACTIVE) {
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('X-Visteon-Mode', 'DEMO');
+    next();
+  });
+}
+
 // Safe diagnostic logging middleware (Never logs passwords, tokens, or secret payloads)
 app.use((req, res, next) => {
   const start = Date.now();
@@ -82,11 +118,20 @@ if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
-// 1. Root Service Health Probe (matches Render root health check / GET /)
+const clientDistPath = path.join(__dirname, '../../client/dist');
+const clientIndexPath = path.join(clientDistPath, 'index.html');
+
+// 1. Root Service Health Probe (serves React SPA to browsers when client/dist is built, JSON to API probes)
 app.get('/', (req, res) => {
+  const wantsHtml = Boolean(req.headers.accept && req.headers.accept.includes('text/html'));
+  if (wantsHtml && fs.existsSync(clientIndexPath)) {
+    return res.sendFile(clientIndexPath);
+  }
   res.status(200).json({
     status: 'ok',
     service: 'Visteon Inventory API',
+    mode: DEMO_ACTIVE ? 'DEMO' : 'PRODUCTION',
+    ephemeral: DEMO_ACTIVE,
     version: '1.0.0',
     documentation: '/api/health',
     endpoints: {
@@ -105,8 +150,30 @@ app.get('/', (req, res) => {
   });
 });
 
-// 2. Comprehensive Database Health Check (GET /api/health)
+// 2. Comprehensive Health Check (GET /api/health)
 app.get('/api/health', (req, res) => {
+  if (DEMO_ACTIVE) {
+    const { ensureDemoInitialized } = require('./demo/demoStore');
+    const demoState = ensureDemoInitialized();
+    return res.status(200).json({
+      status: 'healthy',
+      service: 'Visteon Inventory API',
+      mode: 'DEMO',
+      ephemeral: true,
+      persistence: 'ephemeral-in-memory',
+      timestamp: new Date().toISOString(),
+      uptime: process.uptime(),
+      demoInitializedAt: demoState.initializedAt,
+      demoLastResetAt: demoState.lastResetAt,
+      database: {
+        status: 'disabled-demo-mode',
+        readyState: 0,
+        name: null,
+        host: null,
+      },
+    });
+  }
+
   const readyState = mongoose.connection.readyState;
   const stateMap = {
     0: 'disconnected',
@@ -119,6 +186,8 @@ app.get('/api/health', (req, res) => {
   const healthData = {
     status: isConnected ? 'healthy' : 'unhealthy',
     service: 'Visteon Inventory API',
+    mode: 'PRODUCTION',
+    ephemeral: false,
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     database: {
@@ -132,23 +201,27 @@ app.get('/api/health', (req, res) => {
   res.status(isConnected ? 200 : 503).json(healthData);
 });
 
-// Mount modular API routes
-app.use('/api/auth', authLimiter, require('./routes/auth'));
-app.use('/api/availability', require('./routes/availability'));
-app.use('/api/requests', require('./routes/requests'));
-app.use('/api/team-inventory', require('./routes/teamInventory'));
-app.use('/api/team-locations', require('./routes/teamLocations'));
-app.use('/api/issue-history', require('./routes/issueHistory'));
-app.use('/api/users', require('./routes/users'));
-app.use('/api/inventory', require('./routes/inventory'));
-app.use('/api/stock', require('./routes/stock'));
-app.use('/api/dashboard', require('./routes/dashboard'));
-app.use('/api/reports', require('./routes/reports'));
-app.use('/api/settings', require('./routes/settings'));
-app.use('/api/seed', require('./routes/seed'));
+// Mount modular API routes strictly separated by runtime mode
+if (DEMO_ACTIVE) {
+  const { mountDemoRoutes } = require('./demo/demoRoutes');
+  mountDemoRoutes(app, authLimiter);
+} else {
+  app.use('/api/auth', authLimiter, require('./routes/auth'));
+  app.use('/api/availability', require('./routes/availability'));
+  app.use('/api/requests', require('./routes/requests'));
+  app.use('/api/team-inventory', require('./routes/teamInventory'));
+  app.use('/api/team-locations', require('./routes/teamLocations'));
+  app.use('/api/issue-history', require('./routes/issueHistory'));
+  app.use('/api/users', require('./routes/users'));
+  app.use('/api/inventory', require('./routes/inventory'));
+  app.use('/api/stock', require('./routes/stock'));
+  app.use('/api/dashboard', require('./routes/dashboard'));
+  app.use('/api/reports', require('./routes/reports'));
+  app.use('/api/settings', require('./routes/settings'));
+  app.use('/api/seed', require('./routes/seed'));
+}
 
 // Optional: Serve built frontend if deployed together as a full-stack container
-const clientDistPath = path.join(__dirname, '../../client/dist');
 if (fs.existsSync(clientDistPath)) {
   app.use(express.static(clientDistPath));
   app.get('*', (req, res, next) => {
@@ -156,7 +229,7 @@ if (fs.existsSync(clientDistPath)) {
     if (req.originalUrl.startsWith('/api')) {
       return next();
     }
-    res.sendFile(path.join(clientDistPath, 'index.html'));
+    res.sendFile(clientIndexPath);
   });
 }
 
@@ -173,9 +246,11 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 
-const server = app.listen(PORT, () => {
-  console.log(`[Server] VISTEON Inventory API running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`[Server] VISTEON Inventory API running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  });
+}
 
 // Handle unhandled promise rejections
 process.on('unhandledRejection', (err) => {

@@ -1,0 +1,978 @@
+const express = require('express');
+const path = require('path');
+const stream = require('stream');
+const multer = require('multer');
+const ExcelJS = require('exceljs');
+const {
+  USER_ROLES,
+  WIP_ROLES,
+  WIP_TEAMS,
+  ROLE_TO_TEAM,
+  REQUEST_STATUSES,
+} = require('../config/constants');
+const { newObjectId, ensureDemoInitialized } = require('./demoStore');
+const { protectDemo, authorizeDemo } = require('./demoMiddleware');
+const {
+  generateDemoRequestId,
+  paginateArray,
+  populateUserStub,
+  recomputeDemoParentFromItems,
+  executeDemoTeamTransfer,
+} = require('./demoHelpers');
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+const ALLOWED_EXTENSIONS = ['.xlsx', '.csv'];
+const normalizeHeader = (h) => (h ? String(h).trim().toLowerCase().replace(/[\s._\/-]+/g, '') : '');
+const extractCellText = (cellValue) => {
+  if (cellValue === null || cellValue === undefined) return '';
+  if (typeof cellValue === 'object') {
+    if (cellValue.text !== undefined) return String(cellValue.text).trim();
+    if (cellValue.result !== undefined) return String(cellValue.result).trim();
+    if (Array.isArray(cellValue.richText)) return cellValue.richText.map((rt) => rt.text || '').join('').trim();
+  }
+  return String(cellValue).trim();
+};
+
+const createDemoRequestRouter = () => {
+  const router = express.Router();
+
+  const submitValidatedDemoRequest = ({
+    req,
+    rawItems,
+    requiredDate,
+    purpose = '',
+    isBulkFlag = false,
+    requestSource = 'CART',
+    uploadedFilename = '',
+  }) => {
+    const store = ensureDemoInitialized();
+    const requestingTeam = ROLE_TO_TEAM[req.user.role] || req.user.team;
+    if (!WIP_TEAMS.includes(requestingTeam)) {
+      const err = new Error('Only WIP teams (PROTO, VIPRA, WARRANTY) can submit component requests.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      const err = new Error('Please add at least one valid component to your request.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const reqDate = requiredDate ? new Date(requiredDate) : new Date(Date.now() + 2 * 86400 * 1000);
+    if (isNaN(reqDate.getTime())) {
+      const err = new Error('Invalid Required Date supplied.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const seenIds = new Set();
+    const requestItems = [];
+    const itemErrors = [];
+    let hasThresholdWarning = false;
+
+    for (const raw of rawItems) {
+      const idStr = String(raw.inventoryRecordId || raw.inventoryRecord || '');
+      const qty = Number(raw.requestedQuantity ?? raw.requiredQuantity ?? raw.quantity);
+
+      if (!idStr) {
+        itemErrors.push('Missing inventoryRecordId.');
+        continue;
+      }
+      if (seenIds.has(idStr)) {
+        itemErrors.push('Duplicate component in single request submission.');
+        continue;
+      }
+      seenIds.add(idStr);
+
+      if (!Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) {
+        itemErrors.push(`Invalid requested quantity '${qty}'. Must be a positive integer.`);
+        continue;
+      }
+
+      const inv = store.inventoryRecords.find((r) => String(r._id) === idStr && r.active);
+      if (!inv) {
+        itemErrors.push(`Component '${idStr}' not found in FLA Central Inventory.`);
+        continue;
+      }
+      if (inv.availableQuantity <= 0) {
+        itemErrors.push(`${inv.partNumber} is Out of Stock in FLA Central Inventory.`);
+        continue;
+      }
+      if (qty > inv.availableQuantity) {
+        itemErrors.push(
+          `Only ${inv.availableQuantity} units available for ${inv.partNumber}. Requested ${qty}.`
+        );
+        continue;
+      }
+
+      const remainingAfter = inv.availableQuantity - qty;
+      const thresholdTriggered = remainingAfter <= (inv.minStockThreshold || 0);
+      if (thresholdTriggered) hasThresholdWarning = true;
+
+      requestItems.push({
+        _id: newObjectId(),
+        inventoryRecord: inv._id,
+        partNumber: inv.partNumber,
+        mpn: inv.mpn,
+        trackingId: inv.trackingId,
+        barcode: inv.barcode,
+        program: inv.program,
+        rack: inv.rack,
+        bin: inv.bin,
+        storageBox: inv.storageBox,
+        requestedQuantity: qty,
+        acceptedQuantity: 0,
+        issuedQuantity: 0,
+        status: REQUEST_STATUSES.PENDING,
+        rejectionReason: '',
+        flaRemarks: '',
+        flaAvailableAtRequest: inv.availableQuantity,
+        minStockThresholdAtRequest: inv.minStockThreshold || 0,
+        remainingAfterRequest: remainingAfter,
+        thresholdWarningTriggered: thresholdTriggered,
+        thresholdWarningMessage: thresholdTriggered
+          ? `Warning: This request will reduce stock below minimum threshold (${inv.minStockThreshold}). Remaining: ${remainingAfter}.`
+          : '',
+        itemPurpose: String(raw.purpose || purpose || '').trim(),
+        issueHistory: [],
+      });
+    }
+
+    if (itemErrors.length > 0) {
+      const err = new Error(itemErrors[0]);
+      err.statusCode = 400;
+      err.itemErrors = itemErrors;
+      throw err;
+    }
+
+    const first = requestItems[0];
+    const now = new Date();
+    const newRequest = {
+      _id: newObjectId(),
+      requestId: generateDemoRequestId(),
+      isBulk: isBulkFlag || requestItems.length > 1,
+      itemCount: requestItems.length,
+      items: requestItems,
+      inventoryRecord: first.inventoryRecord,
+      partNumber: requestItems.length === 1 ? first.partNumber : `${first.partNumber} (+${requestItems.length - 1} more)`,
+      mpn: requestItems.length === 1 ? first.mpn : 'MULTIPLE',
+      trackingId: requestItems.length === 1 ? first.trackingId : 'MULTIPLE',
+      barcode: requestItems.length === 1 ? first.barcode : '',
+      program: first.program,
+      requestedQuantity: requestItems.reduce((s, i) => s + i.requestedQuantity, 0),
+      acceptedQuantity: 0,
+      issuedQuantity: 0,
+      requestingTeam,
+      requestedBy: req.user._id,
+      requestedByName: req.user.name,
+      requiredDate: reqDate,
+      purpose: String(purpose || '').trim(),
+      requestSource,
+      uploadedFilename,
+      hasThresholdWarning,
+      status: REQUEST_STATUSES.PENDING,
+      requestedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    store.requests.push(newRequest);
+    return newRequest;
+  };
+
+  // -------------------------------------------------------------------------
+  // UPLOAD ROUTES (must precede /:id)
+  // -------------------------------------------------------------------------
+  router.get('/upload/sample', protectDemo, authorizeDemo(...USER_ROLES), async (req, res, next) => {
+    try {
+      const store = ensureDemoInitialized();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('BULK_REQUEST_TEMPLATE');
+      sheet.columns = [
+        { header: 'S.No', key: 'sno', width: 10 },
+        { header: 'Part Number', key: 'partNumber', width: 22 },
+        { header: 'MPN', key: 'mpn', width: 22 },
+        { header: 'Required Quantity', key: 'requiredQuantity', width: 20 },
+        { header: 'Purpose / Remarks', key: 'purpose', width: 34 },
+      ];
+      const activeSample = store.inventoryRecords.filter((r) => r.active && r.availableQuantity >= 5).slice(0, 3);
+      activeSample.forEach((rec, idx) => {
+        sheet.addRow({
+          sno: idx + 1,
+          partNumber: rec.partNumber,
+          mpn: rec.mpn,
+          requiredQuantity: Math.max(1, Math.min(10, Math.floor(rec.availableQuantity / 4) || 1)),
+          purpose: ['Prototype harness build', 'Bench test batch', 'Module verification'][idx] || 'Team requirement',
+        });
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="VISTEON_Bulk_Request_Template.xlsx"');
+      await workbook.xlsx.write(res);
+      res.end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post(
+    '/upload/preview',
+    protectDemo,
+    authorizeDemo(...WIP_ROLES),
+    upload.single('file'),
+    async (req, res, next) => {
+      try {
+        if (!req.file) {
+          return res.status(400).json({ success: false, message: 'Please attach a valid .xlsx or .csv file.' });
+        }
+        const ext = path.extname(req.file.originalname || '').toLowerCase();
+        if (!ALLOWED_EXTENSIONS.includes(ext)) {
+          return res.status(400).json({
+            success: false,
+            message: `Unsupported file format '${ext || 'unknown'}'. Upload .xlsx or .csv.`,
+          });
+        }
+        const combineDuplicates = req.body?.combineDuplicates === true || req.body?.combineDuplicates === 'true';
+        const workbook = new ExcelJS.Workbook();
+        if (ext === '.csv') {
+          const bufStream = new stream.PassThrough();
+          bufStream.end(req.file.buffer);
+          await workbook.csv.read(bufStream);
+        } else {
+          await workbook.xlsx.load(req.file.buffer);
+        }
+
+        const sheet = workbook.worksheets[0];
+        if (!sheet) {
+          return res.status(400).json({ success: false, message: 'Uploaded workbook contains no readable sheet.' });
+        }
+
+        let headerRow = -1;
+        let headerMap = {};
+        const extracted = [];
+        let blankRowsSkipped = 0;
+
+        sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+          if (headerRow === -1) {
+            const temp = {};
+            row.eachCell({ includeEmpty: false }, (cell, col) => {
+              const norm = normalizeHeader(extractCellText(cell.value));
+              if (norm) temp[norm] = col;
+            });
+            if (temp.partnumber || temp.partno || temp.part || temp.requiredquantity || temp.qty) {
+              headerRow = rowNumber;
+              headerMap = temp;
+            }
+          } else {
+            const get = (...keys) => {
+              for (const k of keys) {
+                if (headerMap[k]) return extractCellText(row.getCell(headerMap[k]).value);
+              }
+              return '';
+            };
+            const partNumber = get('partnumber', 'partno', 'part').toUpperCase();
+            const mpn = get('mpn').toUpperCase();
+            const rawQty = get('requiredquantity', 'requiredqty', 'requestedquantity', 'requestedqty', 'quantity', 'qty');
+            const purpose = get('purposeremarks', 'purpose', 'remarks', 'remark');
+            if (!partNumber && !mpn && !rawQty && !purpose) {
+              blankRowsSkipped += 1;
+              return;
+            }
+            extracted.push({ rowNumber, partNumber, mpn, rawQty, purpose });
+          }
+        });
+
+        const store = ensureDemoInitialized();
+        const activeParts = store.inventoryRecords.filter((r) => r.active);
+        const byPart = new Map();
+        activeParts.forEach((p) => {
+          if (!byPart.has(p.partNumber)) byPart.set(p.partNumber, p);
+        });
+
+        // Duplicate detection
+        const counts = {};
+        extracted.forEach((r) => {
+          if (r.partNumber) counts[r.partNumber] = (counts[r.partNumber] || 0) + 1;
+        });
+        const duplicatePartNumbers = Object.keys(counts).filter((p) => counts[p] > 1);
+
+        let workingRows = extracted;
+        if (combineDuplicates && duplicatePartNumbers.length > 0) {
+          const combinedMap = new Map();
+          const result = [];
+          for (const r of extracted) {
+            if (!r.partNumber || counts[r.partNumber] <= 1) {
+              result.push(r);
+              continue;
+            }
+            const qty = Number(r.rawQty);
+            if (!combinedMap.has(r.partNumber)) {
+              const clone = { ...r, _combinedQty: Number.isFinite(qty) ? qty : 0 };
+              combinedMap.set(r.partNumber, clone);
+              result.push(clone);
+            } else {
+              const target = combinedMap.get(r.partNumber);
+              if (Number.isFinite(qty)) target._combinedQty += qty;
+              target.rawQty = String(target._combinedQty);
+            }
+          }
+          workingRows = result;
+        }
+
+        const seenParts = new Set();
+        const previewRows = workingRows.map((r) => {
+          const qty = Number(r.rawQty);
+          const rec = r.partNumber ? byPart.get(r.partNumber) : null;
+
+          if (!r.partNumber || !r.rawQty || !Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) {
+            return {
+              rowNumber: r.rowNumber,
+              partNumber: r.partNumber,
+              mpn: r.mpn || rec?.mpn || '',
+              requiredQuantity: Number.isFinite(qty) ? qty : 0,
+              flaAvailable: rec ? rec.availableQuantity : null,
+              minStockThreshold: rec ? rec.minStockThreshold : null,
+              remainingAfterRequest: null,
+              status: 'INVALID_ROW',
+              canSubmit: false,
+              message: !r.partNumber ? 'Missing Part Number.' : 'Required Quantity must be a positive integer.',
+              purpose: r.purpose,
+            };
+          }
+
+          if (!combineDuplicates && seenParts.has(r.partNumber)) {
+            return {
+              rowNumber: r.rowNumber,
+              partNumber: r.partNumber,
+              mpn: rec?.mpn || r.mpn,
+              requiredQuantity: qty,
+              flaAvailable: rec?.availableQuantity ?? null,
+              minStockThreshold: rec?.minStockThreshold ?? null,
+              remainingAfterRequest: null,
+              status: 'DUPLICATE_ROW',
+              canSubmit: false,
+              message: `Duplicate Part Number '${r.partNumber}' found in file.`,
+              purpose: r.purpose,
+            };
+          }
+          seenParts.add(r.partNumber);
+
+          if (!rec) {
+            return {
+              rowNumber: r.rowNumber,
+              partNumber: r.partNumber,
+              mpn: r.mpn,
+              requiredQuantity: qty,
+              flaAvailable: 0,
+              minStockThreshold: null,
+              remainingAfterRequest: null,
+              status: 'COMPONENT_NOT_FOUND',
+              canSubmit: false,
+              message: `Part Number '${r.partNumber}' not found in FLA Central Inventory.`,
+              purpose: r.purpose,
+            };
+          }
+
+          if (rec.availableQuantity <= 0) {
+            return {
+              rowNumber: r.rowNumber,
+              inventoryRecordId: rec._id,
+              partNumber: rec.partNumber,
+              mpn: rec.mpn,
+              program: rec.program,
+              requiredQuantity: qty,
+              flaAvailable: 0,
+              minStockThreshold: rec.minStockThreshold,
+              remainingAfterRequest: 0,
+              status: 'OUT_OF_STOCK',
+              canSubmit: false,
+              message: 'Out of stock in FLA Central Inventory.',
+              purpose: r.purpose,
+            };
+          }
+
+          if (qty > rec.availableQuantity) {
+            return {
+              rowNumber: r.rowNumber,
+              inventoryRecordId: rec._id,
+              partNumber: rec.partNumber,
+              mpn: rec.mpn,
+              program: rec.program,
+              requiredQuantity: qty,
+              flaAvailable: rec.availableQuantity,
+              minStockThreshold: rec.minStockThreshold,
+              remainingAfterRequest: rec.availableQuantity - qty,
+              status: 'INSUFFICIENT_STOCK',
+              canSubmit: false,
+              message: `Only ${rec.availableQuantity} units are available. You requested ${qty} units.`,
+              purpose: r.purpose,
+            };
+          }
+
+          const remaining = rec.availableQuantity - qty;
+          const isLowWarning = remaining <= (rec.minStockThreshold || 0);
+          return {
+            rowNumber: r.rowNumber,
+            inventoryRecordId: rec._id,
+            partNumber: rec.partNumber,
+            mpn: rec.mpn,
+            program: rec.program,
+            requiredQuantity: qty,
+            flaAvailable: rec.availableQuantity,
+            minStockThreshold: rec.minStockThreshold || 0,
+            remainingAfterRequest: remaining,
+            status: isLowWarning ? 'LOW_STOCK_WARNING' : 'AVAILABLE',
+            canSubmit: true,
+            warningMessage: isLowWarning
+              ? `Warning: This request will reduce stock below the minimum stock threshold of ${rec.minStockThreshold} units. Remaining stock will be ${remaining} units.`
+              : '',
+            message: isLowWarning
+              ? `Warning: Remaining stock (${remaining}) <= minimum threshold (${rec.minStockThreshold}).`
+              : 'Available in FLA Central Inventory.',
+            purpose: r.purpose,
+          };
+        });
+
+        const summary = {
+          totalRows: previewRows.length,
+          validCount: previewRows.filter((r) => r.canSubmit).length,
+          availableCount: previewRows.filter((r) => r.status === 'AVAILABLE').length,
+          warningCount: previewRows.filter((r) => r.status === 'LOW_STOCK_WARNING').length,
+          insufficientCount: previewRows.filter((r) => r.status === 'INSUFFICIENT_STOCK').length,
+          outOfStockCount: previewRows.filter((r) => r.status === 'OUT_OF_STOCK').length,
+          notFoundCount: previewRows.filter((r) => r.status === 'COMPONENT_NOT_FOUND').length,
+          invalidRowCount: previewRows.filter((r) => r.status === 'INVALID_ROW').length,
+          duplicateRowCount: previewRows.filter((r) => r.status === 'DUPLICATE_ROW').length,
+          excludedCount: previewRows.filter((r) => !r.canSubmit).length,
+          totalValidQuantity: previewRows.filter((r) => r.canSubmit).reduce((s, r) => s + r.requiredQuantity, 0),
+          totalFileQuantity: previewRows.reduce((s, r) => s + (r.requiredQuantity || 0), 0),
+        };
+
+        res.json({
+          success: true,
+          uploadedFilename: req.file.originalname,
+          combineDuplicates,
+          blankRowsSkipped,
+          rows: previewRows,
+          summary,
+          hasDuplicates: !combineDuplicates && duplicatePartNumbers.length > 0,
+          duplicatePartNumbers,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  router.post('/upload/confirm', protectDemo, authorizeDemo(...WIP_ROLES), (req, res, next) => {
+    try {
+      const { items, requiredDate, purpose, uploadedFilename } = req.body || {};
+      const created = submitValidatedDemoRequest({
+        req,
+        rawItems: items,
+        requiredDate,
+        purpose,
+        isBulkFlag: true,
+        requestSource: 'FILE_UPLOAD',
+        uploadedFilename: uploadedFilename || 'uploaded_bulk_request',
+      });
+      res.status(201).json({
+        success: true,
+        message: `Bulk file request ${created.requestId} (${created.itemCount} components, ${created.requestedQuantity} units) submitted to FLA successfully (Demo).`,
+        request: created,
+      });
+    } catch (err) {
+      if (err.statusCode) {
+        return res.status(err.statusCode).json({ success: false, message: err.message, itemErrors: err.itemErrors });
+      }
+      next(err);
+    }
+  });
+
+  router.post('/upload/report', protectDemo, authorizeDemo(...USER_ROLES), async (req, res, next) => {
+    try {
+      const { rows = [] } = req.body || {};
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('VALIDATION_REPORT');
+      sheet.addRow(['Row #', 'Part Number', 'MPN', 'Required Qty', 'FLA Available', 'Remaining', 'Status', 'Message']);
+      rows.forEach((r) => {
+        sheet.addRow([
+          r.rowNumber,
+          r.partNumber,
+          r.mpn || '',
+          r.requiredQuantity,
+          r.flaAvailable ?? '',
+          r.remainingAfterRequest ?? '',
+          r.status,
+          r.message || '',
+        ]);
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="VISTEON_Bulk_Validation_Report.xlsx"');
+      await workbook.xlsx.write(res);
+      res.end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // REQUEST LIST & CREATE
+  // -------------------------------------------------------------------------
+  router.get('/', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const { status = 'ALL', requestingTeam = 'ALL', q = '', page = 1, limit = 15 } = req.query;
+    const isWip = WIP_ROLES.includes(req.user.role);
+    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+
+    let scoped = [...store.requests];
+    if (isWip) {
+      scoped = scoped.filter((r) => r.requestingTeam === userTeam);
+    } else if (requestingTeam && requestingTeam !== 'ALL') {
+      scoped = scoped.filter((r) => r.requestingTeam === requestingTeam);
+    }
+
+    const statusCounts = {
+      ALL: scoped.length,
+      PENDING: scoped.filter((r) => r.status === REQUEST_STATUSES.PENDING).length,
+      ACCEPTED: scoped.filter((r) => r.status === REQUEST_STATUSES.ACCEPTED).length,
+      REJECTED: scoped.filter((r) => r.status === REQUEST_STATUSES.REJECTED).length,
+      PARTIALLY_ISSUED: scoped.filter((r) => r.status === REQUEST_STATUSES.PARTIALLY_ISSUED).length,
+      ISSUED: scoped.filter((r) => r.status === REQUEST_STATUSES.ISSUED).length,
+      CANCELLED: scoped.filter((r) => r.status === REQUEST_STATUSES.CANCELLED).length,
+    };
+
+    let filtered = scoped;
+    if (status && status !== 'ALL') filtered = filtered.filter((r) => r.status === status);
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      filtered = filtered.filter((r) => {
+        const topMatch = [r.requestId, r.partNumber, r.mpn, r.trackingId, r.requestingTeam]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle));
+        const itemMatch = (r.items || []).some((it) =>
+          [it.partNumber, it.mpn, it.trackingId].filter(Boolean).some((f) => String(f).toLowerCase().includes(needle))
+        );
+        return topMatch || itemMatch;
+      });
+    }
+
+    filtered.sort((a, b) => new Date(b.requestedAt) - new Date(a.requestedAt));
+    const { slice, pagination } = paginateArray(filtered, page, limit);
+    const requests = slice.map((r) => ({
+      ...r,
+      requestedBy: populateUserStub(store, r.requestedBy),
+      reviewedBy: populateUserStub(store, r.reviewedBy),
+      issuedBy: populateUserStub(store, r.issuedBy),
+    }));
+
+    res.json({ success: true, requests, statusCounts, pagination });
+  });
+
+  router.post('/', protectDemo, authorizeDemo(...WIP_ROLES), (req, res, next) => {
+    try {
+      const { inventoryRecordId, requestedQuantity, requiredDate, purpose = '' } = req.body;
+      const created = submitValidatedDemoRequest({
+        req,
+        rawItems: [{ inventoryRecordId, requestedQuantity, purpose }],
+        requiredDate,
+        purpose,
+        isBulkFlag: false,
+      });
+      res.status(201).json({
+        success: true,
+        message: `Component request ${created.requestId} submitted successfully (Demo).`,
+        request: created,
+      });
+    } catch (err) {
+      if (err.statusCode) {
+        return res.status(err.statusCode).json({ success: false, message: err.message });
+      }
+      next(err);
+    }
+  });
+
+  router.post('/bulk', protectDemo, authorizeDemo(...WIP_ROLES), (req, res, next) => {
+    try {
+      const { items, requiredDate, purpose = '' } = req.body;
+      const created = submitValidatedDemoRequest({
+        req,
+        rawItems: items,
+        requiredDate,
+        purpose,
+        isBulkFlag: true,
+        requestSource: 'CART',
+      });
+      res.status(201).json({
+        success: true,
+        message: `Bulk request ${created.requestId} (${created.itemCount} components) submitted to FLA (Demo).`,
+        request: created,
+      });
+    } catch (err) {
+      if (err.statusCode) {
+        return res.status(err.statusCode).json({ success: false, message: err.message, itemErrors: err.itemErrors });
+      }
+      next(err);
+    }
+  });
+
+  router.get('/:id', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const requestDoc = store.requests.find((r) => String(r._id) === String(req.params.id));
+    if (!requestDoc) {
+      return res.status(404).json({ success: false, message: 'Component request not found.' });
+    }
+    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+    if (WIP_ROLES.includes(req.user.role) && requestDoc.requestingTeam !== userTeam) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You are not authorized to view another team request.',
+      });
+    }
+    res.json({
+      success: true,
+      request: {
+        ...requestDoc,
+        requestedBy: populateUserStub(store, requestDoc.requestedBy),
+        reviewedBy: populateUserStub(store, requestDoc.reviewedBy),
+        issuedBy: populateUserStub(store, requestDoc.issuedBy),
+      },
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // ACCEPT / ITEM DECISION / REJECT / ISSUE / CANCEL
+  // -------------------------------------------------------------------------
+  router.patch('/:id/accept', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const requestDoc = store.requests.find((r) => String(r._id) === String(req.params.id));
+    if (!requestDoc) return res.status(404).json({ success: false, message: 'Component request not found.' });
+
+    const { acceptedQuantity, flaRemarks, items: itemDecisions } = req.body || {};
+    const now = new Date();
+
+    if (Array.isArray(itemDecisions) && itemDecisions.length > 0) {
+      for (const decision of itemDecisions) {
+        const target = requestDoc.items.find((it) => String(it._id) === String(decision.itemId));
+        if (!target) return res.status(404).json({ success: false, message: `Request item ${decision.itemId} not found.` });
+
+        const act = String(decision.action || 'ACCEPT').toUpperCase();
+        if (act === 'REJECT') {
+          if (target.issuedQuantity > 0) {
+            return res.status(400).json({ success: false, message: `Cannot reject ${target.partNumber} after issue.` });
+          }
+          if (!decision.rejectionReason || !String(decision.rejectionReason).trim()) {
+            return res.status(400).json({ success: false, message: `Rejection reason required for ${target.partNumber}.` });
+          }
+          target.status = REQUEST_STATUSES.REJECTED;
+          target.rejectionReason = String(decision.rejectionReason).trim();
+          target.acceptedQuantity = 0;
+        } else {
+          const qty = decision.acceptedQuantity !== undefined ? Number(decision.acceptedQuantity) : target.requestedQuantity;
+          if (!Number.isFinite(qty) || qty <= 0 || qty > target.requestedQuantity) {
+            return res.status(400).json({
+              success: false,
+              message: `Accepted qty for ${target.partNumber} must be between 1 and ${target.requestedQuantity}.`,
+            });
+          }
+          target.acceptedQuantity = qty;
+          target.status = target.issuedQuantity > 0 ? REQUEST_STATUSES.PARTIALLY_ISSUED : REQUEST_STATUSES.ACCEPTED;
+        }
+        target.reviewedBy = req.user._id;
+        target.reviewedByName = req.user.name;
+        target.reviewedAt = now;
+      }
+    } else {
+      for (const item of requestDoc.items) {
+        if (item.status !== REQUEST_STATUSES.PENDING) continue;
+        const qty =
+          !requestDoc.isBulk && acceptedQuantity !== undefined ? Number(acceptedQuantity) : item.requestedQuantity;
+        if (!Number.isFinite(qty) || qty <= 0 || qty > item.requestedQuantity) {
+          return res.status(400).json({ success: false, message: 'Invalid accepted quantity.' });
+        }
+        item.acceptedQuantity = qty;
+        item.status = REQUEST_STATUSES.ACCEPTED;
+        item.reviewedBy = req.user._id;
+        item.reviewedByName = req.user.name;
+        item.reviewedAt = now;
+        if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
+      }
+    }
+
+    if (flaRemarks) requestDoc.flaRemarks = String(flaRemarks).trim();
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedByName = req.user.name;
+    requestDoc.reviewedAt = now;
+    requestDoc.updatedAt = now;
+    recomputeDemoParentFromItems(requestDoc);
+
+    res.json({
+      success: true,
+      message: `Request ${requestDoc.requestId} accepted (Demo — no stock deducted until Issue Components).`,
+      request: requestDoc,
+    });
+  });
+
+  router.patch('/:id/items/:itemId/decision', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const requestDoc = store.requests.find((r) => String(r._id) === String(req.params.id));
+    if (!requestDoc) return res.status(404).json({ success: false, message: 'Component request not found.' });
+    const item = requestDoc.items.find((it) => String(it._id) === String(req.params.itemId));
+    if (!item) return res.status(404).json({ success: false, message: 'Request item not found.' });
+
+    const { action = 'ACCEPT', acceptedQuantity, rejectionReason, flaRemarks } = req.body || {};
+    const act = String(action).toUpperCase();
+    const now = new Date();
+
+    if (act === 'REJECT') {
+      if (item.issuedQuantity > 0) {
+        return res.status(400).json({ success: false, message: 'Cannot reject item after partial/full issue.' });
+      }
+      if (!rejectionReason || !String(rejectionReason).trim()) {
+        return res.status(400).json({ success: false, message: 'Rejection reason is required.' });
+      }
+      item.status = REQUEST_STATUSES.REJECTED;
+      item.rejectionReason = String(rejectionReason).trim();
+      item.acceptedQuantity = 0;
+    } else {
+      const qty = acceptedQuantity !== undefined ? Number(acceptedQuantity) : item.requestedQuantity;
+      if (!Number.isFinite(qty) || qty <= 0 || qty > item.requestedQuantity) {
+        return res.status(400).json({ success: false, message: `Accepted qty must be 1..${item.requestedQuantity}.` });
+      }
+      item.acceptedQuantity = qty;
+      item.status = item.issuedQuantity > 0 ? REQUEST_STATUSES.PARTIALLY_ISSUED : REQUEST_STATUSES.ACCEPTED;
+      if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
+    }
+
+    item.reviewedBy = req.user._id;
+    item.reviewedByName = req.user.name;
+    item.reviewedAt = now;
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedByName = req.user.name;
+    requestDoc.reviewedAt = now;
+    requestDoc.updatedAt = now;
+    recomputeDemoParentFromItems(requestDoc);
+
+    res.json({ success: true, message: `Item ${item.partNumber} updated.`, request: requestDoc });
+  });
+
+  router.patch('/:id/reject', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const requestDoc = store.requests.find((r) => String(r._id) === String(req.params.id));
+    if (!requestDoc) return res.status(404).json({ success: false, message: 'Component request not found.' });
+
+    const { rejectionReason, flaRemarks } = req.body || {};
+    if (!rejectionReason || !String(rejectionReason).trim()) {
+      return res.status(400).json({ success: false, message: 'Mandatory rejection reason required.' });
+    }
+    if (requestDoc.items.some((i) => i.issuedQuantity > 0)) {
+      return res.status(400).json({ success: false, message: 'Cannot reject a request that already has issued items.' });
+    }
+
+    const now = new Date();
+    const cleanReason = String(rejectionReason).trim();
+    requestDoc.items.forEach((it) => {
+      if (it.status === REQUEST_STATUSES.PENDING || it.status === REQUEST_STATUSES.ACCEPTED) {
+        it.status = REQUEST_STATUSES.REJECTED;
+        it.rejectionReason = cleanReason;
+        it.acceptedQuantity = 0;
+        it.reviewedBy = req.user._id;
+        it.reviewedByName = req.user.name;
+        it.reviewedAt = now;
+      }
+    });
+    requestDoc.rejectionReason = cleanReason;
+    if (flaRemarks) requestDoc.flaRemarks = String(flaRemarks).trim();
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedByName = req.user.name;
+    requestDoc.reviewedAt = now;
+    requestDoc.updatedAt = now;
+    recomputeDemoParentFromItems(requestDoc);
+
+    res.json({ success: true, message: `Request ${requestDoc.requestId} rejected.`, request: requestDoc });
+  });
+
+  router.post('/:id/issue', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const requestIdKey = String(req.params.id);
+    if (store.activeIssueLocks.has(requestIdKey)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Another issue operation is currently processing for this request. Please wait.',
+      });
+    }
+
+    store.activeIssueLocks.add(requestIdKey);
+    try {
+      const { issueQuantity, remarks = '', items: requestedIssueItems } = req.body || {};
+      const requestDoc = store.requests.find((r) => String(r._id) === requestIdKey);
+      if (!requestDoc) {
+        return res.status(404).json({ success: false, message: 'Component request not found.' });
+      }
+
+      // Destination MUST come strictly from authenticated request record
+      const destTeamDisplay = requestDoc.requestingTeam;
+      const destTeamKey =
+        destTeamDisplay === 'WIP PROTO'
+          ? 'WIP_PROTO'
+          : destTeamDisplay === 'WIP VIPRA'
+            ? 'WIP_VIPRA'
+            : destTeamDisplay === 'WIP WARRANTY'
+              ? 'WIP_WARRANTY'
+              : null;
+
+      if (!destTeamKey) {
+        return res.status(400).json({ success: false, message: `Invalid requesting team '${destTeamDisplay}'.` });
+      }
+
+      const actionable = requestDoc.items.filter(
+        (it) =>
+          (it.status === REQUEST_STATUSES.ACCEPTED || it.status === REQUEST_STATUSES.PARTIALLY_ISSUED) &&
+          (it.acceptedQuantity || 0) - (it.issuedQuantity || 0) > 0
+      );
+      if (actionable.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message:
+            requestDoc.status === REQUEST_STATUSES.ISSUED
+              ? `Request ${requestDoc.requestId} has already been fully issued.`
+              : `No ACCEPTED items awaiting issue (current status: ${requestDoc.status}).`,
+        });
+      }
+
+      let targetEntries = [];
+      if (Array.isArray(requestedIssueItems) && requestedIssueItems.length > 0) {
+        for (const entry of requestedIssueItems) {
+          const targetItem = requestDoc.items.find((it) => String(it._id) === String(entry.itemId));
+          if (!targetItem) {
+            return res.status(404).json({ success: false, message: `Request item ${entry.itemId} not found.` });
+          }
+          const remaining = (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0);
+          const qty = entry.issueQuantity !== undefined && entry.issueQuantity !== '' ? Number(entry.issueQuantity) : remaining;
+          if (!Number.isFinite(qty) || qty <= 0 || qty > remaining) {
+            return res.status(400).json({
+              success: false,
+              message: `Issue quantity for ${targetItem.partNumber} must be between 1 and ${remaining}.`,
+            });
+          }
+          targetEntries.push({ targetItem, qty, itemRemarks: entry.remarks || remarks });
+        }
+      } else {
+        targetEntries = actionable.map((targetItem, idx) => {
+          const remaining = (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0);
+          const qty =
+            !requestDoc.isBulk && idx === 0 && issueQuantity !== undefined && issueQuantity !== ''
+              ? Number(issueQuantity)
+              : remaining;
+          return { targetItem, qty, itemRemarks: remarks };
+        });
+      }
+
+      // Pre-validate FLA stock before mutating any line item
+      for (const { targetItem, qty } of targetEntries) {
+        if (!Number.isFinite(qty) || qty <= 0) {
+          return res.status(400).json({ success: false, message: `Invalid issue quantity for ${targetItem.partNumber}.` });
+        }
+        const inv = store.inventoryRecords.find((r) => String(r._id) === String(targetItem.inventoryRecord) && r.active);
+        if (!inv || inv.availableQuantity < qty) {
+          return res.status(400).json({
+            success: false,
+            message: `Insufficient FLA Central stock for ${targetItem.partNumber}. Available: ${inv?.availableQuantity || 0}, Attempted: ${qty}.`,
+          });
+        }
+      }
+
+      const issuedNow = new Date();
+      const transfers = [];
+
+      for (const { targetItem, qty, itemRemarks } of targetEntries) {
+        const result = executeDemoTeamTransfer({
+          inventoryRecordId: targetItem.inventoryRecord,
+          destinationTeam: destTeamKey,
+          quantity: qty,
+          processedByUser: req.user,
+          requestId: requestDoc.requestId,
+          componentRequestId: requestDoc._id,
+          remarks: itemRemarks || `Issued to ${destTeamDisplay} under ${requestDoc.requestId}`,
+          purpose: targetItem.itemPurpose || requestDoc.purpose || '',
+          transferDate: issuedNow,
+        });
+
+        targetItem.issuedQuantity = (targetItem.issuedQuantity || 0) + qty;
+        targetItem.status =
+          targetItem.issuedQuantity >= targetItem.acceptedQuantity
+            ? REQUEST_STATUSES.ISSUED
+            : REQUEST_STATUSES.PARTIALLY_ISSUED;
+        targetItem.issuedBy = req.user._id;
+        targetItem.issuedByName = req.user.name;
+        targetItem.issuedAt = issuedNow;
+        targetItem.issueHistory = targetItem.issueHistory || [];
+        targetItem.issueHistory.push({
+          transferId: result.transferId,
+          transactionId: result.outwardTransaction.transactionId,
+          receiptTransactionId: result.transferInTransaction.transactionId,
+          quantity: qty,
+          previousTeamStock: result.previousTeamStock,
+          totalStockAfterIssue: result.totalStockAfterIssue,
+          issuedBy: req.user._id,
+          issuedByName: req.user.name,
+          issuedAt: issuedNow,
+          remarks: itemRemarks || '',
+        });
+
+        transfers.push({
+          partNumber: targetItem.partNumber,
+          transferId: result.transferId,
+          quantity: qty,
+          destinationTeam: destTeamKey,
+        });
+      }
+
+      requestDoc.issuedBy = req.user._id;
+      requestDoc.issuedByName = req.user.name;
+      requestDoc.issuedAt = issuedNow;
+      requestDoc.updatedAt = issuedNow;
+      recomputeDemoParentFromItems(requestDoc);
+
+      res.json({
+        success: true,
+        message: `Issued ${transfers.length} component(s) into ${destTeamDisplay} Inventory (Demo).`,
+        request: requestDoc,
+        transfers,
+      });
+    } finally {
+      store.activeIssueLocks.delete(requestIdKey);
+    }
+  });
+
+  router.patch('/:id/cancel', protectDemo, authorizeDemo('ADMIN', ...WIP_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const requestDoc = store.requests.find((r) => String(r._id) === String(req.params.id));
+    if (!requestDoc) return res.status(404).json({ success: false, message: 'Component request not found.' });
+
+    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+    if (WIP_ROLES.includes(req.user.role) && requestDoc.requestingTeam !== userTeam) {
+      return res.status(403).json({ success: false, message: 'Cannot cancel another team request.' });
+    }
+    if ([REQUEST_STATUSES.ISSUED, REQUEST_STATUSES.PARTIALLY_ISSUED].includes(requestDoc.status)) {
+      return res.status(400).json({ success: false, message: 'Cannot cancel request after items were issued.' });
+    }
+
+    const now = new Date();
+    requestDoc.items.forEach((it) => {
+      if (it.status === REQUEST_STATUSES.PENDING || it.status === REQUEST_STATUSES.ACCEPTED) {
+        it.status = REQUEST_STATUSES.CANCELLED;
+      }
+    });
+    requestDoc.updatedAt = now;
+    recomputeDemoParentFromItems(requestDoc);
+    res.json({ success: true, message: `Request ${requestDoc.requestId} cancelled.`, request: requestDoc });
+  });
+
+  return router;
+};
+
+module.exports = { createDemoRequestRouter };

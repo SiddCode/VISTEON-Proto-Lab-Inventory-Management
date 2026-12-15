@@ -2,17 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
-import { getApiConfigInfo, setRuntimeBackendUrl } from '../services/api';
-import { Lock, Mail, ArrowRight, ShieldCheck, CheckCircle, AlertTriangle, Server, Check, RefreshCw } from 'lucide-react';
+import api, { getApiConfigInfo, setRuntimeBackendUrl } from '../services/api';
+import { Lock, Mail, ArrowRight, ShieldCheck, CheckCircle, AlertTriangle, Server, Check, RefreshCw, Sparkles } from 'lucide-react';
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, demoMode } = useAuth();
   const { notifySuccess, notifyError, notifyInfo } = useNotification();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState([]);
 
   // Diagnostic Configuration State
   const [configInfo, setConfigInfo] = useState(getApiConfigInfo());
@@ -22,6 +23,21 @@ export default function LoginPage() {
   useEffect(() => {
     setConfigInfo(getApiConfigInfo());
   }, []);
+
+  useEffect(() => {
+    if (!demoMode) {
+      setDemoAccounts([]);
+      return;
+    }
+    api
+      .get('/demo/accounts')
+      .then((res) => {
+        if (res.data?.mode === 'DEMO' && Array.isArray(res.data?.accounts)) {
+          setDemoAccounts(res.data.accounts);
+        }
+      })
+      .catch(() => {});
+  }, [demoMode]);
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
@@ -70,9 +86,9 @@ export default function LoginPage() {
     }, 500);
   };
 
-  const fillCredentials = (demoEmail, demoPassword) => {
+  const fillDemoEmail = (demoEmail) => {
     setEmail(demoEmail);
-    setPassword(demoPassword);
+    setPassword('');
   };
 
   return (
@@ -98,6 +114,26 @@ export default function LoginPage() {
       </div>
 
       <div className="mt-4 sm:mx-auto sm:w-full sm:max-w-md px-4">
+        {/* Ephemeral DEMO Mode Notice Banner (Shown ONLY when backend reports mode === 'DEMO') */}
+        {demoMode && (
+          <div className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-3.5 text-xs text-amber-950 shadow-sm">
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 text-[#F58220] mt-0.5 shrink-0" />
+              <div>
+                <p className="font-bold text-[#20252B] flex items-center gap-1.5">
+                  DEMO MODE ACTIVE
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#F58220]/15 text-[#C96311]">
+                    EPHEMERAL IN-MEMORY
+                  </span>
+                </p>
+                <p className="mt-1 text-amber-900 leading-relaxed">
+                  Running without a persistent database. Changes are stored in temporary memory and reset on server restart or ADMIN reset.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Missing Backend URL Warning Banner */}
         {!configInfo.isConfigured && (
           <div className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-4 text-xs text-amber-900 shadow-sm">
@@ -222,6 +258,31 @@ export default function LoginPage() {
               </button>
             </div>
           </form>
+
+          {/* Quick Demo Role Email Panel (Rendered ONLY when server confirms DEMO_MODE=true; never exposes passwords) */}
+          {demoMode && demoAccounts.length > 0 && (
+            <div className="mt-5 pt-4 border-t border-amber-200 bg-amber-50/60 -mx-6 sm:-mx-10 px-6 sm:px-10 py-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-900 mb-2 text-center">
+                Demo Mode — Select Role Email (All 5 Teams)
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {demoAccounts.map((acc) => (
+                  <button
+                    key={acc.role}
+                    type="button"
+                    onClick={() => fillDemoEmail(acc.email)}
+                    className="px-2 py-1.5 rounded-lg bg-white hover:bg-[#FFF3E8] border border-amber-300 hover:border-[#F58220] text-[11px] font-bold text-[#20252B] transition-colors text-center"
+                    title={`Fill email: ${acc.email}`}
+                  >
+                    {acc.team}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-[10px] text-amber-800 text-center">
+                Select a role to populate its demo email, then enter the demo password manually.
+              </p>
+            </div>
+          )}
 
           {/* Authorized Team Access Notice (No hardcoded passwords) */}
           <div className="mt-6 pt-5 border-t border-gray-100">

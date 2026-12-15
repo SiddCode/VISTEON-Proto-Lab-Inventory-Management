@@ -147,7 +147,7 @@ Configure `server/.env`:
 ```env
 PORT=5000
 MONGODB_URI=mongodb://127.0.0.1:27017/visteon_inventory
-JWT_SECRET=visteon_super_secure_jwt_secret_key_2026_enterprise_sso
+JWT_SECRET=replace_with_a_cryptographically_random_secret_min_32_chars
 JWT_EXPIRES_IN=7d
 NODE_ENV=development
 ```
@@ -224,3 +224,39 @@ node server/test-e2e-suite.js
 10. Outward reports query & aggregate calculations
 11. CSV export generation with audit headers
 12. System settings and database telemetry
+
+---
+
+## 8. Render Single-Service DEMO Deployment (No Database Required)
+
+> **Warning (Ephemeral Demonstration Environment):** `DEMO_MODE=true` runs on temporary in-memory storage inside the Express process. Data is **not permanently saved** and resets when the server restarts or when an authenticated `ADMIN` user clicks **Reset Demo Data** (`POST /api/demo/reset`).
+
+### Automated DEMO Mode Verification
+Run the full 5-role ephemeral in-memory test suite (`DEMO_MODE=true`, zero MongoDB required):
+```bash
+npm run test:demo
+```
+
+### Render Web Service Configuration (`render.yaml`)
+- **Build Command:** `VITE_SAME_ORIGIN_API=true npm run render:build`
+- **Start Command:** `npm run render:start`
+- **Health Check Path:** `/api/health`
+- **Required Environment Variables:**
+  - `DEMO_MODE=true`
+  - `NODE_ENV=production`
+  - `VITE_SAME_ORIGIN_API=true`
+  - `JWT_SECRET` (or `DEMO_JWT_SECRET`, minimum 32 characters; auto-generated in `render.yaml`)
+  - `DEMO_ADMIN_PASSWORD` (minimum 8 characters)
+  - `DEMO_FLA_PASSWORD` (minimum 8 characters)
+  - `DEMO_PROTO_PASSWORD` (minimum 8 characters)
+  - `DEMO_VIPRA_PASSWORD` (minimum 8 characters)
+  - `DEMO_WARRANTY_PASSWORD` (minimum 8 characters)
+
+### Temporary DEMO Accounts (Passwords Configured Strictly via Environment Variables)
+| Role | Team | Demo Email | Password Env Var |
+|---|---|---|---|
+| `ADMIN` | ADMIN | `demo.admin@visteon-demo.local` | `DEMO_ADMIN_PASSWORD` |
+| `FLA` | FLA | `demo.fla@visteon-demo.local` | `DEMO_FLA_PASSWORD` |
+| `WIP_PROTO` | WIP PROTO | `demo.proto@visteon-demo.local` | `DEMO_PROTO_PASSWORD` |
+| `WIP_VIPRA` | WIP VIPRA | `demo.vipra@visteon-demo.local` | `DEMO_VIPRA_PASSWORD` |
+| `WIP_WARRANTY` | WIP WARRANTY | `demo.warranty@visteon-demo.local` | `DEMO_WARRANTY_PASSWORD` |

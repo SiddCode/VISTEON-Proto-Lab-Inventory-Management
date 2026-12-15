@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { USER_ROLES } = require('../config/constants');
+const { getJwtSecret } = require('../config/jwtConfig');
 
 const protect = async (req, res, next) => {
   let token;
@@ -20,10 +21,7 @@ const protect = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET || 'visteon_super_secure_jwt_secret_key_2026_enterprise_sso'
-    );
+    const decoded = jwt.verify(token, getJwtSecret({ demo: false }));
     const user = await User.findById(decoded.id).select('-password');
 
     if (!user) {

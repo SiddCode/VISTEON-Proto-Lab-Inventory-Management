@@ -48,35 +48,41 @@ export const setRuntimeBackendUrl = (url) => {
  * 4. In development: Defaults to relative '/api' (proxied by Vite to http://localhost:5000)
  */
 export const resolveBaseUrl = () => {
-  // 1. Build-time Vite env variable
+  // 1. Same-origin Render Web Service deployment flag (overrides .env.production VITE_API_URL when Express serves client/dist + /api)
+  if (import.meta.env.VITE_SAME_ORIGIN_API === 'true') {
+    return '/api';
+  }
+
+  // 2. Build-time Vite env variable
   const envUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL;
   if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
     return normalizeApiUrl(envUrl);
   }
 
-  // 2. Runtime override from localStorage or window (for production verification & hot configuration)
+  // 3. Runtime override from localStorage or window (for production verification & hot configuration)
   const runtimeUrl = getRuntimeBackendUrl();
   if (runtimeUrl && typeof runtimeUrl === 'string' && runtimeUrl.trim()) {
     return normalizeApiUrl(runtimeUrl);
   }
 
-  // 3. In production: DO NOT silently fall back to relative /api!
+  // 4. In production: DO NOT silently fall back to relative /api unless VITE_SAME_ORIGIN_API=true!
   // On a static host (Render Static Site), relative /api requests hit the CDN and return empty HTML rewrites.
   if (import.meta.env.PROD) {
     console.error(
       '[VISTEON Config] Missing VITE_API_URL in production build. ' +
-      'In production, VITE_API_URL must point to your deployed Render backend web service.'
+      'In production, VITE_API_URL must point to your deployed Render backend web service (or set VITE_SAME_ORIGIN_API=true for single-service Render).'
     );
     return '__MISSING_PRODUCTION_BACKEND_URL__';
   }
 
-  // 4. In local development: use relative /api (proxied by Vite dev server to localhost:5000)
+  // 5. In local development: use relative /api (proxied by Vite dev server to localhost:5000)
   return '/api';
 };
 
 // Diagnostic info for environment verification
 export const getApiConfigInfo = () => {
   const envUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '';
+  const isSameOriginApi = import.meta.env.VITE_SAME_ORIGIN_API === 'true';
   const runtimeUrl = getRuntimeBackendUrl();
   const activeBaseUrl = resolveBaseUrl();
   const isProd = import.meta.env.PROD;
@@ -84,6 +90,7 @@ export const getApiConfigInfo = () => {
 
   return {
     isProd,
+    isSameOriginApi,
     envUrl,
     runtimeUrl,
     activeBaseUrl,

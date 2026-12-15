@@ -1,0 +1,1338 @@
+const express = require('express');
+const ExcelJS = require('exceljs');
+const multer = require('multer');
+const stream = require('stream');
+const {
+  PREDEFINED_PROGRAMS,
+  PREDEFINED_RACKS,
+  ALLOWED_RACKS_UPPER,
+  TRANSACTION_TYPES,
+  WIP_ROLES,
+  ROLE_TO_TEAM,
+  REQUEST_STATUSES,
+  INVENTORY_TEAMS,
+} = require('../config/constants');
+const { newObjectId, ensureDemoInitialized } = require('./demoStore');
+const { protectDemo, authorizeDemo } = require('./demoMiddleware');
+const {
+  computeAvailabilityStatus,
+  generateDemoBarcode,
+  generateDemoTxnId,
+  paginateArray,
+  populateUserStub,
+  getDemoTeamTotals,
+} = require('./demoHelpers');
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+const parseLocation = (locStr) => {
+  if (!locStr) return { rack: '', bin: 'BIN-01' };
+  const str = String(locStr).trim();
+  if (str.includes('/')) {
+    const [r, b] = str.split('/');
+    return { rack: (r || '').trim().toUpperCase(), bin: (b || 'BIN-01').trim().toUpperCase() };
+  }
+  if (/^RACK/i.test(str)) {
+    return { rack: str.toUpperCase(), bin: 'BIN-01' };
+  }
+  return { rack: '', bin: str.toUpperCase() || 'BIN-01' };
+};
+
+const normalizeHeader = (h) => (h ? String(h).trim().toLowerCase().replace(/[\s._-]+/g, '') : '');
+
+const parseCellVal = (val) => {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'object') {
+    if (val.text !== undefined) return String(val.text).trim();
+    if (val.result !== undefined) return String(val.result).trim();
+    if (Array.isArray(val.richText)) return val.richText.map((r) => r.text || '').join('').trim();
+  }
+  return String(val).trim();
+};
+
+const createDemoInventoryRouters = () => {
+  // =========================================================================
+  // 1. INVENTORY ROUTER (/api/inventory) — ADMIN & FLA
+  // =========================================================================
+  const inventoryRouter = express.Router();
+
+  inventoryRouter.get('/export/excel', protectDemo, authorizeDemo('ADMIN', 'FLA'), async (req, res, next) => {
+    try {
+      const store = ensureDemoInitialized();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Inventory');
+      sheet.addRow(['S.no', 'Part Number', 'MPN', 'Tracking ID', 'Program', 'Qty', 'Location', 'Remark']);
+      store.inventoryRecords
+        .filter((r) => r.active)
+        .forEach((r, idx) => {
+          sheet.addRow([
+            idx + 1,
+            r.partNumber,
+            r.mpn,
+            r.trackingId,
+            r.program,
+            r.availableQuantity,
+            r.storageBox,
+            r.remarks || '',
+          ]);
+        });
+      const buf = await workbook.xlsx.writeBuffer();
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Demo_Inventory_Export.xlsx"');
+      res.send(Buffer.from(buf));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  inventoryRouter.get('/export/enhanced', protectDemo, authorizeDemo('ADMIN', 'FLA'), async (req, res, next) => {
+    try {
+      const store = ensureDemoInitialized();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Enhanced Inventory');
+      sheet.addRow([
+        'Part Number',
+        'MPN',
+        'Tracking ID',
+        'Barcode',
+        'Program',
+        'Tracking Mode',
+        'Available Qty',
+        'Min Threshold',
+        'Rack',
+        'Bin',
+        'Status',
+        'Remarks',
+      ]);
+      store.inventoryRecords
+        .filter((r) => r.active)
+        .forEach((r) => {
+          sheet.addRow([
+            r.partNumber,
+            r.mpn,
+            r.trackingId,
+            r.barcode,
+            r.program,
+            r.trackingMode,
+            r.availableQuantity,
+            r.minStockThreshold,
+            r.rack,
+            r.bin,
+            computeAvailabilityStatus(r.availableQuantity, r.minStockThreshold),
+            r.remarks || '',
+          ]);
+        });
+      const buf = await workbook.xlsx.writeBuffer();
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Demo_Enhanced_Inventory.xlsx"');
+      res.send(Buffer.from(buf));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  inventoryRouter.get('/import/sample', protectDemo, authorizeDemo('ADMIN', 'FLA'), async (req, res, next) => {
+    try {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Sample Import');
+      sheet.addRow([
+        'S.no',
+        'Part Number',
+        'MPN',
+        'Tracking ID',
+        'Program',
+        'Tracking Mode',
+        'Quantity',
+        'Minimum Stock Threshold',
+        'Rack',
+        'Bin',
+        'Remarks',
+      ]);
+      sheet.addRow([1, 'DEMO-NEW-101', 'MPN-NEW-101', 'TRK-NEW-101', 'Skoda', 'QUANTITY', 60, 15, 'Rack A', 'BIN-01', 'Sample proto PCB']);
+      sheet.addRow([2, 'DEMO-NEW-102', 'MPN-NEW-102', 'TRK-NEW-102', 'Tata', 'QUANTITY', 40, 10, 'Rack B', 'BIN-02', 'Sample TCU harness']);
+      sheet.addRow([3, 'DEMO-NEW-103', 'MPN-NEW-103', 'TRK-NEW-103', 'Mahindra', 'QUANTITY', 25, 10, 'Rack C', 'BIN-01', 'Sample cluster LCD']);
+      const buf = await workbook.xlsx.writeBuffer();
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Inward_Bulk_Sample.xlsx"');
+      res.send(Buffer.from(buf));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  inventoryRouter.post(
+    '/import/preview',
+    protectDemo,
+    authorizeDemo('ADMIN', 'FLA'),
+    upload.single('file'),
+    async (req, res, next) => {
+      try {
+        if (!req.file) {
+          return res.status(400).json({ success: false, message: 'Please upload an Excel or CSV file.' });
+        }
+        const store = ensureDemoInitialized();
+        const workbook = new ExcelJS.Workbook();
+        try {
+          await workbook.xlsx.load(req.file.buffer);
+        } catch {
+          const bufStream = new stream.PassThrough();
+          bufStream.end(req.file.buffer);
+          await workbook.csv.read(bufStream);
+        }
+        const sheet = workbook.worksheets[0];
+        if (!sheet) {
+          return res.status(400).json({ success: false, message: 'Uploaded file has no readable sheet.' });
+        }
+
+        let headerMap = {};
+        let headerRow = -1;
+        const parsedRows = [];
+
+        sheet.eachRow((row, rowNumber) => {
+          if (headerRow === -1) {
+            const temp = {};
+            row.eachCell((cell, colNumber) => {
+              const norm = normalizeHeader(parseCellVal(cell.value));
+              if (norm) temp[norm] = colNumber;
+            });
+            if (temp.partnumber || temp.partno || temp.mpn) {
+              headerMap = temp;
+              headerRow = rowNumber;
+            }
+          } else {
+            const get = (...keys) => {
+              for (const k of keys) {
+                if (headerMap[k]) return parseCellVal(row.getCell(headerMap[k]).value);
+              }
+              return '';
+            };
+            const partNumber = get('partnumber', 'partno').toUpperCase();
+            const mpn = get('mpn').toUpperCase();
+            const trackingId = get('trackingid', 'tracking').toUpperCase();
+            const program = get('program');
+            const trackingModeRaw = get('trackingmode').toUpperCase();
+            const trackingMode = trackingModeRaw === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY';
+            const qtyRaw = get('quantity', 'qty');
+            const minThresholdRaw = get('minimumstockthreshold', 'minstockthreshold', 'threshold');
+            const rackRaw = get('rack');
+            const binRaw = get('bin');
+            const locRaw = get('location', 'storagebox');
+            const remarks = get('remarks', 'remark');
+
+            if (!partNumber && !mpn && !trackingId) return;
+
+            const parsedLoc = parseLocation(locRaw);
+            const rack = (rackRaw || parsedLoc.rack || '').trim().toUpperCase();
+            const bin = (binRaw || parsedLoc.bin || 'BIN-01').trim().toUpperCase();
+            const errors = [];
+
+            if (!partNumber) errors.push('Part Number is required');
+            if (!mpn) errors.push('MPN is required');
+            if (!trackingId) errors.push('Tracking ID is required');
+            if (!PREDEFINED_PROGRAMS.includes(program)) errors.push(`Invalid Program '${program}'`);
+            if (!ALLOWED_RACKS_UPPER.includes(rack)) {
+              errors.push(`Invalid Rack '${rack || 'empty'}'. Allowed: Rack A, Rack B, Rack C, Rack D`);
+            }
+            const qty = Number(qtyRaw);
+            if (!Number.isFinite(qty) || qty < 0) errors.push('Quantity must be a non-negative number');
+            const minStockThreshold = Number(minThresholdRaw || 10);
+
+            const existing = store.inventoryRecords.find(
+              (r) => r.active && (r.trackingId === trackingId || r.partNumber === partNumber)
+            );
+
+            parsedRows.push({
+              rowNumber,
+              partNumber,
+              mpn,
+              trackingId,
+              program,
+              trackingMode,
+              availableQuantity: Number.isFinite(qty) ? qty : 0,
+              minStockThreshold: Number.isFinite(minStockThreshold) ? minStockThreshold : 10,
+              rack,
+              bin,
+              storageBox: rack && bin ? `${rack} / ${bin}` : '',
+              remarks,
+              isValid: errors.length === 0,
+              errors,
+              isExisting: Boolean(existing),
+            });
+          }
+        });
+
+        const validCount = parsedRows.filter((r) => r.isValid).length;
+        const invalidCount = parsedRows.length - validCount;
+
+        res.json({
+          success: true,
+          rows: parsedRows,
+          summary: {
+            totalRows: parsedRows.length,
+            validRows: validCount,
+            invalidRows: invalidCount,
+            newRecords: parsedRows.filter((r) => r.isValid && !r.isExisting).length,
+            existingRecords: parsedRows.filter((r) => r.isExisting).length,
+            duplicateRows: 0,
+          },
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  inventoryRouter.post('/import/confirm', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const { rows = [], duplicateMode = 'SKIP' } = req.body;
+    const now = new Date();
+    let importedCount = 0;
+    let skippedCount = 0;
+    let updatedCount = 0;
+    const failed = [];
+
+    for (const row of rows) {
+      if (!row.isValid && row.errors?.length) {
+        failed.push({ rowNumber: row.rowNumber, partNumber: row.partNumber, reason: row.errors.join(', ') });
+        continue;
+      }
+      const rackUpper = String(row.rack || '').trim().toUpperCase();
+      if (!ALLOWED_RACKS_UPPER.includes(rackUpper)) {
+        failed.push({ rowNumber: row.rowNumber, partNumber: row.partNumber, reason: `Invalid rack '${row.rack}'` });
+        continue;
+      }
+
+      const existing = store.inventoryRecords.find(
+        (r) => r.active && (r.trackingId === row.trackingId || r.partNumber === row.partNumber)
+      );
+      if (existing) {
+        if (duplicateMode === 'UPDATE_METADATA') {
+          existing.mpn = row.mpn || existing.mpn;
+          existing.program = row.program || existing.program;
+          existing.minStockThreshold = Number(row.minStockThreshold ?? existing.minStockThreshold);
+          existing.rack = rackUpper;
+          existing.bin = String(row.bin || existing.bin).trim().toUpperCase();
+          existing.storageBox = `${existing.rack} / ${existing.bin}`;
+          existing.remarks = row.remarks ?? existing.remarks;
+          existing.updatedAt = now;
+          updatedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+        continue;
+      }
+
+      const barcode = generateDemoBarcode(store);
+      const binUpper = String(row.bin || 'BIN-01').trim().toUpperCase();
+      const newRec = {
+        _id: newObjectId(),
+        partNumber: String(row.partNumber).trim().toUpperCase(),
+        mpn: String(row.mpn).trim().toUpperCase(),
+        trackingId: String(row.trackingId).trim().toUpperCase(),
+        barcode,
+        program: row.program,
+        trackingMode: row.trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY',
+        availableQuantity: Number(row.availableQuantity) || 0,
+        minStockThreshold: Number(row.minStockThreshold) || 10,
+        rack: rackUpper,
+        bin: binUpper,
+        storageBox: `${rackUpper} / ${binUpper}`,
+        remarks: row.remarks || '',
+        lastInwardDate: now,
+        active: true,
+        createdBy: req.user._id,
+        updatedBy: req.user._id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.inventoryRecords.push(newRec);
+      store.teamInventories.push({
+        _id: newObjectId(),
+        inventoryRecord: newRec._id,
+        owningTeam: 'FLA',
+        availableQuantity: newRec.availableQuantity,
+        receivedQuantity: newRec.availableQuantity,
+        lastRequestId: '',
+        lastTransferId: '',
+        assignedLocation: newRec.storageBox,
+        rack: newRec.rack,
+        pin: newRec.bin,
+        bin: newRec.bin,
+        locationStatus: 'ASSIGNED',
+        locationAssignedAt: now,
+        locationAssignedBy: req.user._id,
+        locationAssignedByName: req.user.name,
+        locationHistory: [],
+        receivedDate: now,
+        lastTransferredBy: req.user._id,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      store.transactions.push({
+        _id: newObjectId(),
+        transactionId: generateDemoTxnId('TXN-INW'),
+        type: TRANSACTION_TYPES.INWARD,
+        inventoryRecord: newRec._id,
+        partNumber: newRec.partNumber,
+        mpn: newRec.mpn,
+        trackingId: newRec.trackingId,
+        barcode: newRec.barcode,
+        program: newRec.program,
+        rack: newRec.rack,
+        bin: newRec.bin,
+        storageBox: newRec.storageBox,
+        quantity: newRec.availableQuantity,
+        transactionDate: now,
+        recipient: 'FLA Central Inventory',
+        referenceNumber: 'BULK-IMPORT',
+        remarks: newRec.remarks || 'Demo Bulk Import',
+        processedBy: req.user._id,
+        processedByName: req.user.name,
+        sourceTeam: '',
+        destinationTeam: 'FLA',
+        createdAt: now,
+        updatedAt: now,
+      });
+      importedCount += 1;
+    }
+
+    res.json({
+      success: true,
+      summary: {
+        imported: importedCount,
+        updated: updatedCount,
+        skipped: skippedCount,
+        failed: failed.length,
+      },
+      failedRows: failed,
+      message: `Demo import complete: ${importedCount} created, ${updatedCount} updated, ${skippedCount} skipped.`,
+    });
+  });
+
+  // GET /api/inventory
+  inventoryRouter.get('/', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const {
+      q = '',
+      program = 'ALL',
+      rack = 'ALL',
+      bin = 'ALL',
+      storageBox = 'ALL',
+      stockStatus = 'ALL',
+      sortBy = 'updatedAt',
+      sortOrder = 'desc',
+      page = 1,
+      limit = 10,
+    } = req.query;
+
+    let list = store.inventoryRecords.filter((r) => r.active);
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      list = list.filter((r) =>
+        [r.partNumber, r.mpn, r.trackingId, r.barcode, r.rack, r.bin, r.storageBox]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
+      );
+    }
+    if (program && program !== 'ALL') {
+      list = list.filter((r) => r.program === program);
+    }
+    if (rack && rack !== 'ALL') {
+      list = list.filter((r) => r.rack === rack.trim().toUpperCase());
+    }
+    if (bin && bin !== 'ALL') {
+      list = list.filter((r) => r.bin === bin.trim().toUpperCase());
+    }
+    if (storageBox && storageBox !== 'ALL') {
+      list = list.filter((r) => r.storageBox === storageBox.trim().toUpperCase());
+    }
+    if (stockStatus === 'IN_STOCK') {
+      list = list.filter((r) => r.availableQuantity > 0);
+    } else if (stockStatus === 'LOW_STOCK') {
+      list = list.filter((r) => r.availableQuantity > 0 && r.availableQuantity <= r.minStockThreshold);
+    } else if (stockStatus === 'OUT_OF_STOCK' || stockStatus === 'CRITICAL_STOCK') {
+      list = list.filter((r) => r.availableQuantity === 0);
+    }
+
+    const dir = sortOrder === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      const av = a[sortBy];
+      const bv = b[sortBy];
+      if (av instanceof Date || bv instanceof Date) {
+        return (new Date(av).getTime() - new Date(bv).getTime()) * dir;
+      }
+      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+      return String(av || '').localeCompare(String(bv || '')) * dir;
+    });
+
+    const { slice, pagination } = paginateArray(list, page, limit);
+    const items = slice.map((r) => ({
+      ...r,
+      createdBy: populateUserStub(store, r.createdBy),
+      updatedBy: populateUserStub(store, r.updatedBy),
+    }));
+
+    const activeAll = store.inventoryRecords.filter((r) => r.active);
+    res.json({
+      success: true,
+      items,
+      pagination,
+      filters: {
+        availablePrograms: PREDEFINED_PROGRAMS,
+        availableRacks: Array.from(new Set(activeAll.map((r) => r.rack).filter(Boolean))).sort(),
+        availableBins: Array.from(new Set(activeAll.map((r) => r.bin).filter(Boolean))).sort(),
+        availableBoxes: Array.from(new Set(activeAll.map((r) => r.storageBox).filter(Boolean))).sort(),
+      },
+    });
+  });
+
+  // GET /api/inventory/:id
+  inventoryRouter.get('/:id', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const item = store.inventoryRecords.find((r) => String(r._id) === String(req.params.id) && r.active);
+    if (!item) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found' });
+    }
+    const transactions = store.transactions
+      .filter((t) => String(t.inventoryRecord) === String(item._id))
+      .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+      .map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) }));
+
+    res.json({
+      success: true,
+      item: {
+        ...item,
+        createdBy: populateUserStub(store, item.createdBy),
+        updatedBy: populateUserStub(store, item.updatedBy),
+      },
+      transactions,
+    });
+  });
+
+  // POST /api/inventory
+  inventoryRouter.post('/', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const {
+      partNumber,
+      mpn,
+      trackingId,
+      program,
+      trackingMode = 'QUANTITY',
+      quantity,
+      minStockThreshold = 10,
+      rack,
+      bin,
+      remarks = '',
+      inwardDate,
+    } = req.body;
+
+    if (!partNumber || !mpn || !trackingId || !program || quantity === undefined || !rack || !bin) {
+      return res.status(400).json({
+        success: false,
+        message: 'Part Number, MPN, Tracking ID, Program, Quantity, Rack, and Bin are required.',
+      });
+    }
+
+    if (!PREDEFINED_PROGRAMS.includes(program)) {
+      return res.status(400).json({ success: false, message: `Invalid program '${program}'.` });
+    }
+
+    const rackUpper = String(rack).trim().toUpperCase();
+    if (!ALLOWED_RACKS_UPPER.includes(rackUpper)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid Rack '${rack}'. Allowed options: Rack A, Rack B, Rack C, Rack D.`,
+      });
+    }
+
+    const parsedQty = Number(quantity);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      return res.status(400).json({ success: false, message: 'Quantity must be greater than zero.' });
+    }
+
+    const trackingUpper = String(trackingId).trim().toUpperCase();
+    const partUpper = String(partNumber).trim().toUpperCase();
+    const duplicate = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: `Tracking ID '${trackingUpper}' already exists in Demo inventory.`,
+      });
+    }
+
+    const now = new Date();
+    const effectiveDate = inwardDate ? new Date(inwardDate) : now;
+    const binUpper = String(bin).trim().toUpperCase();
+    const barcode = generateDemoBarcode(store);
+
+    const newRecord = {
+      _id: newObjectId(),
+      partNumber: partUpper,
+      mpn: String(mpn).trim().toUpperCase(),
+      trackingId: trackingUpper,
+      barcode,
+      program,
+      trackingMode: trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY',
+      availableQuantity: parsedQty,
+      minStockThreshold: Number(minStockThreshold) >= 0 ? Number(minStockThreshold) : 10,
+      rack: rackUpper,
+      bin: binUpper,
+      storageBox: `${rackUpper} / ${binUpper}`,
+      remarks: String(remarks || '').trim(),
+      lastInwardDate: effectiveDate,
+      active: true,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    store.inventoryRecords.push(newRecord);
+    store.teamInventories.push({
+      _id: newObjectId(),
+      inventoryRecord: newRecord._id,
+      owningTeam: 'FLA',
+      availableQuantity: parsedQty,
+      receivedQuantity: parsedQty,
+      lastRequestId: '',
+      lastTransferId: '',
+      assignedLocation: newRecord.storageBox,
+      rack: rackUpper,
+      pin: binUpper,
+      bin: binUpper,
+      locationStatus: 'ASSIGNED',
+      locationAssignedAt: now,
+      locationAssignedBy: req.user._id,
+      locationAssignedByName: req.user.name,
+      locationHistory: [],
+      receivedDate: effectiveDate,
+      lastTransferredBy: req.user._id,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const txn = {
+      _id: newObjectId(),
+      transactionId: generateDemoTxnId('TXN-INW'),
+      type: TRANSACTION_TYPES.INWARD,
+      inventoryRecord: newRecord._id,
+      partNumber: newRecord.partNumber,
+      mpn: newRecord.mpn,
+      trackingId: newRecord.trackingId,
+      barcode: newRecord.barcode,
+      program: newRecord.program,
+      rack: rackUpper,
+      bin: binUpper,
+      storageBox: newRecord.storageBox,
+      quantity: parsedQty,
+      transactionDate: effectiveDate,
+      recipient: 'FLA Central Inventory',
+      referenceNumber: 'NEW-PART-DEMO',
+      remarks: newRecord.remarks || 'Initial part registration (Demo)',
+      processedBy: req.user._id,
+      processedByName: req.user.name,
+      sourceTeam: '',
+      destinationTeam: 'FLA',
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.transactions.push(txn);
+
+    res.status(201).json({
+      success: true,
+      item: newRecord,
+      transaction: txn,
+      message: `Part ${newRecord.partNumber} registered in Demo FLA Central Inventory.`,
+    });
+  });
+
+  // PATCH /api/inventory/:id
+  inventoryRouter.patch('/:id', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const record = store.inventoryRecords.find((r) => String(r._id) === String(req.params.id) && r.active);
+    if (!record) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found' });
+    }
+
+    const { partNumber, mpn, program, rack, bin, minStockThreshold, remarks } = req.body;
+    if (partNumber) record.partNumber = String(partNumber).trim().toUpperCase();
+    if (mpn) record.mpn = String(mpn).trim().toUpperCase();
+    if (program && PREDEFINED_PROGRAMS.includes(program)) record.program = program;
+    if (rack !== undefined) {
+      const rUpper = String(rack).trim().toUpperCase();
+      if (!ALLOWED_RACKS_UPPER.includes(rUpper)) {
+        return res.status(400).json({ success: false, message: `Invalid Rack '${rack}'. Allowed: Rack A, Rack B, Rack C, Rack D.` });
+      }
+      record.rack = rUpper;
+    }
+    if (bin !== undefined) record.bin = String(bin).trim().toUpperCase();
+    record.storageBox = `${record.rack} / ${record.bin}`;
+    if (minStockThreshold !== undefined) record.minStockThreshold = Number(minStockThreshold) || 0;
+    if (remarks !== undefined) record.remarks = String(remarks).trim();
+    record.updatedBy = req.user._id;
+    record.updatedAt = new Date();
+
+    const flaBal = store.teamInventories.find(
+      (b) => String(b.inventoryRecord) === String(record._id) && b.owningTeam === 'FLA'
+    );
+    if (flaBal) {
+      flaBal.rack = record.rack;
+      flaBal.pin = record.bin;
+      flaBal.bin = record.bin;
+      flaBal.assignedLocation = record.storageBox;
+      flaBal.updatedAt = new Date();
+    }
+
+    res.json({ success: true, item: record, message: 'Inventory metadata updated (Demo).' });
+  });
+
+  // DELETE /api/inventory/:id (ADMIN only)
+  inventoryRouter.delete('/:id', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const record = store.inventoryRecords.find((r) => String(r._id) === String(req.params.id) && r.active);
+    if (!record) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found' });
+    }
+    record.active = false;
+    record.updatedAt = new Date();
+    res.json({ success: true, message: 'Inventory record archived in Demo store.' });
+  });
+
+  // =========================================================================
+  // 2. STOCK ROUTER (/api/stock) — ADMIN & FLA
+  // =========================================================================
+  const stockRouter = express.Router();
+
+  stockRouter.post('/inward', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const { inventoryRecordId, quantity, rack, bin, remarks = '', referenceNumber = '', inwardDate } = req.body;
+    const parsedQty = Number(quantity);
+    if (!inventoryRecordId || !Number.isFinite(parsedQty) || parsedQty <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid Inventory Record ID and positive quantity required.' });
+    }
+    const record = store.inventoryRecords.find((r) => String(r._id) === String(inventoryRecordId) && r.active);
+    if (!record) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found.' });
+    }
+
+    if (rack && rack.trim()) {
+      const rUpper = rack.trim().toUpperCase();
+      if (!ALLOWED_RACKS_UPPER.includes(rUpper)) {
+        return res.status(400).json({ success: false, message: `Invalid Rack '${rack}'.` });
+      }
+      record.rack = rUpper;
+    }
+    if (bin && bin.trim()) record.bin = bin.trim().toUpperCase();
+    record.storageBox = `${record.rack} / ${record.bin}`;
+
+    const now = new Date();
+    const effectiveDate = inwardDate ? new Date(inwardDate) : now;
+    record.availableQuantity += parsedQty;
+    record.lastInwardDate = effectiveDate;
+    record.updatedBy = req.user._id;
+    record.updatedAt = now;
+
+    const flaBal = store.teamInventories.find(
+      (b) => String(b.inventoryRecord) === String(record._id) && b.owningTeam === 'FLA'
+    );
+    if (flaBal) {
+      flaBal.availableQuantity = record.availableQuantity;
+      flaBal.receivedQuantity = (flaBal.receivedQuantity || 0) + parsedQty;
+      flaBal.rack = record.rack;
+      flaBal.pin = record.bin;
+      flaBal.bin = record.bin;
+      flaBal.assignedLocation = record.storageBox;
+      flaBal.updatedAt = now;
+    }
+
+    const txn = {
+      _id: newObjectId(),
+      transactionId: generateDemoTxnId('TXN-INW'),
+      type: TRANSACTION_TYPES.INWARD,
+      inventoryRecord: record._id,
+      partNumber: record.partNumber,
+      mpn: record.mpn,
+      trackingId: record.trackingId,
+      barcode: record.barcode,
+      program: record.program,
+      rack: record.rack,
+      bin: record.bin,
+      storageBox: record.storageBox,
+      quantity: parsedQty,
+      transactionDate: effectiveDate,
+      recipient: 'FLA Central Inventory',
+      referenceNumber: referenceNumber || 'INWARD-RECEIPT',
+      remarks: remarks || 'Additional stock received (Demo)',
+      processedBy: req.user._id,
+      processedByName: req.user.name,
+      sourceTeam: '',
+      destinationTeam: 'FLA',
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.transactions.push(txn);
+
+    res.status(201).json({
+      success: true,
+      item: record,
+      transaction: txn,
+      message: `Received +${parsedQty} units for ${record.partNumber} (Demo).`,
+    });
+  });
+
+  stockRouter.post('/outward', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const {
+      inventoryRecordId,
+      quantity,
+      recipient = 'Production Line',
+      referenceNumber = '',
+      remarks = '',
+      outwardDate,
+    } = req.body;
+    const parsedQty = Number(quantity);
+    if (!inventoryRecordId || !Number.isFinite(parsedQty) || parsedQty <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid Inventory Record ID and positive quantity required.' });
+    }
+    const record = store.inventoryRecords.find((r) => String(r._id) === String(inventoryRecordId) && r.active);
+    if (!record) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found.' });
+    }
+    if (record.availableQuantity < parsedQty) {
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient stock. Available: ${record.availableQuantity}, Requested: ${parsedQty}`,
+      });
+    }
+
+    const now = new Date();
+    const effectiveDate = outwardDate ? new Date(outwardDate) : now;
+    record.availableQuantity -= parsedQty;
+    record.updatedBy = req.user._id;
+    record.updatedAt = now;
+
+    const flaBal = store.teamInventories.find(
+      (b) => String(b.inventoryRecord) === String(record._id) && b.owningTeam === 'FLA'
+    );
+    if (flaBal) {
+      flaBal.availableQuantity = record.availableQuantity;
+      flaBal.updatedAt = now;
+    }
+
+    const txn = {
+      _id: newObjectId(),
+      transactionId: generateDemoTxnId('TXN-OUT'),
+      type: TRANSACTION_TYPES.OUTWARD,
+      inventoryRecord: record._id,
+      partNumber: record.partNumber,
+      mpn: record.mpn,
+      trackingId: record.trackingId,
+      barcode: record.barcode,
+      program: record.program,
+      rack: record.rack,
+      bin: record.bin,
+      storageBox: record.storageBox,
+      quantity: parsedQty,
+      transactionDate: effectiveDate,
+      recipient: String(recipient).trim(),
+      referenceNumber: referenceNumber || 'DIRECT-OUTWARD',
+      remarks: remarks || 'Direct outward dispatch (Demo)',
+      processedBy: req.user._id,
+      processedByName: req.user.name,
+      sourceTeam: 'FLA',
+      destinationTeam: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.transactions.push(txn);
+
+    res.status(201).json({
+      success: true,
+      item: record,
+      transaction: txn,
+      message: `Dispatched ${parsedQty} units of ${record.partNumber} (Demo).`,
+    });
+  });
+
+  stockRouter.get('/transactions', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const { type = 'ALL', q = '', page = 1, limit = 20 } = req.query;
+    let list = [...store.transactions].sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate));
+    if (type && type !== 'ALL') list = list.filter((t) => t.type === type);
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      list = list.filter((t) =>
+        [t.transactionId, t.partNumber, t.mpn, t.trackingId, t.recipient, t.referenceNumber]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
+      );
+    }
+    const { slice, pagination } = paginateArray(list, page, limit);
+    res.json({
+      success: true,
+      transactions: slice.map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) })),
+      pagination,
+    });
+  });
+
+  stockRouter.get('/transactions/:id', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const txn = store.transactions.find((t) => String(t._id) === String(req.params.id));
+    if (!txn) return res.status(404).json({ success: false, message: 'Transaction not found' });
+    res.json({ success: true, transaction: { ...txn, processedBy: populateUserStub(store, txn.processedBy) } });
+  });
+
+  // =========================================================================
+  // 3. DASHBOARD ROUTER (/api/dashboard) — All 5 Roles Scoped
+  // =========================================================================
+  const dashboardRouter = express.Router();
+
+  dashboardRouter.get('/summary', protectDemo, (req, res) => {
+    const store = ensureDemoInitialized();
+    const role = req.user.role;
+    const userTeam = req.user.team || ROLE_TO_TEAM[role];
+
+    if (WIP_ROLES.includes(role)) {
+      const teamBalances = store.teamInventories.filter((b) => b.owningTeam === role && b.active);
+      const myInventoryTotal = teamBalances.reduce((s, b) => s + (b.availableQuantity || 0), 0);
+      const myInventorySkus = teamBalances.filter((b) => (b.availableQuantity || 0) > 0).length;
+      const availableComponents = store.inventoryRecords.filter((r) => r.active && r.availableQuantity > 0).length;
+
+      const teamReqs = store.requests.filter((r) => r.requestingTeam === userTeam);
+      const myPendingRequests = teamReqs.filter((r) => r.status === REQUEST_STATUSES.PENDING).length;
+      const myAcceptedRequests = teamReqs.filter((r) => r.status === REQUEST_STATUSES.ACCEPTED).length;
+      const myPartiallyIssuedRequests = teamReqs.filter((r) => r.status === REQUEST_STATUSES.PARTIALLY_ISSUED).length;
+      const myCompletedRequests = teamReqs.filter((r) => r.status === REQUEST_STATUSES.ISSUED).length;
+
+      const myRecentReceipts = store.transactions
+        .filter((t) => t.type === TRANSACTION_TYPES.TRANSFER_IN && t.destinationTeam === role)
+        .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+        .slice(0, 5);
+
+      const myRecentTransactions = store.transactions
+        .filter(
+          (t) =>
+            (t.type === TRANSACTION_TYPES.TRANSFER_IN && t.destinationTeam === role) ||
+            (t.type === TRANSACTION_TYPES.TEAM_RETURN && t.sourceTeam === role)
+        )
+        .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+        .slice(0, 8);
+
+      const myRecentRequests = [...teamReqs]
+        .sort((a, b) => new Date(b.requestedAt) - new Date(a.requestedAt))
+        .slice(0, 6);
+
+      return res.json({
+        success: true,
+        role,
+        team: userTeam,
+        kpis: {
+          myInventoryTotal,
+          myInventorySkus,
+          availableComponents,
+          myPendingRequests,
+          myAcceptedRequests,
+          myPartiallyIssuedRequests,
+          myCompletedRequests,
+        },
+        myRecentReceipts,
+        myRecentTransactions,
+        myRecentRequests,
+      });
+    }
+
+    // ADMIN & FLA
+    const activeParts = store.inventoryRecords.filter((r) => r.active);
+    const uniquePartNumbers = new Set(activeParts.map((r) => r.partNumber));
+    const uniqueBoxes = new Set(activeParts.filter((r) => r.availableQuantity > 0).map((r) => r.storageBox).filter(Boolean));
+    const lowStockItems = activeParts.filter((r) => r.availableQuantity > 0 && r.availableQuantity <= r.minStockThreshold);
+    const zeroStockCount = activeParts.filter((r) => r.availableQuantity === 0).length;
+
+    const { totals: teamTotals, consolidatedTotalUnits } = getDemoTeamTotals(store);
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const todayTxns = store.transactions.filter((t) => new Date(t.transactionDate) >= startOfToday);
+    const todaysInwardTxns = todayTxns.filter((t) => t.type === TRANSACTION_TYPES.INWARD);
+    const todaysOutwardTxns = todayTxns.filter((t) => t.type === TRANSACTION_TYPES.OUTWARD);
+
+    const byProgMap = {};
+    for (const r of activeParts) {
+      if (!byProgMap[r.program]) byProgMap[r.program] = { _id: r.program, count: 0, totalQty: 0 };
+      byProgMap[r.program].count += 1;
+      byProgMap[r.program].totalQty += r.availableQuantity || 0;
+    }
+
+    const chartMap = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      chartMap[key] = { date: key, inward: 0, outward: 0 };
+    }
+    for (const t of store.transactions) {
+      const key = new Date(t.transactionDate).toISOString().slice(0, 10);
+      if (!chartMap[key]) continue;
+      if (t.type === TRANSACTION_TYPES.INWARD) chartMap[key].inward += t.quantity || 0;
+      if (t.type === TRANSACTION_TYPES.OUTWARD) chartMap[key].outward += t.quantity || 0;
+    }
+
+    res.json({
+      success: true,
+      role,
+      team: userTeam,
+      kpis: {
+        inventoryRecords: activeParts.length,
+        uniquePartNumbers: uniquePartNumbers.size,
+        totalQuantity: teamTotals.FLA.totalUnits,
+        totalCompanyStock: consolidatedTotalUnits,
+        flaCentralStock: teamTotals.FLA.totalUnits,
+        protoStock: teamTotals.WIP_PROTO.totalUnits,
+        vipraStock: teamTotals.WIP_VIPRA.totalUnits,
+        warrantyStock: teamTotals.WIP_WARRANTY.totalUnits,
+        storageBoxes: uniqueBoxes.size,
+        lowStockCount: lowStockItems.length,
+        zeroStockCount,
+        pendingRequests: store.requests.filter((r) => r.status === REQUEST_STATUSES.PENDING).length,
+        acceptedRequests: store.requests.filter((r) => r.status === REQUEST_STATUSES.ACCEPTED).length,
+        awaitingIssueRequests: store.requests.filter((r) =>
+          [REQUEST_STATUSES.ACCEPTED, REQUEST_STATUSES.PARTIALLY_ISSUED].includes(r.status)
+        ).length,
+        issuedRequests: store.requests.filter((r) => r.status === REQUEST_STATUSES.ISSUED).length,
+        todaysInward: todaysInwardTxns.reduce((s, t) => s + (t.quantity || 0), 0),
+        todaysInwardCount: todaysInwardTxns.length,
+        todaysOutward: todaysOutwardTxns.reduce((s, t) => s + (t.quantity || 0), 0),
+        todaysOutwardCount: todaysOutwardTxns.length,
+      },
+      teamTotals,
+      stockByProgram: Object.values(byProgMap).sort((a, b) => b.totalQty - a.totalQty),
+      movementChartData: Object.values(chartMap),
+      recentInward: store.transactions
+        .filter((t) => t.type === TRANSACTION_TYPES.INWARD)
+        .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+        .slice(0, 5),
+      recentOutward: store.transactions
+        .filter((t) => t.type === TRANSACTION_TYPES.OUTWARD)
+        .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+        .slice(0, 5),
+      recentTransfers: store.transactions
+        .filter((t) => t.type === TRANSACTION_TYPES.TRANSFER_IN)
+        .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+        .slice(0, 6),
+      lowStockItems: lowStockItems.slice(0, 5),
+      recentRequests: [...store.requests]
+        .sort((a, b) => new Date(b.requestedAt) - new Date(a.requestedAt))
+        .slice(0, 6),
+    });
+  });
+
+  dashboardRouter.get('/recent-transactions', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const transactions = [...store.transactions]
+      .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+      .slice(0, 10)
+      .map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) }));
+    res.json({ success: true, transactions });
+  });
+
+  // =========================================================================
+  // 4. AVAILABILITY CHECKER ROUTER (/api/availability) — All 5 Roles
+  // =========================================================================
+  const availabilityRouter = express.Router();
+
+  availabilityRouter.get('/', protectDemo, (req, res) => {
+    const store = ensureDemoInitialized();
+    const {
+      q = '',
+      program = 'ALL',
+      rack = 'ALL',
+      bin = 'ALL',
+      availability = 'ALL',
+      page = 1,
+      limit = 15,
+    } = req.query;
+
+    let list = store.inventoryRecords.filter((r) => r.active);
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      list = list.filter((r) =>
+        [r.partNumber, r.mpn, r.trackingId, r.barcode]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
+      );
+    }
+    if (program && program !== 'ALL') list = list.filter((r) => r.program === program);
+    if (rack && rack !== 'ALL') list = list.filter((r) => r.rack === rack.trim().toUpperCase());
+    if (bin && bin !== 'ALL') list = list.filter((r) => r.bin === bin.trim().toUpperCase());
+
+    if (availability === 'Available') {
+      list = list.filter((r) => r.availableQuantity > r.minStockThreshold);
+    } else if (availability === 'Low Stock') {
+      list = list.filter((r) => r.availableQuantity > 0 && r.availableQuantity <= r.minStockThreshold);
+    } else if (availability === 'Out of Stock') {
+      list = list.filter((r) => r.availableQuantity === 0);
+    }
+
+    list.sort((a, b) => a.partNumber.localeCompare(b.partNumber));
+    const { slice, pagination } = paginateArray(list, page, limit);
+    const isWip = WIP_ROLES.includes(req.user.role);
+
+    const items = slice.map((item) => {
+      const bMap = { FLA: item.availableQuantity || 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0 };
+      store.teamInventories
+        .filter((b) => String(b.inventoryRecord) === String(item._id) && b.active)
+        .forEach((b) => {
+          bMap[b.owningTeam] = b.availableQuantity || 0;
+        });
+
+      const base = {
+        _id: item._id,
+        partNumber: item.partNumber,
+        mpn: item.mpn,
+        trackingId: item.trackingId,
+        barcode: item.barcode,
+        program: item.program,
+        trackingMode: item.trackingMode,
+        availableQuantity: item.availableQuantity,
+        minStockThreshold: item.minStockThreshold,
+        rack: item.rack,
+        bin: item.bin,
+        storageBox: item.storageBox,
+        lastInwardDate: item.lastInwardDate,
+        flaCentralAvailable: item.availableQuantity,
+        availability: computeAvailabilityStatus(item.availableQuantity, item.minStockThreshold),
+      };
+
+      if (isWip) {
+        return { ...base, myTeamStock: bMap[req.user.role] || 0 };
+      }
+      return {
+        ...base,
+        wipProtoStock: bMap.WIP_PROTO || 0,
+        wipVipraStock: bMap.WIP_VIPRA || 0,
+        wipWarrantyStock: bMap.WIP_WARRANTY || 0,
+        totalConsolidatedStock:
+          (item.availableQuantity || 0) +
+          (bMap.WIP_PROTO || 0) +
+          (bMap.WIP_VIPRA || 0) +
+          (bMap.WIP_WARRANTY || 0),
+      };
+    });
+
+    const activeAll = store.inventoryRecords.filter((r) => r.active);
+    res.json({
+      success: true,
+      items,
+      pagination,
+      filters: {
+        availablePrograms: PREDEFINED_PROGRAMS,
+        availableRacks: Array.from(
+          new Set([...PREDEFINED_RACKS.map((r) => r.toUpperCase()), ...activeAll.map((r) => r.rack).filter(Boolean)])
+        ).sort(),
+        availableBins: Array.from(new Set(activeAll.map((r) => r.bin).filter(Boolean))).sort(),
+      },
+    });
+  });
+
+  // =========================================================================
+  // 5. REPORTS ROUTER (/api/reports) — ADMIN & FLA
+  // =========================================================================
+  const reportsRouter = express.Router();
+
+  const filterOutward = (store, params) => {
+    const { q, program, recipient, startDate, endDate } = params;
+    let list = store.transactions.filter((t) => t.type === TRANSACTION_TYPES.OUTWARD);
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      list = list.filter((t) =>
+        [t.transactionId, t.partNumber, t.mpn, t.trackingId, t.referenceNumber, t.recipient, t.storageBox]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
+      );
+    }
+    if (program && program !== 'ALL') list = list.filter((t) => t.program === program);
+    if (recipient && recipient !== 'ALL') {
+      list = list.filter((t) => String(t.recipient || '').toLowerCase().includes(recipient.trim().toLowerCase()));
+    }
+    if (startDate) {
+      const start = new Date(startDate);
+      list = list.filter((t) => new Date(t.transactionDate) >= start);
+    }
+    if (endDate) {
+      const end = new Date(endDate);
+      end.setHours(23, 59, 59, 999);
+      list = list.filter((t) => new Date(t.transactionDate) <= end);
+    }
+    return list;
+  };
+
+  reportsRouter.get('/outward', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const { sortOrder = 'desc', page = 1, limit = 15 } = req.query;
+    const filtered = filterOutward(store, req.query).sort((a, b) =>
+      sortOrder === 'asc'
+        ? new Date(a.transactionDate) - new Date(b.transactionDate)
+        : new Date(b.transactionDate) - new Date(a.transactionDate)
+    );
+    const { slice, pagination } = paginateArray(filtered, page, limit);
+    const distinctRecipients = Array.from(
+      new Set(
+        store.transactions
+          .filter((t) => t.type === TRANSACTION_TYPES.OUTWARD)
+          .map((t) => t.recipient)
+          .filter(Boolean)
+      )
+    ).sort();
+
+    res.json({
+      success: true,
+      transactions: slice.map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) })),
+      summary: {
+        totalTransactions: filtered.length,
+        totalQuantityIssued: filtered.reduce((s, t) => s + (t.quantity || 0), 0),
+        distinctPartsCount: new Set(filtered.map((t) => t.partNumber)).size,
+      },
+      pagination,
+      filters: {
+        availablePrograms: PREDEFINED_PROGRAMS,
+        availableRecipients: distinctRecipients,
+      },
+    });
+  });
+
+  reportsRouter.get('/outward/export', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const rows = filterOutward(store, req.query).sort(
+      (a, b) => new Date(b.transactionDate) - new Date(a.transactionDate)
+    );
+    const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Transaction ID',
+      'Outward Date & Time',
+      'Part Number',
+      'MPN',
+      'Tracking ID',
+      'Program',
+      'Outward Quantity',
+      'Storage Box Location',
+      'Recipient / Destination',
+      'Reference Number',
+      'Processed By',
+      'Remarks',
+    ];
+    const lines = [headers.map(escapeCsv).join(',')];
+    for (const t of rows) {
+      lines.push(
+        [
+          t.transactionId,
+          new Date(t.transactionDate).toISOString(),
+          t.partNumber,
+          t.mpn,
+          t.trackingId,
+          t.program,
+          t.quantity,
+          t.storageBox,
+          t.recipient,
+          t.referenceNumber,
+          t.processedByName || '',
+          t.remarks || '',
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Demo_Outward_Report.csv"');
+    res.status(200).send(lines.join('\r\n'));
+  });
+
+  reportsRouter.get('/transfers', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const { category = 'ALL', team = 'ALL', q = '', startDate, endDate, page = 1, limit = 20 } = req.query;
+
+    let list = [...store.transactions];
+    if (category === 'FLA_INWARD') {
+      list = list.filter((t) => t.type === TRANSACTION_TYPES.INWARD && (!t.sourceTeam || t.sourceTeam === 'EXTERNAL'));
+    } else if (category === 'FLA_ISSUES') {
+      list = list.filter((t) => t.type === TRANSACTION_TYPES.OUTWARD);
+    } else if (category === 'TEAM_RECEIPTS') {
+      list = list.filter((t) => t.type === TRANSACTION_TYPES.TRANSFER_IN);
+    } else if (category === 'TEAM_RETURNS') {
+      list = list.filter((t) => t.type === TRANSACTION_TYPES.TEAM_RETURN);
+    }
+
+    if (team && team !== 'ALL' && INVENTORY_TEAMS.includes(team)) {
+      list = list.filter((t) => t.sourceTeam === team || t.destinationTeam === team);
+    }
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      list = list.filter((t) =>
+        [t.transferId, t.transactionId, t.requestId, t.partNumber, t.mpn, t.trackingId, t.recipient]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
+      );
+    }
+    if (startDate) {
+      const s = new Date(startDate);
+      list = list.filter((t) => new Date(t.transactionDate) >= s);
+    }
+    if (endDate) {
+      const e = new Date(endDate);
+      e.setHours(23, 59, 59, 999);
+      list = list.filter((t) => new Date(t.transactionDate) <= e);
+    }
+
+    list.sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate));
+    const { slice, pagination } = paginateArray(list, page, limit);
+
+    const categorySummary = {
+      flaInwardReceipts: { units: 0, count: 0 },
+      flaDirectOutward: { units: 0, count: 0 },
+      flaTransfersToTeams: { units: 0, count: 0 },
+      teamReceipts: { units: 0, count: 0 },
+      teamReturnsToFla: { units: 0, count: 0 },
+    };
+
+    for (const t of store.transactions) {
+      if (t.type === TRANSACTION_TYPES.INWARD && (!t.sourceTeam || t.sourceTeam === 'EXTERNAL')) {
+        categorySummary.flaInwardReceipts.units += t.quantity || 0;
+        categorySummary.flaInwardReceipts.count += 1;
+      } else if (t.type === TRANSACTION_TYPES.OUTWARD && !t.destinationTeam) {
+        categorySummary.flaDirectOutward.units += t.quantity || 0;
+        categorySummary.flaDirectOutward.count += 1;
+      } else if (t.type === TRANSACTION_TYPES.OUTWARD && t.destinationTeam) {
+        categorySummary.flaTransfersToTeams.units += t.quantity || 0;
+        categorySummary.flaTransfersToTeams.count += 1;
+      } else if (t.type === TRANSACTION_TYPES.TRANSFER_IN) {
+        categorySummary.teamReceipts.units += t.quantity || 0;
+        categorySummary.teamReceipts.count += 1;
+      } else if (t.type === TRANSACTION_TYPES.TEAM_RETURN) {
+        categorySummary.teamReturnsToFla.units += t.quantity || 0;
+        categorySummary.teamReturnsToFla.count += 1;
+      }
+    }
+
+    res.json({
+      success: true,
+      transactions: slice.map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) })),
+      categorySummary,
+      consolidatedStock: getDemoTeamTotals(store),
+      pagination,
+    });
+  });
+
+  return {
+    inventoryRouter,
+    stockRouter,
+    dashboardRouter,
+    availabilityRouter,
+    reportsRouter,
+  };
+};
+
+module.exports = { createDemoInventoryRouters };

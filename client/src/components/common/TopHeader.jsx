@@ -29,6 +29,7 @@ export default function TopHeader({ onToggleSidebar }) {
     if (path.includes('/requests')) return 'Request Window';
     if (path.includes('/my-requests')) return 'My Team Requests';
     if (path.includes('/my-inventory')) return 'My Team Inventory';
+    if (path.includes('/issue-history')) return 'Component Issue History';
     if (path.includes('/inward')) return 'Component Inward & Registration';
     if (path.includes('/outward')) return 'Stock Outward & Dispatch';
     if (path.includes('/inventory')) return 'Master Inventory Catalog';

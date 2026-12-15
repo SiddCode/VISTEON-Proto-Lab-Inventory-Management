@@ -7,6 +7,9 @@
     "server": "npm run dev --prefix server",
     "client": "npm run dev --prefix client",
     "build:client": "npm run build --prefix client",
-    "seed": "npm run seed --prefix server"
+    "render:build": "npm install --prefix server && npm install --prefix client && npm run build --prefix client",
+    "render:start": "node server/src/server.js",
+    "seed": "npm run seed --prefix server",
+    "test:demo": "node server/test-demo-mode.js"
   }
 }

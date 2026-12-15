@@ -1,0 +1,500 @@
+const {
+  REQUEST_STATUSES,
+  TRANSACTION_TYPES,
+  INVENTORY_TEAMS,
+  INVENTORY_TEAM_LABELS,
+  PREDEFINED_RACKS,
+  ALLOWED_RACKS_UPPER,
+} = require('../config/constants');
+const { newObjectId, ensureDemoInitialized } = require('./demoStore');
+
+const istDateFormatter = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
+const istTimeFormatter = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
+const formatIstParts = (dateVal) => {
+  const d = new Date(dateVal);
+  if (isNaN(d.getTime())) {
+    return { issuedAtUtc: null, issueDateIst: '—', issueTimeIst: '—', issueDateTimeIst: '—' };
+  }
+  const issueDateIst = istDateFormatter.format(d);
+  const issueTimeIst = `${istTimeFormatter.format(d).toUpperCase()} IST`;
+  return {
+    issuedAtUtc: d.toISOString(),
+    issueDateIst,
+    issueTimeIst,
+    issueDateTimeIst: `${issueDateIst}, ${issueTimeIst}`,
+  };
+};
+
+const computeAvailabilityStatus = (availableQty, minThreshold) => {
+  const qty = Number(availableQty) || 0;
+  const threshold = Number(minThreshold) || 0;
+  if (qty <= 0) return 'Out of Stock';
+  if (qty <= threshold) return 'Low Stock';
+  return 'Available';
+};
+
+const normalizeRackInput = (rawRack) => {
+  if (!rawRack) return '';
+  const cleaned = String(rawRack).trim().toUpperCase().replace(/\s+/g, ' ');
+  if (ALLOWED_RACKS_UPPER.includes(cleaned)) return cleaned;
+  // Also accept A, B, C, D or RACK-A etc. -> map cleanly or return raw for validation rejection
+  return cleaned;
+};
+
+const generateDemoBarcode = (store) => {
+  const existing = new Set((store.inventoryRecords || []).map((r) => r.barcode));
+  for (let i = 0; i < 30; i++) {
+    const candidate = `VIS-BC-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+  return `VIS-BC-${Date.now().toString().slice(-6)}-${Math.floor(100000 + Math.random() * 900000)}`;
+};
+
+const generateDemoTxnId = (prefix) =>
+  `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+const generateDemoRequestId = () => {
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `REQ-DEMO-${yy}${mm}${dd}-${Date.now().toString().slice(-4)}-${Math.floor(100 + Math.random() * 900)}`;
+};
+
+const generateDemoTransferId = () =>
+  `TRF-DEMO-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+
+const paginateArray = (items, page = 1, limit = 15) => {
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
+  const totalItems = items.length;
+  const totalPages = Math.ceil(totalItems / limitNum) || 1;
+  const start = (pageNum - 1) * limitNum;
+  return {
+    slice: items.slice(start, start + limitNum),
+    pagination: {
+      totalItems,
+      totalPages,
+      currentPage: pageNum,
+      limit: limitNum,
+    },
+  };
+};
+
+const populateUserStub = (store, userId) => {
+  if (!userId) return null;
+  const u = store.users.find((usr) => String(usr._id) === String(userId));
+  if (!u) return null;
+  return { _id: u._id, name: u.name, email: u.email, role: u.role, team: u.team };
+};
+
+const getDemoTeamTotals = (store) => {
+  const totals = {
+    FLA: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.FLA },
+    WIP_PROTO: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_PROTO },
+    WIP_VIPRA: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_VIPRA },
+    WIP_WARRANTY: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_WARRANTY },
+  };
+
+  for (const b of store.teamInventories) {
+    if (!b.active) continue;
+    if (!totals[b.owningTeam]) continue;
+    totals[b.owningTeam].totalUnits += b.availableQuantity || 0;
+    totals[b.owningTeam].recordCount += 1;
+    if ((b.availableQuantity || 0) > 0) {
+      totals[b.owningTeam].skuCount += 1;
+    }
+  }
+
+  const consolidatedTotalUnits =
+    totals.FLA.totalUnits +
+    totals.WIP_PROTO.totalUnits +
+    totals.WIP_VIPRA.totalUnits +
+    totals.WIP_WARRANTY.totalUnits;
+
+  return { totals, consolidatedTotalUnits };
+};
+
+const serializeDemoIssueRecord = (store, txn) => {
+  const bal =
+    store.teamInventories.find(
+      (b) =>
+        (txn.destinationBalance && String(b._id) === String(txn.destinationBalance)) ||
+        (String(b.inventoryRecord) === String(txn.inventoryRecord) && b.owningTeam === txn.destinationTeam)
+    ) || null;
+
+  const rack = bal?.rack || txn.destinationRack || 'Location Pending';
+  const pin = bal?.pin || bal?.bin || txn.destinationPin || 'Location Pending';
+  const locationStatus =
+    bal?.locationStatus ||
+    txn.destinationLocationStatus ||
+    (rack && rack !== 'Location Pending' ? 'ASSIGNED' : 'LOCATION_PENDING');
+
+  const prevStock =
+    txn.previousTeamStock !== null && txn.previousTeamStock !== undefined
+      ? txn.previousTeamStock
+      : 0;
+  const qtyIssued = txn.quantity;
+  const totalAfter =
+    txn.totalStockAfterIssue !== null && txn.totalStockAfterIssue !== undefined
+      ? txn.totalStockAfterIssue
+      : prevStock + qtyIssued;
+
+  const { issuedAtUtc, issueDateIst, issueTimeIst, issueDateTimeIst } = formatIstParts(
+    txn.transactionDate || txn.createdAt
+  );
+
+  const issuer = populateUserStub(store, txn.processedBy);
+
+  return {
+    _id: txn._id,
+    issueId: txn.transferId || txn.transactionId,
+    transactionId: txn.transactionId,
+    linkedOutwardTransactionId: txn.linkedTransactionId || '',
+    requestId: txn.requestId || '',
+    componentRequestId: txn.componentRequest || null,
+    inventoryRecordId: txn.inventoryRecord,
+    partNumber: txn.partNumber,
+    mpn: txn.mpn,
+    trackingId: txn.trackingId,
+    barcode: txn.barcode || '',
+    program: txn.program,
+    previouslyExistingStock: prevStock,
+    quantityIssued: qtyIssued,
+    totalStockAfterIssue: totalAfter,
+    currentTeamStock: bal ? bal.availableQuantity : null,
+    from: INVENTORY_TEAM_LABELS.FLA,
+    sourceTeam: txn.sourceTeam || 'FLA',
+    issuedTo: txn.destinationTeam,
+    issuedToLabel: txn.destinationTeam ? txn.destinationTeam.replace('_', ' ') : 'WIP TEAM',
+    issuedBy: txn.processedBy || null,
+    issuedByName: txn.processedByName || issuer?.name || 'FLA Demo Operator',
+    issuedAtUtc,
+    issueDateIst,
+    issueTimeIst,
+    issueDateTimeIst,
+    purposeRemarks: txn.purpose || txn.remarks || '',
+    issueRemarks: txn.remarks || '',
+    requestPurpose: txn.purpose || '',
+    rack,
+    pin,
+    locationStatus,
+    balanceId: bal?._id || txn.destinationBalance || null,
+  };
+};
+
+const recomputeDemoParentFromItems = (requestDoc) => {
+  const items = requestDoc.items || [];
+  if (items.length === 0) return requestDoc;
+
+  let reqSum = 0;
+  let accSum = 0;
+  let issSum = 0;
+  let hasPending = false;
+  let hasAccepted = false;
+  let hasPartial = false;
+  let hasIssued = false;
+  let hasRejected = false;
+  let hasCancelled = false;
+
+  for (const item of items) {
+    reqSum += item.requestedQuantity || 0;
+    accSum += item.acceptedQuantity || 0;
+    issSum += item.issuedQuantity || 0;
+
+    switch (item.status) {
+      case REQUEST_STATUSES.PENDING:
+        hasPending = true;
+        break;
+      case REQUEST_STATUSES.ACCEPTED:
+        hasAccepted = true;
+        break;
+      case REQUEST_STATUSES.PARTIALLY_ISSUED:
+        hasPartial = true;
+        break;
+      case REQUEST_STATUSES.ISSUED:
+        hasIssued = true;
+        break;
+      case REQUEST_STATUSES.REJECTED:
+        hasRejected = true;
+        break;
+      case REQUEST_STATUSES.CANCELLED:
+        hasCancelled = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  requestDoc.requestedQuantity = reqSum;
+  requestDoc.acceptedQuantity = accSum;
+  requestDoc.issuedQuantity = issSum;
+  requestDoc.itemCount = items.length;
+
+  if (hasPartial || (hasIssued && (hasAccepted || hasPending))) {
+    requestDoc.status = REQUEST_STATUSES.PARTIALLY_ISSUED;
+  } else if (hasIssued && !hasPending && !hasAccepted && !hasPartial) {
+    requestDoc.status = REQUEST_STATUSES.ISSUED;
+  } else if (hasAccepted) {
+    requestDoc.status = REQUEST_STATUSES.ACCEPTED;
+  } else if (hasPending) {
+    requestDoc.status = REQUEST_STATUSES.PENDING;
+  } else if (hasRejected && !hasCancelled) {
+    requestDoc.status = REQUEST_STATUSES.REJECTED;
+  } else if (hasCancelled) {
+    requestDoc.status = REQUEST_STATUSES.CANCELLED;
+  }
+
+  return requestDoc;
+};
+
+/**
+ * Atomically (in-memory) transfers stock from FLA Central Inventory -> WIP Team Inventory
+ * preserving part identity/barcode and starting destination team locations as Location Pending.
+ */
+const executeDemoTeamTransfer = ({
+  inventoryRecordId,
+  destinationTeam,
+  quantity,
+  processedByUser,
+  requestId = '',
+  componentRequestId = null,
+  remarks = '',
+  purpose = '',
+  transferDate = null,
+}) => {
+  const store = ensureDemoInitialized();
+  const parsedQty = Number(quantity);
+  if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+    const err = new Error('Transfer quantity must be a positive number.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const invRecord = store.inventoryRecords.find(
+    (r) => String(r._id) === String(inventoryRecordId) && r.active
+  );
+  if (!invRecord) {
+    const err = new Error('Inventory record not found or inactive in Demo Store.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (invRecord.availableQuantity < parsedQty) {
+    const err = new Error(
+      `Insufficient FLA Central stock for ${invRecord.partNumber}. Available: ${invRecord.availableQuantity}, Requested: ${parsedQty}.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const now = transferDate ? new Date(transferDate) : new Date();
+  const transferId = generateDemoTransferId();
+  const outwardTxnId = generateDemoTxnId('TXN-OUT');
+  const receiptTxnId = generateDemoTxnId('TXN-TRF');
+
+  // 1. Deduct FLA Central Inventory
+  invRecord.availableQuantity -= parsedQty;
+  invRecord.updatedAt = now;
+  invRecord.updatedBy = processedByUser._id;
+
+  // Sync FLA TeamInventory row
+  let flaBalance = store.teamInventories.find(
+    (b) => String(b.inventoryRecord) === String(invRecord._id) && b.owningTeam === 'FLA'
+  );
+  if (!flaBalance) {
+    flaBalance = {
+      _id: newObjectId(),
+      inventoryRecord: invRecord._id,
+      owningTeam: 'FLA',
+      availableQuantity: invRecord.availableQuantity,
+      receivedQuantity: invRecord.availableQuantity,
+      lastRequestId: requestId,
+      lastTransferId: transferId,
+      assignedLocation: invRecord.storageBox,
+      rack: invRecord.rack,
+      pin: invRecord.bin,
+      bin: invRecord.bin,
+      locationStatus: 'ASSIGNED',
+      locationAssignedAt: now,
+      locationAssignedBy: processedByUser._id,
+      locationAssignedByName: processedByUser.name,
+      locationHistory: [],
+      receivedDate: invRecord.lastInwardDate || now,
+      lastTransferredBy: processedByUser._id,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.teamInventories.push(flaBalance);
+  } else {
+    flaBalance.availableQuantity = invRecord.availableQuantity;
+    flaBalance.lastTransferId = transferId;
+    flaBalance.lastTransferredBy = processedByUser._id;
+    flaBalance.updatedAt = now;
+  }
+
+  // 2. Credit Destination WIP TeamInventory (preserving original part identity & starting Location Pending if new)
+  let destBalance = store.teamInventories.find(
+    (b) => String(b.inventoryRecord) === String(invRecord._id) && b.owningTeam === destinationTeam
+  );
+
+  const prevTeamStock = destBalance ? destBalance.availableQuantity || 0 : 0;
+  const totalAfterIssue = prevTeamStock + parsedQty;
+
+  if (!destBalance) {
+    destBalance = {
+      _id: newObjectId(),
+      inventoryRecord: invRecord._id,
+      owningTeam: destinationTeam,
+      availableQuantity: parsedQty,
+      receivedQuantity: parsedQty,
+      lastRequestId: requestId,
+      lastTransferId: transferId,
+      assignedLocation: 'Location Pending',
+      rack: 'Location Pending',
+      pin: 'Location Pending',
+      bin: 'Location Pending',
+      locationStatus: 'LOCATION_PENDING',
+      locationAssignedAt: null,
+      locationAssignedBy: null,
+      locationAssignedByName: '',
+      locationHistory: [],
+      receivedDate: now,
+      lastTransferredBy: processedByUser._id,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.teamInventories.push(destBalance);
+  } else {
+    destBalance.availableQuantity = totalAfterIssue;
+    destBalance.receivedQuantity = (destBalance.receivedQuantity || 0) + parsedQty;
+    destBalance.lastRequestId = requestId;
+    destBalance.lastTransferId = transferId;
+    destBalance.lastTransferredBy = processedByUser._id;
+    destBalance.receivedDate = now;
+    destBalance.active = true;
+    destBalance.updatedAt = now;
+  }
+
+  const destTeamDisplay = destinationTeam.replace('_', ' ');
+
+  // 3. Create linked OUTWARD + TRANSFER_IN transactions
+  const outwardTransaction = {
+    _id: newObjectId(),
+    transactionId: outwardTxnId,
+    transferId,
+    linkedTransactionId: receiptTxnId,
+    requestId,
+    componentRequest: componentRequestId,
+    type: TRANSACTION_TYPES.OUTWARD,
+    inventoryRecord: invRecord._id,
+    partNumber: invRecord.partNumber,
+    mpn: invRecord.mpn,
+    trackingId: invRecord.trackingId,
+    barcode: invRecord.barcode,
+    program: invRecord.program,
+    rack: invRecord.rack,
+    bin: invRecord.bin,
+    storageBox: invRecord.storageBox,
+    quantity: parsedQty,
+    transactionDate: now,
+    recipient: `${destTeamDisplay} Inventory`,
+    referenceNumber: requestId || transferId,
+    purpose: purpose || '',
+    remarks: remarks || `Issued to ${destTeamDisplay}`,
+    processedBy: processedByUser._id,
+    processedByName: processedByUser.name,
+    sourceTeam: 'FLA',
+    destinationTeam,
+    previousTeamStock: prevTeamStock,
+    totalStockAfterIssue: totalAfterIssue,
+    destinationBalance: destBalance._id,
+    destinationRack: destBalance.rack,
+    destinationPin: destBalance.pin,
+    destinationLocationStatus: destBalance.locationStatus,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const transferInTransaction = {
+    _id: newObjectId(),
+    transactionId: receiptTxnId,
+    transferId,
+    linkedTransactionId: outwardTxnId,
+    requestId,
+    componentRequest: componentRequestId,
+    type: TRANSACTION_TYPES.TRANSFER_IN,
+    inventoryRecord: invRecord._id,
+    partNumber: invRecord.partNumber,
+    mpn: invRecord.mpn,
+    trackingId: invRecord.trackingId,
+    barcode: invRecord.barcode,
+    program: invRecord.program,
+    rack: destBalance.rack,
+    bin: destBalance.pin,
+    storageBox: destBalance.assignedLocation,
+    quantity: parsedQty,
+    transactionDate: now,
+    recipient: `${destTeamDisplay} Inventory`,
+    referenceNumber: requestId || transferId,
+    purpose: purpose || '',
+    remarks: remarks || `Received from FLA Central Inventory`,
+    processedBy: processedByUser._id,
+    processedByName: processedByUser.name,
+    sourceTeam: 'FLA',
+    destinationTeam,
+    previousTeamStock: prevTeamStock,
+    totalStockAfterIssue: totalAfterIssue,
+    destinationBalance: destBalance._id,
+    destinationRack: destBalance.rack,
+    destinationPin: destBalance.pin,
+    destinationLocationStatus: destBalance.locationStatus,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  store.transactions.push(outwardTransaction, transferInTransaction);
+
+  return {
+    transferId,
+    inventoryRecord: invRecord,
+    destinationBalance: destBalance,
+    outwardTransaction,
+    transferInTransaction,
+    previousTeamStock: prevTeamStock,
+    totalStockAfterIssue: totalAfterIssue,
+  };
+};
+
+module.exports = {
+  PREDEFINED_RACKS,
+  INVENTORY_TEAMS,
+  formatIstParts,
+  computeAvailabilityStatus,
+  normalizeRackInput,
+  generateDemoBarcode,
+  generateDemoTxnId,
+  generateDemoRequestId,
+  generateDemoTransferId,
+  paginateArray,
+  populateUserStub,
+  getDemoTeamTotals,
+  serializeDemoIssueRecord,
+  recomputeDemoParentFromItems,
+  executeDemoTeamTransfer,
+};

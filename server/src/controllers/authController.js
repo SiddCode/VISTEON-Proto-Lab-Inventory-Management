@@ -2,15 +2,12 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
+const { getJwtSecret } = require('../config/jwtConfig');
 
 const generateToken = (id) => {
-  return jwt.sign(
-    { id },
-    process.env.JWT_SECRET || 'visteon_super_secure_jwt_secret_key_2026_enterprise_sso',
-    {
-      expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-    }
-  );
+  return jwt.sign({ id }, getJwtSecret({ demo: false }), {
+    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  });
 };
 
 // @desc    Auth user & get token

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import api from '../services/api';
 import { authService } from '../services/authService';
 
 const AuthContext = createContext(null);
@@ -14,10 +15,32 @@ export const AuthProvider = ({ children }) => {
   });
   const [token, setToken] = useState(() => localStorage.getItem('visteon_token') || null);
   const [loading, setLoading] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoMeta, setDemoMeta] = useState(null);
 
-  // Verify existing token ONCE on initial application load
+  const checkRuntimeMode = async () => {
+    try {
+      const res = await api.get('/health');
+      const isDemo = res.data?.mode === 'DEMO';
+      setDemoMode(isDemo);
+      if (isDemo) {
+        setDemoMeta({
+          persistence: res.data?.persistence || 'ephemeral-in-memory',
+          demoInitializedAt: res.data?.demoInitializedAt || null,
+          demoLastResetAt: res.data?.demoLastResetAt || null,
+        });
+      } else {
+        setDemoMeta(null);
+      }
+    } catch {
+      // Do not silently infer DEMO mode on network errors
+    }
+  };
+
+  // Verify existing token & runtime mode ONCE on initial application load
   useEffect(() => {
     const verifyAuth = async () => {
+      await checkRuntimeMode();
       const storedToken = localStorage.getItem('visteon_token');
       if (storedToken) {
         try {
@@ -107,6 +130,12 @@ export const AuthProvider = ({ children }) => {
     return data;
   };
 
+  const resetDemoEnvironment = async () => {
+    const res = await api.post('/demo/reset');
+    await checkRuntimeMode();
+    return res.data;
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -114,10 +143,13 @@ export const AuthProvider = ({ children }) => {
         token,
         isAuthenticated: !!token && !!user,
         loading,
+        demoMode,
+        demoMeta,
         login,
         logout,
         refreshUser,
         updateProfile,
+        resetDemoEnvironment,
       }}
     >
       {children}

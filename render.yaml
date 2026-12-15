@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: visteon-inventory-demo
+    runtime: node
+    plan: free
+    buildCommand: VITE_SAME_ORIGIN_API=true npm run render:build
+    startCommand: npm run render:start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: NODE_ENV
+        value: production
+      - key: VITE_SAME_ORIGIN_API
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DEMO_ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_FLA_PASSWORD
+        sync: false
+      - key: DEMO_PROTO_PASSWORD
+        sync: false
+      - key: DEMO_VIPRA_PASSWORD
+        sync: false
+      - key: DEMO_WARRANTY_PASSWORD
+        sync: false
