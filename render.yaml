@@ -3,6 +3,7 @@ services:
     name: visteon-inventory-demo
     runtime: node
     plan: free
+    rootDir: .
     buildCommand: VITE_SAME_ORIGIN_API=true npm run render:build
     startCommand: npm run render:start
     healthCheckPath: /api/health

@@ -81,9 +81,11 @@ export const resolveBaseUrl = () => {
 
 // Diagnostic info for environment verification
 export const getApiConfigInfo = () => {
-  const envUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '';
   const isSameOriginApi = import.meta.env.VITE_SAME_ORIGIN_API === 'true';
-  const runtimeUrl = getRuntimeBackendUrl();
+  const envUrl = isSameOriginApi
+    ? ''
+    : import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '';
+  const runtimeUrl = isSameOriginApi ? '' : getRuntimeBackendUrl();
   const activeBaseUrl = resolveBaseUrl();
   const isProd = import.meta.env.PROD;
   const isConfigured = activeBaseUrl !== '__MISSING_PRODUCTION_BACKEND_URL__';
