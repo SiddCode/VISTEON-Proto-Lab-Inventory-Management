@@ -34,6 +34,7 @@ const apiCall = async (method, apiPath, body = null, token = null, headers = {})
   const res = await fetch(`${BASE_URL}${apiPath}`, {
     method,
     headers: {
+      Connection: 'close',
       ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
@@ -127,10 +128,18 @@ const runSuite = async () => {
     const badRackRes = await apiCall(
       'POST',
       '/api/inventory',
-      { partNumber: 'DEMO-BAD-RACK', mpn: 'M99', trackingId: 'T-BAD', program: 'Skoda', quantity: 20, rack: 'Rack Z', bin: 'B1' },
+      { partNumber: 'DEMO-BAD-RACK', mpn: 'M99', trackingId: 'T-BAD', destination: 'WIP PROTO', program: 'Skoda', quantity: 20, rack: 'Rack Z', bin: 'B1' },
       tokens.FLA
     );
     assert(badRackRes.status === 400, 'Invalid rack outside Rack A..D must return 400');
+
+    const missingDestRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      { partNumber: 'DEMO-NO-DEST', mpn: 'M98', trackingId: 'T-NODEST', program: 'Skoda', quantity: 10, rack: 'Rack A', bin: 'B1' },
+      tokens.FLA
+    );
+    assert(missingDestRes.status === 400, 'Missing destination must return 400');
 
     const goodPartRes = await apiCall(
       'POST',
@@ -139,6 +148,7 @@ const runSuite = async () => {
         partNumber: 'DEMO-E2E-PART',
         mpn: 'MPN-E2E-001',
         trackingId: 'TRK-E2E-001',
+        destination: 'WIP PROTO',
         program: 'Skoda',
         quantity: 200,
         minStockThreshold: 25,
@@ -337,7 +347,183 @@ const runSuite = async () => {
     }
     console.log('[PASS] 10. DEMO startup fail-fast verified for all 5 required DEMO_*_PASSWORD environment variables.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (10/10 Groups, All 5 Roles).');
+    // 11. Destination Routing, Default 'Not Assigned' & Custom Program Reuse, Mixed Bulk Import & Isolated Notifications
+    const ExcelJS = require('exceljs');
+
+    // 11a. Default Program 'Not Assigned' + Unique Auto Barcode + Destination WIP_VIPRA
+    const defaultProgPart = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-DEST-VIPRA',
+        mpn: 'MPN-DEST-V01',
+        trackingId: 'TRK-DEST-V01',
+        destination: 'WIP VIPRA',
+        quantity: 45,
+        minStockThreshold: 10,
+        rack: 'Rack A',
+        bin: 'BIN-03',
+        remarks: 'VIPRA Telemetry Module',
+      },
+      tokens.FLA
+    );
+    assert(defaultProgPart.status === 201, `VIPRA assigned part failed: ${JSON.stringify(defaultProgPart.data)}`);
+    assert(defaultProgPart.data.item.program === 'Not Assigned', `Expected default program 'Not Assigned', got '${defaultProgPart.data.item.program}'`);
+    assert(defaultProgPart.data.item.destinationTeam === 'WIP_VIPRA', 'Expected destinationTeam WIP_VIPRA');
+    assert(defaultProgPart.data.item.barcode && defaultProgPart.data.item.barcode.startsWith('VIS-BC-'), 'Auto Code 128 barcode required');
+
+    // 11b. Custom Program Creation, Persistence, and Duplicate Prevention
+    const customProgPart = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-CUST-WAR',
+        mpn: 'MPN-DEST-W01',
+        trackingId: 'TRK-DEST-W01',
+        destination: 'WIP WARRANTY',
+        program: 'Custom',
+        customProgram: 'Rivian EV',
+        quantity: 30,
+        minStockThreshold: 5,
+        rack: 'Rack C',
+        bin: 'BIN-09',
+        remarks: 'Warranty Diagnostic Unit',
+      },
+      tokens.FLA
+    );
+    assert(customProgPart.status === 201, `Custom program create failed: ${JSON.stringify(customProgPart.data)}`);
+    assert(customProgPart.data.item.program === 'Rivian EV', 'Expected custom program Rivian EV saved');
+
+    // Verify new custom program is returned cleanly in /api/inventory/programs
+    const progsRes = await apiCall('GET', '/api/inventory/programs', null, tokens.FLA);
+    assert(progsRes.status === 200 && progsRes.data.programs.includes('Rivian EV'), 'Rivian EV must persist for reuse in programs list');
+
+    // Verify duplicate custom program rejection (case-insensitive)
+    const dupProgRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-DUP-PROG',
+        mpn: 'MPN-DP-01',
+        trackingId: 'TRK-DP-01',
+        destination: 'WIP PROTO',
+        program: 'Custom',
+        customProgram: 'rivian ev',
+        quantity: 10,
+        rack: 'Rack A',
+        bin: 'BIN-01',
+      },
+      tokens.FLA
+    );
+    assert(dupProgRes.status === 409, `Duplicate custom program must return 409, got ${dupProgRes.status}`);
+
+    // Reuse saved custom program on subsequent create
+    const reuseProgRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-REUSE-PR',
+        mpn: 'MPN-REUSE-01',
+        trackingId: 'TRK-REUSE-01',
+        destination: 'WIP PROTO',
+        program: 'Rivian EV',
+        quantity: 12,
+        rack: 'Rack D',
+        bin: 'BIN-02',
+      },
+      tokens.FLA
+    );
+    assert(reuseProgRes.status === 201 && reuseProgRes.data.item.program === 'Rivian EV', 'Saved custom program must be reusable');
+    assert(reuseProgRes.data.item.barcode !== customProgPart.data.item.barcode, 'Each part must receive unique barcode');
+
+    // 11c. Incoming Assigned Items vs Physical Stock & Notification Isolation
+    // Verify WIP_VIPRA sees incoming assigned item (NOT added to physical team inventory total)
+    const vipraInvRes = await apiCall('GET', '/api/team-inventory', null, tokens.WIP_VIPRA);
+    const vipraIncoming = await apiCall('GET', '/api/team-inventory/incoming', null, tokens.WIP_VIPRA);
+    assert(vipraIncoming.status === 200 && vipraIncoming.data.items.some((i) => i.partNumber === 'PART-DEST-VIPRA'), 'WIP VIPRA must see incoming assigned item');
+    assert(!vipraInvRes.data.items.some((b) => b.inventoryRecord?.partNumber === 'PART-DEST-VIPRA'), 'Incoming assigned item MUST NOT appear in physical TeamInventory before FLA issue confirmation');
+
+    // Verify notification delivery & strict WIP isolation
+    const vipraNotifs = await apiCall('GET', '/api/notifications', null, tokens.WIP_VIPRA);
+    const protoNotifs = await apiCall('GET', '/api/notifications', null, tokens.WIP_PROTO);
+    const warrantyNotifs = await apiCall('GET', '/api/notifications', null, tokens.WIP_WARRANTY);
+    assert(
+      vipraNotifs.status === 200 &&
+      vipraNotifs.data.notifications.some((n) => n.message === 'FLA added a new item for WIP VIPRA.' && n.partNumber === 'PART-DEST-VIPRA' && n.read === false),
+      'WIP VIPRA must receive unread notification from FLA'
+    );
+    assert(
+      !protoNotifs.data.notifications.some((n) => n.recipientTeam !== 'WIP_PROTO'),
+      'WIP PROTO must NEVER see notifications belonging to VIPRA or WARRANTY'
+    );
+    assert(
+      warrantyNotifs.data.notifications.some((n) => n.message === 'FLA added a new item for WIP WARRANTY.' && n.partNumber === 'PART-CUST-WAR'),
+      'WIP WARRANTY must receive its own notification'
+    );
+
+    // Cross-team mark-read blocked (403)
+    const targetVipraNotif = vipraNotifs.data.notifications[0];
+    const crossReadAttempt = await apiCall('PATCH', `/api/notifications/${targetVipraNotif._id}/read`, null, tokens.WIP_PROTO);
+    assert(crossReadAttempt.status === 403, `Cross-team mark-read must return 403, got ${crossReadAttempt.status}`);
+
+    // Own-team mark-read succeeds & decrements unread count
+    const ownReadRes = await apiCall('PATCH', `/api/notifications/${targetVipraNotif._id}/read`, null, tokens.WIP_VIPRA);
+    assert(ownReadRes.status === 200 && ownReadRes.data.notification.read === true && ownReadRes.data.unreadCount === 0, 'Mark notification read failed');
+
+    // 11d. Bulk Import Sample Template + Mixed Destination Import + Invalid Destination Correction
+    const sampleRes = await fetch(`${BASE_URL}/api/inventory/import/sample`, {
+      headers: { Authorization: `Bearer ${tokens.FLA}` },
+    });
+    assert(sampleRes.status === 200, 'Bulk sample download failed');
+    const sampleBuf = Buffer.from(await sampleRes.arrayBuffer());
+    const sampleWb = new ExcelJS.Workbook();
+    await sampleWb.xlsx.load(sampleBuf);
+    const sampleHeaders = sampleWb.worksheets[0].getRow(1).values;
+    assert(sampleHeaders.includes('Destination'), 'Bulk sample workbook must include Destination column');
+
+    // Build mixed-destination workbook (with one invalid destination to verify preview catch + correction)
+    const mixWb = new ExcelJS.Workbook();
+    const mixSheet = mixWb.addWorksheet('Mixed');
+    mixSheet.addRow(['Part Number', 'MPN', 'Tracking ID', 'Program', 'Destination', 'Tracking Mode', 'Quantity', 'Minimum Stock Threshold', 'Rack', 'Bin', 'Remarks']);
+    mixSheet.addRow(['BULK-MIX-1', 'MPN-BM-1', 'TRK-BM-1', 'Skoda', 'WIP PROTO', 'QUANTITY', 20, 5, 'Rack A', 'BIN-01', 'Proto bulk item']);
+    mixSheet.addRow(['BULK-MIX-2', 'MPN-BM-2', 'TRK-BM-2', '', 'WIP VIPRA', 'QUANTITY', 15, 5, 'Rack B', 'BIN-02', 'Default Not Assigned program']);
+    mixSheet.addRow(['BULK-MIX-3', 'MPN-BM-3', 'TRK-BM-3', 'Honda', 'BAD_DEST', 'QUANTITY', 10, 2, 'Rack C', 'BIN-03', 'Warranty corrected item']);
+    const mixBuf = await mixWb.xlsx.writeBuffer();
+
+    const fd = new FormData();
+    fd.append('file', new Blob([mixBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'mixed_import.xlsx');
+    const previewRes = await apiCall('POST', '/api/inventory/import/preview', fd, tokens.FLA);
+    assert(previewRes.status === 200 && previewRes.data.summary.totalRows === 3, 'Preview must parse 3 rows');
+    assert(previewRes.data.summary.invalidRows === 1 && previewRes.data.summary.validRows === 2, 'Row 3 with BAD_DEST must fail preview validation');
+    const badRow = previewRes.data.allRows.find((r) => r.trackingId === 'TRK-BM-3');
+    assert(badRow && !badRow.isValid, 'Row 3 must be invalid prior to destination fix');
+
+    // Simulate user correcting invalid destination inline to WIP WARRANTY before confirm
+    badRow.destination = 'WIP WARRANTY';
+    badRow.destinationTeam = 'WIP_WARRANTY';
+    badRow.errors = [];
+    badRow.isValid = true;
+
+    const confirmRes = await apiCall('POST', '/api/inventory/import/confirm', { rows: previewRes.data.allRows, mode: 'SKIP_DUPLICATES' }, tokens.FLA);
+    assert(confirmRes.status === 200 && confirmRes.data.summary.imported === 3, `Mixed bulk confirm failed: ${JSON.stringify(confirmRes.data)}`);
+
+    // Re-importing same rows with SKIP_DUPLICATES skips all 3 & creates ZERO duplicate notifications
+    const notifCountBeforeDup = (await apiCall('GET', '/api/notifications', null, tokens.ADMIN)).data.notifications.length;
+    const dupConfirmRes = await apiCall('POST', '/api/inventory/import/confirm', { rows: previewRes.data.allRows, mode: 'SKIP_DUPLICATES' }, tokens.FLA);
+    assert(dupConfirmRes.status === 200 && dupConfirmRes.data.summary.skipped === 3 && dupConfirmRes.data.summary.imported === 0, 'Duplicate bulk import must skip all 3');
+    const notifCountAfterDup = (await apiCall('GET', '/api/notifications', null, tokens.ADMIN)).data.notifications.length;
+    assert(notifCountAfterDup === notifCountBeforeDup, 'Duplicate import must never create duplicate notifications');
+
+    // Verify all 3 WIP teams received their specific mixed-import notifications
+    const protoAfterMix = await apiCall('GET', '/api/notifications', null, tokens.WIP_PROTO);
+    const vipraAfterMix = await apiCall('GET', '/api/notifications', null, tokens.WIP_VIPRA);
+    const warAfterMix = await apiCall('GET', '/api/notifications', null, tokens.WIP_WARRANTY);
+    assert(protoAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-1'), 'PROTO missed mixed bulk notification');
+    assert(vipraAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-2'), 'VIPRA missed mixed bulk notification');
+    assert(warAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-3'), 'WARRANTY missed mixed bulk notification');
+    console.log('[PASS] 11. Destination dropdown, default/custom programs, mixed bulk import, incoming items, and isolated notifications verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (11/11 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

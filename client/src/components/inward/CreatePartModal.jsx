@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import BarcodeRenderer from '../common/BarcodeRenderer';
 import { inventoryService } from '../../services/inventoryService';
 import { useNotification } from '../../context/NotificationContext';
-import { PlusCircle, Info, Barcode, Lock, CheckCircle2, Printer } from 'lucide-react';
+import { PlusCircle, Info, Lock, CheckCircle2, Printer } from 'lucide-react';
 
-const PREDEFINED_PROGRAMS = [
+const DEFAULT_PROGRAM = 'Not Assigned';
+const CUSTOM_PROGRAM_OPTION = 'Custom';
+
+const FALLBACK_PROGRAMS = [
   'Renault Nissan',
   'Mahindra',
   'Skoda',
@@ -18,6 +21,7 @@ const PREDEFINED_PROGRAMS = [
 ];
 
 const PREDEFINED_RACKS = ['Rack A', 'Rack B', 'Rack C', 'Rack D'];
+const DESTINATION_TEAMS = ['WIP PROTO', 'WIP VIPRA', 'WIP WARRANTY'];
 
 export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBarcode }) {
   const { notifySuccess, notifyError } = useNotification();
@@ -28,7 +32,9 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     partNumber: '',
     mpn: '',
     trackingId: '',
-    program: 'Renault Nissan',
+    destination: '',
+    program: DEFAULT_PROGRAM,
+    customProgram: '',
     trackingMode: 'QUANTITY',
     quantity: '',
     minStockThreshold: '10',
@@ -39,9 +45,27 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
   };
 
   const [formData, setFormData] = useState(initialForm);
+  const [programsList, setProgramsList] = useState(FALLBACK_PROGRAMS);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [createdItem, setCreatedItem] = useState(null);
+
+  const loadPrograms = async () => {
+    try {
+      const res = await inventoryService.getPrograms();
+      if (res?.success && Array.isArray(res.programs) && res.programs.length > 0) {
+        setProgramsList(res.programs);
+      }
+    } catch {
+      // Retain existing list silently on transient error
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      loadPrograms();
+    }
+  }, [isOpen]);
 
   const handleClose = () => {
     setCreatedItem(null);
@@ -54,7 +78,27 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     if (!formData.partNumber.trim()) errs.partNumber = 'Part Number is required';
     if (!formData.mpn.trim()) errs.mpn = 'MPN (Material Part Number) is required';
     if (!formData.trackingId.trim()) errs.trackingId = 'Tracking ID is required';
-    if (!formData.program) errs.program = 'Program selection is required';
+    if (!formData.destination || !DESTINATION_TEAMS.includes(formData.destination)) {
+      errs.destination = 'Destination team is required (WIP PROTO, WIP VIPRA, or WIP WARRANTY)';
+    }
+
+    if (formData.program === CUSTOM_PROGRAM_OPTION) {
+      const customTrim = formData.customProgram.trim();
+      if (!customTrim) {
+        errs.customProgram = 'Please enter a custom Program name';
+      } else if (
+        customTrim.toLowerCase() === DEFAULT_PROGRAM.toLowerCase() ||
+        customTrim.toLowerCase() === CUSTOM_PROGRAM_OPTION.toLowerCase()
+      ) {
+        errs.customProgram = `'${customTrim}' is a reserved option name`;
+      } else {
+        const duplicate = programsList.find((p) => p.toLowerCase() === customTrim.toLowerCase());
+        if (duplicate) {
+          errs.customProgram = `Program '${duplicate}' already exists. Select it from the dropdown instead.`;
+        }
+      }
+    }
+
     if (formData.quantity === '' || isNaN(Number(formData.quantity)) || Number(formData.quantity) < 0) {
       errs.quantity = 'Quantity must be 0 or a positive number';
     }
@@ -76,9 +120,16 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({
+      ...prev,
+      [name]: value,
+      ...(name === 'program' && value !== CUSTOM_PROGRAM_OPTION ? { customProgram: '' } : {}),
+    }));
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: null }));
+    }
+    if (name === 'program' && errors.customProgram) {
+      setErrors((prev) => ({ ...prev, customProgram: null }));
     }
   };
 
@@ -95,7 +146,11 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
         partNumber: formData.partNumber.trim().toUpperCase(),
         mpn: formData.mpn.trim().toUpperCase(),
         trackingId: formData.trackingId.trim().toUpperCase(),
-        program: formData.program,
+        destination: formData.destination,
+        program: formData.program || DEFAULT_PROGRAM,
+        ...(formData.program === CUSTOM_PROGRAM_OPTION
+          ? { customProgram: formData.customProgram.trim() }
+          : {}),
         trackingMode: formData.trackingMode,
         rack: cleanRack,
         bin: cleanBin,
@@ -109,6 +164,9 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
       const res = await inventoryService.createPart(payload);
       if (res.success) {
         notifySuccess(res.message || 'Part registered successfully!');
+        if (formData.program === CUSTOM_PROGRAM_OPTION && res.item?.program) {
+          await loadPrograms();
+        }
         setCreatedItem(res.item);
         setFormData(initialForm);
         setErrors({});
@@ -133,8 +191,11 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                 Component Registered Successfully
               </div>
               <p>
-                <span className="font-semibold">{createdItem.partNumber}</span> ({createdItem.trackingId}) has been saved to inventory at{' '}
-                <span className="font-mono font-bold">{createdItem.storageBox}</span>.
+                <span className="font-semibold">{createdItem.partNumber}</span> ({createdItem.trackingId}) has been saved to FLA Central Inventory at{' '}
+                <span className="font-mono font-bold">{createdItem.storageBox}</span>
+                {createdItem.destinationTeamLabel ? (
+                  <> and assigned as incoming for <span className="font-bold">{createdItem.destinationTeamLabel}</span>.</>
+                ) : '.'}
               </p>
             </div>
           </div>
@@ -198,8 +259,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
           <div className="bg-blue-50/70 border border-blue-200/80 rounded-lg p-3.5 mb-5 flex items-start gap-2.5 text-xs text-blue-900">
             <Info className="w-4 h-4 flex-shrink-0 text-blue-600 mt-0.5" />
             <div>
-              <span className="font-semibold">VISTEON Standard:</span> Every component receives an automatic, unique
-              Code 128 barcode generated by the server. Location is organized into Rack (Rack A–D) and Bin. Threshold triggers individual low-stock alerts.
+              <span className="font-semibold">VISTEON Standard:</span> Code 128 barcodes are generated automatically on save and shown in Inventory Details. Assigning a Destination notifies the target WIP team while retaining stock in FLA Central until physical Issue confirmation.
             </div>
           </div>
 
@@ -241,7 +301,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
               </div>
             </div>
 
-            {/* Tracking ID & Auto-Generated Read-Only Barcode */}
+            {/* Tracking ID & Required Destination */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
@@ -261,25 +321,27 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center justify-between">
-                  <span>Barcode ID (Code 128)</span>
-                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-semibold">
-                    Auto-Generated
-                  </span>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Destination Team <span className="text-red-500">*</span>
                 </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    name="barcode"
-                    readOnly
-                    tabIndex={-1}
-                    value="AUTO-GENERATED ON SAVE (VIS-BC-...)"
-                    aria-label="Barcode ID (Auto-Generated)"
-                    className="w-full pl-8 pr-8 py-2 text-xs font-mono font-semibold text-gray-500 bg-gray-100 rounded-lg border border-gray-300 cursor-not-allowed select-none focus:outline-none"
-                  />
-                  <Barcode className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <Lock className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                </div>
+                <select
+                  name="destination"
+                  value={formData.destination}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm rounded-lg border bg-white ${
+                    errors.destination ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                >
+                  <option value="" disabled>
+                    Select Destination...
+                  </option>
+                  {DESTINATION_TEAMS.map((dest) => (
+                    <option key={dest} value={dest}>
+                      {dest}
+                    </option>
+                  ))}
+                </select>
+                {errors.destination && <p className="text-xs text-red-600 mt-1">{errors.destination}</p>}
               </div>
             </div>
 
@@ -287,7 +349,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                  Program <span className="text-red-500">*</span>
+                  Program
                 </label>
                 <select
                   name="program"
@@ -295,11 +357,13 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                   onChange={handleChange}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
                 >
-                  {PREDEFINED_PROGRAMS.map((prog) => (
+                  <option value={DEFAULT_PROGRAM}>{DEFAULT_PROGRAM}</option>
+                  {programsList.map((prog) => (
                     <option key={prog} value={prog}>
                       {prog}
                     </option>
                   ))}
+                  <option value={CUSTOM_PROGRAM_OPTION}>{CUSTOM_PROGRAM_OPTION}</option>
                 </select>
               </div>
 
@@ -343,6 +407,26 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                 )}
               </div>
             </div>
+
+            {/* Custom Program Name Input (shown only when Program === 'Custom') */}
+            {formData.program === CUSTOM_PROGRAM_OPTION && (
+              <div className="bg-[#FFF3E8]/50 border border-[#F58220]/30 rounded-xl p-3">
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Custom Program Name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  name="customProgram"
+                  placeholder="Enter new OEM / customer program name..."
+                  value={formData.customProgram}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 text-sm bg-white rounded-lg border ${
+                    errors.customProgram ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
+                  } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
+                />
+                {errors.customProgram && <p className="text-xs text-red-600 mt-1">{errors.customProgram}</p>}
+              </div>
+            )}
 
             {/* Rack Dropdown, Bin, Inward Date */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

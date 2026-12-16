@@ -6,6 +6,11 @@ export const teamInventoryService = {
     return response.data;
   },
 
+  async getIncomingAssignedItems(params = {}) {
+    const response = await api.get('/team-inventory/incoming', { params });
+    return response.data;
+  },
+
   async getConsolidatedInventory(params = {}) {
     const response = await api.get('/team-inventory/consolidated', { params });
     return response.data;

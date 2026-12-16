@@ -8,17 +8,23 @@ import {
   User,
   ShieldCheck,
   ChevronDown,
+  CheckCheck,
+  PackagePlus,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useNotification } from '../../context/NotificationContext';
+import { notificationService } from '../../services/notificationService';
 import VisteonLogo from './VisteonLogo';
 
 export default function TopHeader({ onToggleSidebar }) {
-  const { user, logout } = useAuth();
-  const { notifyInfo } = useNotification();
+  const { user, logout, isAuthenticated } = useAuth();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const dropdownRef = useRef(null);
+  const notifRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -40,15 +46,77 @@ export default function TopHeader({ onToggleSidebar }) {
     return 'Inventory Management';
   };
 
+  const fetchNotifications = async () => {
+    if (!isAuthenticated) return;
+    try {
+      const res = await notificationService.getNotifications({ limit: 25 });
+      if (res?.success) {
+        setNotifications(res.notifications || []);
+        setUnreadCount(res.unreadCount || 0);
+      }
+    } catch {
+      // ignore transient polling failure
+    }
+  };
+
+  useEffect(() => {
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 25000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, location.pathname, user?.role]);
+
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setDropdownOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target)) {
+        setNotifOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const handleToggleNotif = async () => {
+    const nextState = !notifOpen;
+    setNotifOpen(nextState);
+    if (nextState) {
+      setNotifLoading(true);
+      await fetchNotifications();
+      setNotifLoading(false);
+    }
+  };
+
+  const handleMarkAsRead = async (notif) => {
+    try {
+      if (!notif.read) {
+        const res = await notificationService.markAsRead(notif._id);
+        if (res?.success) {
+          setNotifications((prev) =>
+            prev.map((n) => (n._id === notif._id ? { ...n, read: true } : n))
+          );
+          setUnreadCount(res.unreadCount ?? Math.max(0, unreadCount - 1));
+        }
+      }
+      setNotifOpen(false);
+      navigate('/inventory');
+    } catch {
+      // noop
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      const res = await notificationService.markAllRead();
+      if (res?.success) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+        setUnreadCount(0);
+      }
+    } catch {
+      // noop
+    }
+  };
 
   const handleGlobalSearch = (e) => {
     e.preventDefault();
@@ -105,15 +173,92 @@ export default function TopHeader({ onToggleSidebar }) {
 
       {/* Right User & Actions */}
       <div className="flex items-center gap-2 sm:gap-3">
-        {/* Notification Bell */}
-        <button
-          onClick={() => notifyInfo('All warehouse systems functioning normally. Real-time sync active.')}
-          className="relative p-2 text-gray-500 rounded-lg hover:bg-gray-100 hover:text-gray-700 focus:outline-none transition-colors"
-          title="Notifications"
-        >
-          <Bell className="w-5 h-5" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#F58220]"></span>
-        </button>
+        {/* Persistent Team-Scoped Notification Bell */}
+        <div className="relative" ref={notifRef}>
+          <button
+            type="button"
+            onClick={handleToggleNotif}
+            className="relative p-2 text-gray-500 rounded-lg hover:bg-gray-100 hover:text-gray-700 focus:outline-none transition-colors"
+            title="Notifications"
+            aria-label="Notifications"
+          >
+            <Bell className="w-5 h-5" />
+            {unreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full bg-[#F58220] text-white text-[10px] font-black leading-none shadow-xs">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-gray-200 z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#20252B]">
+                    Team Notifications
+                  </h3>
+                  <p className="text-[11px] text-gray-500">
+                    {unreadCount} unread for {user?.team || user?.role}
+                  </p>
+                </div>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#F58220] hover:text-[#DF7215]"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+                {notifLoading && notifications.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-gray-400">Loading notifications...</div>
+                ) : notifications.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-gray-400">
+                    No notifications yet for {user?.team || user?.role}.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n._id}
+                      type="button"
+                      onClick={() => handleMarkAsRead(n)}
+                      className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors flex items-start gap-2.5 ${
+                        !n.read ? 'bg-[#FFF3E8]/40' : ''
+                      }`}
+                    >
+                      <div className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${!n.read ? 'bg-[#FFF3E8] text-[#F58220]' : 'bg-gray-100 text-gray-500'}`}>
+                        <PackagePlus className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#20252B] truncate">
+                            {n.message}
+                          </span>
+                          {!n.read && (
+                            <span className="w-2 h-2 rounded-full bg-[#F58220] shrink-0" title="Unread" />
+                          )}
+                        </div>
+                        <div className="text-[11px] text-gray-600 mt-0.5 truncate">
+                          <span className="font-mono font-semibold">{n.partNumber}</span>
+                          {n.mpn ? ` · MPN: ${n.mpn}` : ''}
+                          {n.quantity !== undefined ? ` · Qty: ${n.quantity}` : ''}
+                        </div>
+                        <div className="text-[10px] text-gray-400 mt-1 flex items-center justify-between">
+                          <span>By {n.createdByName || 'FLA'} → {n.recipientTeamLabel}</span>
+                          <span>{n.createdAt ? new Date(n.createdAt).toLocaleString() : ''}</span>
+                        </div>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* User Profile dropdown */}
         <div className="relative" ref={dropdownRef}>

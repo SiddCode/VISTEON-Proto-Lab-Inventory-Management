@@ -48,7 +48,12 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                 <h3 className="text-xl font-extrabold text-[#20252B]">{part.partNumber}</h3>
                 <p className="text-xs text-gray-600 font-mono mt-0.5">MPN: {part.mpn}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {part.destinationTeamLabel && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FFF3E8] text-[#C96311] border border-[#F58220]/30">
+                    Destination: {part.destinationTeamLabel}
+                  </span>
+                )}
                 <ProgramBadge program={part.program} />
                 <StockStatusBadge quantity={part.availableQuantity} threshold={part.minStockThreshold} />
               </div>

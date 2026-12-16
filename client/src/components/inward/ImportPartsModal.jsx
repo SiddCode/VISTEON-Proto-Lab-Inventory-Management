@@ -14,6 +14,13 @@ import {
   Info,
 } from 'lucide-react';
 
+const DESTINATION_OPTIONS = ['WIP PROTO', 'WIP VIPRA', 'WIP WARRANTY'];
+const DEST_TO_KEY = {
+  'WIP PROTO': 'WIP_PROTO',
+  'WIP VIPRA': 'WIP_VIPRA',
+  'WIP WARRANTY': 'WIP_WARRANTY',
+};
+
 export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
   const { notifySuccess, notifyError } = useNotification();
   const fileInputRef = useRef(null);
@@ -101,6 +108,54 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
     }
   };
 
+  const handleRowDestinationChange = (rowNumber, newDestination) => {
+    setPreviewData((prev) => {
+      if (!prev) return prev;
+      const updateRow = (r) => {
+        if (r.rowNumber !== rowNumber) return r;
+        const filteredErrors = (r.errors || []).filter((e) => !/destination/i.test(e));
+        const validDest = DESTINATION_OPTIONS.includes(newDestination);
+        const nextErrors = validDest
+          ? filteredErrors
+          : [...filteredErrors, `Invalid Destination '${newDestination || 'empty'}'. Allowed: WIP PROTO, WIP VIPRA, WIP WARRANTY.`];
+        return {
+          ...r,
+          destination: newDestination,
+          destinationTeam: DEST_TO_KEY[newDestination] || '',
+          errors: nextErrors,
+          isValid: nextErrors.length === 0,
+        };
+      };
+
+      const nextAllRows = (prev.allRows || []).map(updateRow);
+      const nextPreviewRows = (prev.previewRows || []).map(updateRow);
+      const nextErrorsList = nextAllRows
+        .filter((r) => !r.isValid)
+        .map((r) => ({
+          rowNumber: r.rowNumber,
+          trackingId: r.trackingId || 'N/A',
+          partNumber: r.partNumber || 'N/A',
+          reasons: r.errors,
+        }));
+
+      const validRows = nextAllRows.filter((r) => r.isValid).length;
+      const newRecords = nextAllRows.filter((r) => r.isValid && r.status !== 'EXISTING_DB').length;
+
+      return {
+        ...prev,
+        allRows: nextAllRows,
+        previewRows: nextPreviewRows,
+        errors: nextErrorsList,
+        summary: {
+          ...prev.summary,
+          validRows,
+          invalidRows: nextAllRows.length - validRows,
+          newRecords,
+        },
+      };
+    });
+  };
+
   const handleConfirmImport = async () => {
     if (!previewData || !previewData.allRows) return;
     setImporting(true);
@@ -108,7 +163,10 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
     try {
       const res = await inventoryService.confirmImport(previewData.allRows, duplicateMode);
       if (res.success) {
-        setImportResults(res);
+        setImportResults({
+          ...res,
+          preImportInvalidRows: previewData.summary?.invalidRows || 0,
+        });
         setStep('RESULTS');
         notifySuccess(`Import finished: ${res.summary.imported} imported, ${res.summary.updated} updated.`);
         onSuccess?.();
@@ -223,7 +281,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
           <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2.5">
             <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <strong>Supported Columns:</strong> <span className="font-mono text-[11px]">Part Number, MPN, Tracking ID, Program, Tracking Mode, Quantity, Minimum Stock Threshold, Rack, Bin, Remarks</span> (plus <span className="font-mono text-[11px]">E-COMP MASTER</span> headings). Allowed Racks: <span className="font-mono text-[11px]">Rack A, Rack B, Rack C, Rack D</span>. Barcodes are automatically generated if omitted.
+              <strong>Supported Columns:</strong> <span className="font-mono text-[11px]">Part Number, MPN, Tracking ID, Program, Destination, Tracking Mode, Quantity, Minimum Stock Threshold, Rack, Bin, Remarks</span>. Allowed Destinations: <span className="font-mono text-[11px]">WIP PROTO, WIP VIPRA, WIP WARRANTY</span>. Allowed Racks: <span className="font-mono text-[11px]">Rack A–D</span>. Barcodes are generated automatically.
             </div>
           </div>
 
@@ -371,6 +429,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
                     <th className="py-2 px-3">MPN</th>
                     <th className="py-2 px-3">Tracking ID</th>
                     <th className="py-2 px-3">Program</th>
+                    <th className="py-2 px-3">Destination</th>
                     <th className="py-2 px-3">Location (Rack/Bin)</th>
                     <th className="py-2 px-3 text-right">Qty</th>
                     <th className="py-2 px-3 text-center">Status</th>
@@ -387,6 +446,27 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
                       <td className="py-2 px-3 font-mono text-gray-600">{row.mpn}</td>
                       <td className="py-2 px-3 font-mono font-bold">{row.trackingId}</td>
                       <td className="py-2 px-3">{row.program}</td>
+                      <td className="py-2 px-3">
+                        <select
+                          value={DESTINATION_OPTIONS.includes(row.destination) ? row.destination : ''}
+                          onChange={(e) => handleRowDestinationChange(row.rowNumber, e.target.value)}
+                          aria-label={`Destination row ${row.rowNumber}`}
+                          className={`px-2 py-1 text-[11px] font-semibold rounded border bg-white focus:outline-none focus:ring-1 focus:ring-[#F58220] ${
+                            DESTINATION_OPTIONS.includes(row.destination)
+                              ? 'border-gray-300 text-[#20252B]'
+                              : 'border-rose-400 bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          <option value="" disabled>
+                            {row.destination ? `Invalid (${row.destination})` : 'Select Destination...'}
+                          </option>
+                          {DESTINATION_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
                       <td className="py-2 px-3 font-mono">{row.rack} / {row.bin}</td>
                       <td className="py-2 px-3 text-right font-bold">{row.quantity}</td>
                       <td className="py-2 px-3 text-center">
@@ -477,9 +557,9 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs max-w-xl mx-auto">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs max-w-2xl mx-auto">
             <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200">
-              <span className="text-emerald-700 block text-[10px] font-bold uppercase">New Parts</span>
+              <span className="text-emerald-700 block text-[10px] font-bold uppercase">Successful</span>
               <span className="text-xl font-black text-emerald-800">{importResults.summary.imported}</span>
             </div>
             <div className="p-3 bg-blue-50 rounded-xl border border-blue-200">
@@ -489,6 +569,10 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
             <div className="p-3 bg-gray-50 rounded-xl border border-gray-200">
               <span className="text-gray-500 block text-[10px] font-bold uppercase">Skipped</span>
               <span className="text-xl font-black text-gray-700">{importResults.summary.skipped}</span>
+            </div>
+            <div className="p-3 bg-amber-50 rounded-xl border border-amber-200">
+              <span className="text-amber-700 block text-[10px] font-bold uppercase">Invalid Rows</span>
+              <span className="text-xl font-black text-amber-800">{importResults.preImportInvalidRows ?? 0}</span>
             </div>
             <div className="p-3 bg-rose-50 rounded-xl border border-rose-200">
               <span className="text-rose-700 block text-[10px] font-bold uppercase">Failed</span>

@@ -23,16 +23,30 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
   const [bin, setBin] = useState('');
   const [minStockThreshold, setMinStockThreshold] = useState('10');
   const [remarks, setRemarks] = useState('');
-  const [program, setProgram] = useState('');
+  const [program, setProgram] = useState('Not Assigned');
+  const [programsList, setProgramsList] = useState(PREDEFINED_PROGRAMS);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (isOpen) {
+      inventoryService
+        .getPrograms()
+        .then((res) => {
+          if (res?.success && Array.isArray(res.programs) && res.programs.length > 0) {
+            setProgramsList(res.programs);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
     if (part) {
-      setRack(part.rack || 'RACK-01');
+      setRack(part.rack || 'Rack A');
       setBin(part.bin || 'BIN-01');
       setMinStockThreshold(String(part.minStockThreshold ?? 10));
       setRemarks(part.remarks || '');
-      setProgram(part.program || PREDEFINED_PROGRAMS[0]);
+      setProgram(part.program || 'Not Assigned');
     }
   }, [part]);
 
@@ -142,7 +156,8 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
             onChange={(e) => setProgram(e.target.value)}
             className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
           >
-            {PREDEFINED_PROGRAMS.map((p) => (
+            <option value="Not Assigned">Not Assigned</option>
+            {programsList.map((p) => (
               <option key={p} value={p}>
                 {p}
               </option>

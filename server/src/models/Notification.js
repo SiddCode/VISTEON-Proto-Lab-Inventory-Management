@@ -1,0 +1,119 @@
+const mongoose = require('mongoose');
+const { USER_ROLES } = require('../config/constants');
+
+const notificationSchema = new mongoose.Schema(
+  {
+    recipientTeam: {
+      type: String,
+      enum: USER_ROLES,
+      required: true,
+      index: true,
+    },
+    recipientTeamLabel: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    recipientUser: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    type: {
+      type: String,
+      default: 'FLA_ITEM_ASSIGNED',
+      index: true,
+    },
+    title: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    message: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    inventoryRecord: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'InventoryRecord',
+      default: null,
+    },
+    itemName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    partNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    mpn: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    trackingId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    barcode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    program: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    quantity: {
+      type: Number,
+      default: 0,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    createdByName: {
+      type: String,
+      trim: true,
+      default: 'FLA',
+    },
+    createdByTeam: {
+      type: String,
+      trim: true,
+      default: 'FLA',
+    },
+    read: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    readAt: {
+      type: Date,
+      default: null,
+    },
+    readBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    dedupeKey: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+notificationSchema.index({ recipientTeam: 1, read: 1, createdAt: -1 });
+
+module.exports = mongoose.model('Notification', notificationSchema);

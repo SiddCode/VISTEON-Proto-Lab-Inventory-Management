@@ -6,6 +6,11 @@ export const inventoryService = {
     return response.data;
   },
 
+  async getPrograms() {
+    const response = await api.get('/inventory/programs');
+    return response.data;
+  },
+
   async getInventoryById(id) {
     const response = await api.get(`/inventory/${id}`);
     return response.data;

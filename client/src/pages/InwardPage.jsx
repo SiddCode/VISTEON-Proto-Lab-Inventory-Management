@@ -323,6 +323,7 @@ export default function InwardPage() {
               className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
             >
               <option value="ALL">All Programs</option>
+              <option value="Not Assigned">Not Assigned</option>
               {availablePrograms.map((prog) => (
                 <option key={prog} value={prog}>
                   {prog}
@@ -531,9 +532,16 @@ export default function InwardPage() {
                         </button>
                       </td>
 
-                      {/* Program */}
+                      {/* Program & Assigned Destination */}
                       <td className="py-3 px-3">
-                        <ProgramBadge program={part.program} />
+                        <div className="flex flex-col gap-1 items-start">
+                          <ProgramBadge program={part.program} />
+                          {part.destinationTeamLabel && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200">
+                              → {part.destinationTeamLabel}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Available Qty */}

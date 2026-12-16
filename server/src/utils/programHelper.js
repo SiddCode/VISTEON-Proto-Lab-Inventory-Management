@@ -1,0 +1,126 @@
+const {
+  DEFAULT_PROGRAM,
+  CUSTOM_PROGRAM_OPTION,
+  PREDEFINED_PROGRAMS,
+  WIP_ROLES,
+  TEAM_DISPLAY_TO_KEY,
+  ROLE_TO_TEAM,
+} = require('../config/constants');
+
+/**
+ * Merges predefined programs with persisted custom programs without duplicates,
+ * keeping reserved sentinel values ('Not Assigned', 'Custom') out of the OEM list.
+ */
+const mergeKnownPrograms = (...lists) => {
+  const seen = new Set();
+  const merged = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const clean = String(raw || '').trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (lower === DEFAULT_PROGRAM.toLowerCase() || lower === CUSTOM_PROGRAM_OPTION.toLowerCase()) {
+        continue;
+      }
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        merged.push(clean);
+      }
+    }
+  }
+  return merged;
+};
+
+/**
+ * Validates & normalizes Program selection, including default 'Not Assigned',
+ * saved custom programs, and new custom program creation with duplicate prevention.
+ */
+const resolveProgramSelection = ({ program, customProgram, existingPrograms = PREDEFINED_PROGRAMS }) => {
+  const known = mergeKnownPrograms(PREDEFINED_PROGRAMS, existingPrograms);
+  const rawProg = program !== undefined && program !== null ? String(program).trim() : '';
+  const rawCustom = customProgram !== undefined && customProgram !== null ? String(customProgram).trim() : '';
+
+  // Empty or explicit 'Not Assigned' defaults cleanly
+  if (!rawProg || rawProg.toLowerCase() === DEFAULT_PROGRAM.toLowerCase()) {
+    return { program: DEFAULT_PROGRAM, isNewCustom: false };
+  }
+
+  // User explicitly selected 'Custom' in dropdown
+  if (rawProg.toLowerCase() === CUSTOM_PROGRAM_OPTION.toLowerCase()) {
+    if (!rawCustom) {
+      const err = new Error('Please enter a custom Program name.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (
+      rawCustom.toLowerCase() === DEFAULT_PROGRAM.toLowerCase() ||
+      rawCustom.toLowerCase() === CUSTOM_PROGRAM_OPTION.toLowerCase()
+    ) {
+      const err = new Error(`Program name '${rawCustom}' is reserved.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const dup = known.find((p) => p.toLowerCase() === rawCustom.toLowerCase());
+    if (dup) {
+      const err = new Error(`Program '${dup}' already exists. Please select it from the dropdown.`);
+      err.statusCode = 409;
+      throw err;
+    }
+    return { program: rawCustom, isNewCustom: true };
+  }
+
+  // Exact or case-insensitive match to an existing predefined/saved program
+  const matched = known.find((p) => p.toLowerCase() === rawProg.toLowerCase());
+  if (matched) {
+    return { program: matched, isNewCustom: false };
+  }
+
+  // Allow brand-new program supplied directly if explicitly marked or unrecognized?
+  // For dropdowns & bulk imports: allow explicit customProgram flag OR reject arbitrary typos unless custom
+  if (rawCustom && rawCustom.toLowerCase() === rawProg.toLowerCase()) {
+    return { program: rawProg, isNewCustom: true };
+  }
+
+  const err = new Error(
+    `Program '${rawProg}' is not registered. Choose '${DEFAULT_PROGRAM}', an existing program, or select '${CUSTOM_PROGRAM_OPTION}' to add it.`
+  );
+  err.statusCode = 400;
+  throw err;
+};
+
+/**
+ * Validates and resolves a WIP Destination team name ('WIP PROTO' / 'WIP VIPRA' / 'WIP WARRANTY')
+ * strictly via canonical constants (never trusting an arbitrary frontend team/user ObjectId).
+ */
+const resolveWipDestination = (rawDestination, { required = true } = {}) => {
+  const cleaned = rawDestination ? String(rawDestination).trim().replace(/\s+/g, ' ').toUpperCase() : '';
+  if (!cleaned) {
+    if (required) {
+      const err = new Error('Destination team is required (WIP PROTO, WIP VIPRA, or WIP WARRANTY).');
+      err.statusCode = 400;
+      throw err;
+    }
+    return { destinationTeam: '', destinationTeamLabel: '' };
+  }
+
+  const mappedKey = TEAM_DISPLAY_TO_KEY[cleaned] || TEAM_DISPLAY_TO_KEY[cleaned.replace(/\s+/g, '_')];
+  if (!mappedKey || !WIP_ROLES.includes(mappedKey)) {
+    const err = new Error(
+      `Invalid Destination '${rawDestination}'. Allowed options: WIP PROTO, WIP VIPRA, WIP WARRANTY.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  return {
+    destinationTeam: mappedKey,
+    destinationTeamLabel: ROLE_TO_TEAM[mappedKey],
+  };
+};
+
+module.exports = {
+  mergeKnownPrograms,
+  resolveProgramSelection,
+  resolveWipDestination,
+};

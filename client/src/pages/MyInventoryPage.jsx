@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { teamInventoryService } from '../services/teamInventoryService';
+import { inventoryService } from '../services/inventoryService';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import {
@@ -47,6 +48,8 @@ export default function MyInventoryPage() {
 
   const [activeTab, setActiveTab] = useState('INVENTORY'); // INVENTORY | LOCATIONS | HISTORY
   const [items, setItems] = useState([]);
+  const [incomingItems, setIncomingItems] = useState([]);
+  const [programsList, setProgramsList] = useState(PREDEFINED_PROGRAMS);
   const [summary, setSummary] = useState({ totalUnits: 0, activeSkus: 0, pendingLocations: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -81,6 +84,29 @@ export default function MyInventoryPage() {
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [locationBalance, setLocationBalance] = useState(null);
   const [issueRefreshKey, setIssueRefreshKey] = useState(0);
+
+  const fetchIncomingItems = async () => {
+    try {
+      const res = await teamInventoryService.getIncomingAssignedItems();
+      if (res?.success) {
+        setIncomingItems(res.items || []);
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  useEffect(() => {
+    inventoryService
+      .getPrograms()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.programs) && res.programs.length > 0) {
+          setProgramsList(res.programs);
+        }
+      })
+      .catch(() => {});
+    fetchIncomingItems();
+  }, []);
 
   const fetchMyInventory = async () => {
     setLoading(true);
@@ -233,6 +259,71 @@ export default function MyInventoryPage() {
       {/* Recently Issued Components Section (Always separate at top of Team Inventory) */}
       <RecentlyIssuedSection refreshTrigger={issueRefreshKey} />
 
+      {/* Incoming Assigned Items from FLA (Distinguishable from Physically Received Stock — never double-counted) */}
+      {incomingItems.length > 0 && (
+        <div className="bg-white rounded-2xl border border-orange-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 bg-[#FFF3E8]/70 border-b border-orange-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-[#20252B] flex items-center gap-2">
+                Incoming Items Assigned by FLA (Awaiting Physical Issue)
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#F58220] text-white">
+                  {incomingItems.length}
+                </span>
+              </h3>
+              <p className="text-[11px] text-amber-900 mt-0.5">
+                Registered in FLA Central Inventory for {user?.team}. Submit a Request &amp; await FLA physical Issue confirmation to move stock into your team inventory.
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs whitespace-nowrap">
+              <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                <tr>
+                  <th className="py-2.5 px-3">Part Number</th>
+                  <th className="py-2.5 px-3">MPN</th>
+                  <th className="py-2.5 px-3">Tracking ID</th>
+                  <th className="py-2.5 px-3">Barcode</th>
+                  <th className="py-2.5 px-3">Program</th>
+                  <th className="py-2.5 px-3 text-right">FLA Available Qty</th>
+                  <th className="py-2.5 px-3 text-center">Transfer Status</th>
+                  <th className="py-2.5 px-3 text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {incomingItems.map((inc) => (
+                  <tr key={inc._id} className="hover:bg-orange-50/30">
+                    <td className="py-2.5 px-3 font-bold text-[#20252B]">{inc.partNumber}</td>
+                    <td className="py-2.5 px-3 font-mono text-gray-600">{inc.mpn}</td>
+                    <td className="py-2.5 px-3 font-mono font-bold text-gray-800">{inc.trackingId}</td>
+                    <td className="py-2.5 px-3 font-mono text-gray-700">{inc.barcode}</td>
+                    <td className="py-2.5 px-3">
+                      <ProgramBadge program={inc.program} />
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-black text-[#20252B]">
+                      {inc.availableQuantity} units
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                        Pending Physical Issue
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/availability?q=${encodeURIComponent(inc.partNumber)}`)}
+                        className="px-2.5 py-1 rounded-lg bg-[#F58220] hover:bg-[#DF7215] text-white font-bold text-[11px] transition-colors"
+                      >
+                        Request Issue
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Tabs + Search */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
@@ -305,7 +396,8 @@ export default function MyInventoryPage() {
                   className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-lg"
                 >
                   <option value="ALL">All Programs</option>
-                  {PREDEFINED_PROGRAMS.map((p) => (
+                  <option value="Not Assigned">Not Assigned</option>
+                  {programsList.map((p) => (
                     <option key={p} value={p}>{p}</option>
                   ))}
                 </select>
