@@ -76,6 +76,13 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
             <span className="font-semibold text-gray-900">{transaction.recipient || 'N/A'}</span>
           </div>
 
+          {transaction.poNumber && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">PO Number:</span>
+              <span className="font-mono font-bold text-blue-700">{transaction.poNumber}</span>
+            </div>
+          )}
+
           <div className="flex justify-between py-1 border-b border-gray-100">
             <span className="text-gray-500">Reference / Work Order:</span>
             <span className="font-mono font-bold text-gray-800">

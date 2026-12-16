@@ -192,6 +192,19 @@ const stockTransactionSchema = new mongoose.Schema(
       enum: ['LOCATION_PENDING', 'ASSIGNED'],
       default: 'LOCATION_PENDING',
     },
+    poNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      index: true,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
   },
   {
     timestamps: true,

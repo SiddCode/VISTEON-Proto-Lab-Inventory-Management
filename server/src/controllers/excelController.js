@@ -126,6 +126,7 @@ const mapRowToPart = (row, headerMap) => {
   const trackingId = getVal('tracking', 'trackingid', 'trackingno', 'serial');
   const program = getVal('program', 'customerprogram', 'oem');
   const destination = getVal('destination', 'destinationteam', 'targetteam', 'dest');
+  const poNumber = getVal('ponumber', 'po', 'purchaseorder', 'purchaseorderno', 'orderno');
   const trackingModeStr = getVal('trackingmode', 'trackingtype', 'mode');
   const qtyStr = getVal('qty', 'quantity', 'availablequantity', 'availableqty');
   const locationStr = getVal('location', 'storagebox', 'storage');
@@ -154,6 +155,7 @@ const mapRowToPart = (row, headerMap) => {
     trackingId: trackingId.trim().toUpperCase(),
     program: program.trim(),
     destination: destination.trim(),
+    poNumber: poNumber ? String(poNumber).trim().toUpperCase() : '',
     trackingMode: cleanTrackingMode,
     quantity: qtyStr !== '' ? Number(qtyStr) : 0,
     minStockThreshold: thresholdStr !== '' ? Number(thresholdStr) : 10,
@@ -485,6 +487,7 @@ const executeImport = async (req, res, next) => {
             existing.bin = cleanBin;
             existing.storageBox = combinedLoc;
             existing.minStockThreshold = parsedThreshold;
+            if (row.poNumber !== undefined) existing.poNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
             if (row.remarks) existing.remarks = row.remarks.trim();
             existing.updatedBy = req.user?._id;
             await existing.save();
@@ -579,6 +582,8 @@ const executeImport = async (req, res, next) => {
           cleanBarcode = await generateGuaranteedUniqueBarcode(usedBarcodes);
         }
 
+        const cleanPoNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
+
         // Create new record
         const newRecord = await InventoryRecord.create({
           partNumber: cleanPartNumber,
@@ -588,6 +593,7 @@ const executeImport = async (req, res, next) => {
           program,
           destinationTeam: destInfo.destinationTeam,
           destinationTeamLabel: destInfo.destinationTeamLabel,
+          poNumber: cleanPoNumber,
           trackingMode: cleanTrackingMode,
           availableQuantity: parsedQty,
           minStockThreshold: parsedThreshold,
@@ -831,6 +837,7 @@ const exportEnhancedExcel = async (req, res, next) => {
       { header: 'Tracking ID', key: 'trackingId', width: 20 },
       { header: 'Barcode (Code 128)', key: 'barcode', width: 22 },
       { header: 'Program', key: 'program', width: 18 },
+      { header: 'PO Number', key: 'poNumber', width: 18 },
       { header: 'Available Qty', key: 'availableQuantity', width: 14 },
       { header: 'Min Threshold', key: 'minStockThreshold', width: 14 },
       { header: 'Rack ID', key: 'rack', width: 14 },
@@ -860,6 +867,7 @@ const exportEnhancedExcel = async (req, res, next) => {
         trackingId: item.trackingId,
         barcode: item.barcode,
         program: item.program,
+        poNumber: item.poNumber || '',
         availableQuantity: item.availableQuantity,
         minStockThreshold: item.minStockThreshold,
         rack: item.rack,
@@ -902,6 +910,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
       { header: 'Tracking ID', key: 'trackingId', width: 22 },
       { header: 'Program', key: 'program', width: 18 },
       { header: 'Destination', key: 'destination', width: 18 },
+      { header: 'PO Number', key: 'poNumber', width: 18 },
       { header: 'Tracking Mode', key: 'trackingMode', width: 16 },
       { header: 'Quantity', key: 'quantity', width: 12 },
       { header: 'Minimum Stock Threshold', key: 'minStockThreshold', width: 24 },
@@ -926,7 +935,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
       };
       cell.alignment = {
         vertical: 'middle',
-        horizontal: cell.col === 6 || cell.col === 7 ? 'center' : 'left',
+        horizontal: cell.col === 7 || cell.col === 8 ? 'center' : 'left',
       };
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFE5E7EB' } },
@@ -941,6 +950,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
         trackingId: 'TRK-DEMO-RN-001',
         program: 'Renault Nissan',
         destination: 'WIP PROTO',
+        poNumber: 'PO-2026-101',
         trackingMode: 'QUANTITY',
         quantity: 45,
         minStockThreshold: 15,
@@ -954,6 +964,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
         trackingId: 'TRK-DEMO-MH-002',
         program: 'Mahindra',
         destination: 'WIP VIPRA',
+        poNumber: '',
         trackingMode: 'QUANTITY',
         quantity: 30,
         minStockThreshold: 10,
@@ -967,6 +978,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
         trackingId: 'TRK-DEMO-TT-003',
         program: 'Not Assigned',
         destination: 'WIP WARRANTY',
+        poNumber: 'PO-2026-102',
         trackingMode: 'SERIALIZED',
         quantity: 1,
         minStockThreshold: 1,

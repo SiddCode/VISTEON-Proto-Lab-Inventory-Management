@@ -69,6 +69,11 @@ const notificationSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    poNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     quantity: {
       type: Number,
       default: 0,
@@ -87,6 +92,25 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: 'FLA',
+    },
+    createdByTeamLabel: {
+      type: String,
+      trim: true,
+      default: 'FLA Central Inventory',
+    },
+    transferId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    transactionId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    transactionDate: {
+      type: Date,
+      default: null,
     },
     read: {
       type: Boolean,

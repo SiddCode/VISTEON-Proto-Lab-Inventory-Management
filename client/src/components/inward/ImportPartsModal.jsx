@@ -281,7 +281,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
           <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2.5">
             <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <strong>Supported Columns:</strong> <span className="font-mono text-[11px]">Part Number, MPN, Tracking ID, Program, Destination, Tracking Mode, Quantity, Minimum Stock Threshold, Rack, Bin, Remarks</span>. Allowed Destinations: <span className="font-mono text-[11px]">WIP PROTO, WIP VIPRA, WIP WARRANTY</span>. Allowed Racks: <span className="font-mono text-[11px]">Rack A–D</span>. Barcodes are generated automatically.
+              <strong>Supported Columns:</strong> <span className="font-mono text-[11px]">Part Number, MPN, Tracking ID, Program, Destination, PO Number (optional), Tracking Mode, Quantity, Minimum Stock Threshold, Rack, Bin, Remarks</span>. Allowed Destinations: <span className="font-mono text-[11px]">WIP PROTO, WIP VIPRA, WIP WARRANTY</span>. Allowed Racks: <span className="font-mono text-[11px]">Rack A–D</span>. Barcodes are generated automatically.
             </div>
           </div>
 
@@ -430,6 +430,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
                     <th className="py-2 px-3">Tracking ID</th>
                     <th className="py-2 px-3">Program</th>
                     <th className="py-2 px-3">Destination</th>
+                    <th className="py-2 px-3">PO Number</th>
                     <th className="py-2 px-3">Location (Rack/Bin)</th>
                     <th className="py-2 px-3 text-right">Qty</th>
                     <th className="py-2 px-3 text-center">Status</th>
@@ -467,6 +468,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
                           ))}
                         </select>
                       </td>
+                      <td className="py-2 px-3 font-mono text-gray-600">{row.poNumber || '—'}</td>
                       <td className="py-2 px-3 font-mono">{row.rack} / {row.bin}</td>
                       <td className="py-2 px-3 text-right font-bold">{row.quantity}</td>
                       <td className="py-2 px-3 text-center">

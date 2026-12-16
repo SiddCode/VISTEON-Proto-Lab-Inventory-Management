@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ScanBarcode, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
-import { inventoryService } from '../../services/inventoryService';
+import { stockService } from '../../services/stockService';
 
-export default function BarcodeScannerInput({ onPartFound, onError }) {
+export default function BarcodeScannerInput({ onPartFound, onError, sourceTeam = '' }) {
   const [barcode, setBarcode] = useState('');
   const [status, setStatus] = useState('idle'); // idle | scanning | success | error
   const [statusMessage, setStatusMessage] = useState('Barcode Scanner Ready. Scan Code 128 barcode or Tracking ID.');
@@ -49,8 +49,12 @@ export default function BarcodeScannerInput({ onPartFound, onError }) {
     setStatusMessage(`Searching inventory for identifier: ${cleanCode}...`);
 
     try {
-      const res = await inventoryService.getInventory({ q: cleanCode, limit: 5 });
-      
+      const res = await stockService.getOutwardItems({
+        q: cleanCode,
+        limit: 10,
+        ...(sourceTeam ? { sourceTeam } : {}),
+      });
+
       if (res.success && res.items.length > 0) {
         // Priority 1: Exact Barcode match
         // Priority 2: Exact Tracking ID match
@@ -62,16 +66,16 @@ export default function BarcodeScannerInput({ onPartFound, onError }) {
 
         setStatus('success');
         setStatusMessage(
-          `Identified: ${exactMatch.partNumber} (${exactMatch.rack || 'RACK-01'} / ${exactMatch.bin || 'BIN-01'}) — Stock: ${exactMatch.availableQuantity} units`
+          `Identified in your team stock: ${exactMatch.partNumber} (${exactMatch.rack || 'Location Pending'} / ${exactMatch.pin || exactMatch.bin || 'Location Pending'}) — Available: ${exactMatch.availableQuantity} units`
         );
         playBeep(true);
         onPartFound(exactMatch);
         setBarcode('');
       } else {
         setStatus('error');
-        setStatusMessage(`No active inventory record found for '${cleanCode}'`);
+        setStatusMessage(`No available component found in your team's inventory for '${cleanCode}'`);
         playBeep(false);
-        onError?.(`Item not found for barcode '${cleanCode}'`);
+        onError?.(`Item not available in your team inventory for '${cleanCode}'`);
       }
     } catch (err) {
       setStatus('error');

@@ -16,6 +16,7 @@ import InwardPage from './pages/InwardPage';
 import OutwardPage from './pages/OutwardPage';
 import InventoryCatalogPage from './pages/InventoryCatalogPage';
 import IssueHistoryPage from './pages/IssueHistoryPage';
+import NotificationsPage from './pages/NotificationsPage';
 import MyTransactionsPage from './pages/MyTransactionsPage';
 import ReportsPage from './pages/ReportsPage';
 import UserManagementPage from './pages/UserManagementPage';
@@ -157,8 +158,16 @@ export default function App() {
               <Route
                 path="outward"
                 element={
-                  <RoleRoute allowedRoles={['ADMIN', 'FLA']}>
+                  <RoleRoute allowedRoles={ALL_ROLES}>
                     <OutwardPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="notifications"
+                element={
+                  <RoleRoute allowedRoles={ALL_ROLES}>
+                    <NotificationsPage />
                   </RoleRoute>
                 }
               />

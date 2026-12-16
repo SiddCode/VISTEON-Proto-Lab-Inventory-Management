@@ -13,9 +13,10 @@ import {
   History,
   FileCheck2,
   X,
-  Layers,
+  Bell,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { notificationService } from '../../services/notificationService';
 import VisteonLogo from './VisteonLogo';
 
 const NAV_BY_ROLE = {
@@ -26,6 +27,7 @@ const NAV_BY_ROLE = {
     { name: 'Inward', path: '/inward', icon: ArrowDownToLine, badge: 'Stock In' },
     { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
     { name: 'Inventory', path: '/inventory', icon: Boxes },
+    { name: 'Notifications', path: '/notifications', icon: Bell, isNotifications: true },
     { name: 'Issue History', path: '/issue-history', icon: History },
     { name: 'Reports', path: '/reports', icon: FileSpreadsheet },
     { name: 'User Management', path: '/users', icon: Users },
@@ -38,6 +40,7 @@ const NAV_BY_ROLE = {
     { name: 'Inward', path: '/inward', icon: ArrowDownToLine, badge: 'Stock In' },
     { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
     { name: 'Inventory', path: '/inventory', icon: Boxes },
+    { name: 'Notifications', path: '/notifications', icon: Bell, isNotifications: true },
     { name: 'Issue History', path: '/issue-history', icon: History },
     { name: 'My Transactions', path: '/my-transactions', icon: History },
   ],
@@ -47,6 +50,8 @@ const NAV_BY_ROLE = {
     { name: 'Request Window', path: '/requests', icon: ClipboardList },
     { name: 'My Requests', path: '/my-requests', icon: FileCheck2 },
     { name: 'My Inventory', path: '/my-inventory', icon: Boxes },
+    { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
+    { name: 'Notifications', path: '/notifications', icon: Bell, isNotifications: true },
     { name: 'Issue History', path: '/issue-history', icon: History },
   ],
   WIP_VIPRA: [
@@ -55,6 +60,8 @@ const NAV_BY_ROLE = {
     { name: 'Request Window', path: '/requests', icon: ClipboardList },
     { name: 'My Requests', path: '/my-requests', icon: FileCheck2 },
     { name: 'My Inventory', path: '/my-inventory', icon: Boxes },
+    { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
+    { name: 'Notifications', path: '/notifications', icon: Bell, isNotifications: true },
     { name: 'Issue History', path: '/issue-history', icon: History },
   ],
   WIP_WARRANTY: [
@@ -63,14 +70,40 @@ const NAV_BY_ROLE = {
     { name: 'Request Window', path: '/requests', icon: ClipboardList },
     { name: 'My Requests', path: '/my-requests', icon: FileCheck2 },
     { name: 'My Inventory', path: '/my-inventory', icon: Boxes },
+    { name: 'Outward', path: '/outward', icon: ArrowUpFromLine, badge: 'Stock Out' },
+    { name: 'Notifications', path: '/notifications', icon: Bell, isNotifications: true },
     { name: 'Issue History', path: '/issue-history', icon: History },
   ],
 };
 
 export default function Sidebar({ isOpen, onClose }) {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  const [unreadCount, setUnreadCount] = React.useState(0);
   const role = user?.role;
   const navItems = NAV_BY_ROLE[role] || NAV_BY_ROLE.WIP_PROTO;
+
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    const loadUnread = async () => {
+      try {
+        const res = await notificationService.getNotifications({ limit: 1, page: 1 });
+        if (active && res?.success) {
+          setUnreadCount(res.unreadCount || 0);
+        }
+      } catch {
+        // ignore transient polling failure
+      }
+    };
+    loadUnread();
+    const timer = setInterval(loadUnread, 25000);
+    window.addEventListener('visteon:notifications-updated', loadUnread);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('visteon:notifications-updated', loadUnread);
+    };
+  }, [isAuthenticated, role]);
 
   return (
     <>
@@ -141,7 +174,17 @@ export default function Sidebar({ isOpen, onClose }) {
                       />
                       <span>{item.name}</span>
                     </div>
-                    {item.badge && (
+                    {item.isNotifications && unreadCount > 0 ? (
+                      <span
+                        className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          isActive
+                            ? 'bg-white text-[#F58220]'
+                            : 'bg-[#F58220] text-white'
+                        }`}
+                      >
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    ) : item.badge && (
                       <span
                         className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded tracking-wider ${
                           isActive

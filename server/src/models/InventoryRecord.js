@@ -56,6 +56,13 @@ const inventoryRecordSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    poNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      index: true,
+    },
     trackingMode: {
       type: String,
       enum: Object.values(TRACKING_MODES),

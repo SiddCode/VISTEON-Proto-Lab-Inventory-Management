@@ -3,6 +3,7 @@ import { teamInventoryService } from '../../services/teamInventoryService';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { TeamBadge } from '../common/Badge';
+import Pagination from '../common/Pagination';
 import {
   MapPin,
   Plus,
@@ -50,6 +51,8 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
   // Inline Edit Pin state
   const [editingPinKey, setEditingPinKey] = useState(null); // `${rackId}:${pinId}`
   const [editPinCode, setEditPinCode] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageLimit, setPageLimit] = useState(10);
 
   const activeTeam = forcedTeam || (isWip ? user.role : selectedTeam);
 
@@ -72,6 +75,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
   };
 
   useEffect(() => {
+    setCurrentPage(1);
     fetchLocations();
   }, [activeTeam]);
 
@@ -315,8 +319,11 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
           No Racks configured yet for {activeTeam.replace('_', ' ')}.
         </div>
       ) : (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {racks.map((rack) => (
+          {racks
+            .slice((currentPage - 1) * pageLimit, currentPage * pageLimit)
+            .map((rack) => (
             <div
               key={rack._id}
               className={`bg-white rounded-xl border shadow-xs overflow-hidden ${
@@ -507,6 +514,20 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
             </div>
           ))}
         </div>
+        <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
+          <Pagination
+            currentPage={currentPage}
+            totalPages={Math.ceil(racks.length / pageLimit) || 1}
+            totalItems={racks.length}
+            limit={pageLimit}
+            onPageChange={(p) => setCurrentPage(p)}
+            onLimitChange={(newLimit) => {
+              setPageLimit(newLimit);
+              setCurrentPage(1);
+            }}
+          />
+        </div>
+        </>
       )}
     </div>
   );

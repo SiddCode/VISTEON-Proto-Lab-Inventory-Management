@@ -28,7 +28,7 @@ const checkAvailability = async (req, res, next) => {
       sortBy = 'partNumber',
       sortOrder = 'asc',
       page = 1,
-      limit = 15,
+      limit = 10,
     } = req.query;
 
     const query = { active: true };
@@ -71,7 +71,7 @@ const checkAvailability = async (req, res, next) => {
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const allowedSortFields = ['partNumber', 'mpn', 'trackingId', 'program', 'availableQuantity', 'rack', 'bin'];
@@ -80,7 +80,7 @@ const checkAvailability = async (req, res, next) => {
 
     // Project only non-sensitive availability fields
     const projection =
-      '_id partNumber mpn trackingId barcode program availableQuantity minStockThreshold trackingMode rack bin storageBox';
+      '_id partNumber mpn trackingId barcode program poNumber availableQuantity minStockThreshold trackingMode rack bin storageBox';
 
     const [rawItems, totalItems, distinctRacks, distinctBins] = await Promise.all([
       InventoryRecord.find(query, projection)

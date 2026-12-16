@@ -1,43 +1,68 @@
 const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { WIP_ROLES, TEAM_DISPLAY_TO_KEY, USER_ROLES } = require('../config/constants');
+const {
+  INVENTORY_TEAMS,
+  WIP_ROLES,
+  TEAM_DISPLAY_TO_KEY,
+  ROLE_TO_TEAM,
+  USER_ROLES,
+} = require('../config/constants');
 
 /**
- * Helper to persistently create an idempotent notification targeted at a specific WIP team
- * (using the authoritative team identity looked up from User accounts, never a frontend-supplied ID).
+ * Helper to persistently create an idempotent notification targeted at a specific team
+ * (FLA, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY) using the authoritative team key.
  */
 const createTeamNotification = async ({
   inventoryRecord,
   actorUser,
+  sourceTeam = 'FLA',
   destinationTeam,
   destinationTeamLabel,
+  quantity,
+  poNumber = '',
+  transferId = '',
+  transactionId = '',
+  transactionDate = null,
+  type = 'FLA_ITEM_ASSIGNED',
+  title = '',
   dedupeKey,
   customMessage,
 }) => {
-  if (!destinationTeam || !WIP_ROLES.includes(destinationTeam)) return null;
+  if (!destinationTeam || !INVENTORY_TEAMS.includes(destinationTeam)) return null;
+
+  const targetLabel = destinationTeamLabel || ROLE_TO_TEAM[destinationTeam] || destinationTeam;
+  const srcKey = sourceTeam || actorUser?.role || 'FLA';
+  const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
 
   const recipientUser = await User.findOne({ role: destinationTeam, active: true }).select('_id name role team');
-  const itemName = (inventoryRecord.remarks && inventoryRecord.remarks.trim()) || inventoryRecord.partNumber;
-  const message = customMessage || `FLA added a new item for ${destinationTeamLabel}.`;
+  const itemName = (inventoryRecord?.remarks && inventoryRecord.remarks.trim()) || inventoryRecord?.partNumber || '';
+  const qtyNum = quantity !== undefined ? Number(quantity) : (inventoryRecord?.availableQuantity || 0);
+  const cleanPo = String(poNumber || inventoryRecord?.poNumber || '').trim().toUpperCase();
+  const message = customMessage || `${srcLabel} added a new item for ${targetLabel}.`;
 
   const payload = {
     recipientTeam: destinationTeam,
-    recipientTeamLabel: destinationTeamLabel,
+    recipientTeamLabel: targetLabel,
     recipientUser: recipientUser?._id || null,
-    type: 'FLA_ITEM_ASSIGNED',
-    title: `New Item for ${destinationTeamLabel}`,
+    type,
+    title: title || `New Item for ${targetLabel}`,
     message,
-    inventoryRecord: inventoryRecord._id,
+    inventoryRecord: inventoryRecord?._id || null,
     itemName,
-    partNumber: inventoryRecord.partNumber,
-    mpn: inventoryRecord.mpn,
-    trackingId: inventoryRecord.trackingId,
-    barcode: inventoryRecord.barcode || '',
-    program: inventoryRecord.program,
-    quantity: inventoryRecord.availableQuantity || 0,
+    partNumber: inventoryRecord?.partNumber || '',
+    mpn: inventoryRecord?.mpn || '',
+    trackingId: inventoryRecord?.trackingId || '',
+    barcode: inventoryRecord?.barcode || '',
+    program: inventoryRecord?.program || '',
+    poNumber: cleanPo,
+    quantity: qtyNum,
     createdBy: actorUser?._id || null,
-    createdByName: actorUser?.name || 'FLA',
-    createdByTeam: actorUser?.team || actorUser?.role || 'FLA',
+    createdByName: actorUser?.name || srcLabel,
+    createdByTeam: srcKey,
+    createdByTeamLabel: srcLabel,
+    transferId: transferId || '',
+    transactionId: transactionId || '',
+    transactionDate: transactionDate || new Date(),
     read: false,
   };
 
@@ -54,17 +79,21 @@ const createTeamNotification = async ({
   return Notification.create(payload);
 };
 
-// @desc    Get team-scoped notifications (WIP teams see ONLY their own; ADMIN/FLA can view all or filter by team)
+// @desc    Get team-scoped paginated notifications (strictly isolated by team; ADMIN can inspect all)
 // @route   GET /api/notifications
 // @access  Private (All 5 roles)
 const getNotifications = async (req, res, next) => {
   try {
     const role = req.user.role;
+    const isAdmin = role === 'ADMIN';
     const isWip = WIP_ROLES.includes(role);
-    const { team = 'ALL', unreadOnly = 'false', limit = 30 } = req.query;
+    const { team = 'ALL', unreadOnly = 'false', status = 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
     const query = {};
     if (isWip) {
+      query.recipientTeam = role;
+    } else if (!isAdmin) {
+      // FLA sees notifications intended for FLA
       query.recipientTeam = role;
     } else if (team && team !== 'ALL') {
       const normalized = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
@@ -74,14 +103,34 @@ const getNotifications = async (req, res, next) => {
     }
 
     const unreadScopeQuery = { ...query, read: false };
-    if (unreadOnly === 'true') {
+    if (unreadOnly === 'true' || status === 'UNREAD') {
       query.read = false;
+    } else if (status === 'READ') {
+      query.read = true;
     }
 
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
+    if (q && q.trim()) {
+      const rx = new RegExp(q.trim(), 'i');
+      query.$or = [
+        { title: rx },
+        { message: rx },
+        { itemName: rx },
+        { partNumber: rx },
+        { mpn: rx },
+        { barcode: rx },
+        { poNumber: rx },
+        { createdByTeamLabel: rx },
+        { recipientTeamLabel: rx },
+      ];
+    }
 
-    const [notifications, unreadCount] = await Promise.all([
-      Notification.find(query).sort({ createdAt: -1 }).limit(limitNum).lean(),
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [notifications, totalItems, unreadCount] = await Promise.all([
+      Notification.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limitNum).lean(),
+      Notification.countDocuments(query),
       Notification.countDocuments(unreadScopeQuery),
     ]);
 
@@ -89,15 +138,21 @@ const getNotifications = async (req, res, next) => {
       success: true,
       notifications,
       unreadCount,
+      pagination: {
+        totalItems,
+        totalPages: Math.ceil(totalItems / limitNum) || 1,
+        currentPage: pageNum,
+        limit: limitNum,
+      },
     });
   } catch (err) {
     next(err);
   }
 };
 
-// @desc    Mark a single notification as read (enforces WIP team isolation)
+// @desc    Mark a single notification as read (enforces strict team isolation)
 // @route   PATCH /api/notifications/:id/read
-// @access  Private (Owning team or ADMIN/FLA)
+// @access  Private (Owning team or ADMIN)
 const markNotificationRead = async (req, res, next) => {
   try {
     const notif = await Notification.findById(req.params.id);
@@ -106,7 +161,7 @@ const markNotificationRead = async (req, res, next) => {
     }
 
     const role = req.user.role;
-    if (WIP_ROLES.includes(role) && notif.recipientTeam !== role) {
+    if (role !== 'ADMIN' && notif.recipientTeam !== role) {
       return res.status(403).json({
         success: false,
         message: 'Access denied. You cannot access another team notification.',
@@ -120,7 +175,7 @@ const markNotificationRead = async (req, res, next) => {
       await notif.save();
     }
 
-    const unreadQuery = WIP_ROLES.includes(role) ? { recipientTeam: role, read: false } : { read: false };
+    const unreadQuery = role === 'ADMIN' ? { read: false } : { recipientTeam: role, read: false };
     const unreadCount = await Notification.countDocuments(unreadQuery);
 
     res.json({
@@ -139,8 +194,7 @@ const markNotificationRead = async (req, res, next) => {
 const markAllNotificationsRead = async (req, res, next) => {
   try {
     const role = req.user.role;
-    const isWip = WIP_ROLES.includes(role);
-    const filter = isWip ? { recipientTeam: role, read: false } : { read: false };
+    const filter = role === 'ADMIN' ? { read: false } : { recipientTeam: role, read: false };
 
     await Notification.updateMany(filter, {
       $set: {

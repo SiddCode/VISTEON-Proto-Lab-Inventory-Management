@@ -28,7 +28,8 @@ export default function MyRequestsPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
@@ -38,14 +39,14 @@ export default function MyRequestsPage() {
     try {
       const params = {
         page: currentPage,
-        limit: 15,
+        limit: pageLimit,
         status: statusFilter,
       };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       const res = await requestService.getRequests(params);
       if (res.success) {
         setRequests(res.requests || []);
-        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
       }
     } catch (err) {
       console.error('Failed to fetch team requests:', err);
@@ -56,7 +57,7 @@ export default function MyRequestsPage() {
 
   useEffect(() => {
     fetchMyRequests();
-  }, [currentPage, statusFilter]);
+  }, [currentPage, pageLimit, statusFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -267,8 +268,12 @@ export default function MyRequestsPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
 

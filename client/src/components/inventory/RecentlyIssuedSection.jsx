@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { issueHistoryService } from '../../services/issueHistoryService';
 import EmptyState from '../common/EmptyState';
+import Pagination from '../common/Pagination';
 import { SkeletonRow } from '../common/LoadingSpinner';
 import IssueDetailsModal from './IssueDetailsModal';
 import {
@@ -23,14 +24,18 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
   const [issueIdFilter, setIssueIdFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalItems: 0, totalPages: 1, limit: 10 });
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState(null);
 
-  const fetchRecentlyIssued = async () => {
+  const fetchRecentlyIssued = async (pageOverride = null) => {
     setLoading(true);
     try {
-      const params = { page: 1, limit: 8 };
+      const targetPage = pageOverride ?? currentPage;
+      const params = { page: targetPage, limit: pageLimit };
       if (teamFilter) params.team = teamFilter;
       if (partFilter.trim()) params.partNumber = partFilter.trim();
       if (issueIdFilter.trim()) params.issueId = issueIdFilter.trim();
@@ -40,6 +45,7 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
       const res = await issueHistoryService.getIssueHistory(params);
       if (res.success) {
         setIssues(res.issues || []);
+        setPagination(res.pagination || { totalItems: 0, totalPages: 1, currentPage: targetPage, limit: pageLimit });
       }
     } catch (err) {
       console.error('Failed to load recently issued components:', err);
@@ -49,11 +55,16 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
   };
 
   useEffect(() => {
+    fetchRecentlyIssued();
+  }, [teamFilter, currentPage, pageLimit, fromDate, toDate, refreshTrigger]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
-      fetchRecentlyIssued();
+      setCurrentPage(1);
+      fetchRecentlyIssued(1);
     }, 250);
     return () => clearTimeout(timer);
-  }, [teamFilter, partFilter, issueIdFilter, fromDate, toDate, refreshTrigger]);
+  }, [partFilter, issueIdFilter]);
 
   const handleViewDetails = async (item) => {
     setSelectedIssue(item);
@@ -261,6 +272,18 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
           </tbody>
         </table>
       </div>
+
+      <Pagination
+        currentPage={pagination.currentPage || currentPage}
+        totalPages={pagination.totalPages || 1}
+        totalItems={pagination.totalItems || 0}
+        limit={pagination.limit || pageLimit}
+        onPageChange={(p) => setCurrentPage(p)}
+        onLimitChange={(newLimit) => {
+          setPageLimit(newLimit);
+          setCurrentPage(1);
+        }}
+      />
 
       <IssueDetailsModal
         isOpen={detailsOpen}

@@ -53,6 +53,11 @@ const executeAtomicTeamTransfer = async ({
   user,
   requestDoc = null,
   remarks = '',
+  poNumber = '',
+  recipient = '',
+  transferDate = null,
+  transferMode = 'AUTO', // 'AUTO' | 'OUTWARD' | 'RETURN'
+  idempotencyKey = '',
   assignedLocation = '',
   simulateFailureHook = null,
 }) => {
@@ -65,6 +70,27 @@ const executeAtomicTeamTransfer = async ({
     throw err;
   }
 
+  const cleanIdempotencyKey = idempotencyKey ? String(idempotencyKey).trim() : '';
+  if (cleanIdempotencyKey) {
+    const existingTxn = await StockTransaction.findOne({ idempotencyKey: cleanIdempotencyKey }).lean();
+    if (existingTxn) {
+      const [masterRecord, existingSrcBal, existingDstBal] = await Promise.all([
+        InventoryRecord.findById(existingTxn.inventoryRecord),
+        TeamInventory.findOne({ inventoryRecord: existingTxn.inventoryRecord, owningTeam: srcKey }),
+        TeamInventory.findOne({ inventoryRecord: existingTxn.inventoryRecord, owningTeam: dstKey }),
+      ]);
+      return {
+        alreadyProcessed: true,
+        transferId: existingTxn.transferId,
+        masterRecord,
+        sourceBalance: existingSrcBal,
+        destinationBalance: existingDstBal,
+        sourceTransaction: existingTxn,
+        destinationTransaction: null,
+      };
+    }
+  }
+
   const transferQty = Number(quantity);
   if (!Number.isFinite(transferQty) || transferQty <= 0 || !Number.isInteger(transferQty)) {
     const err = new Error('Transfer quantity must be a positive whole number.');
@@ -73,8 +99,10 @@ const executeAtomicTeamTransfer = async ({
   }
 
   const transferId = generateTransferId();
-  const isReturnToFla = dstKey === 'FLA';
-  const now = new Date();
+  const isReturnToFla =
+    transferMode === 'RETURN' || (transferMode !== 'OUTWARD' && dstKey === 'FLA');
+  const isDirectOutward = transferMode === 'OUTWARD';
+  const now = transferDate ? new Date(transferDate) : new Date();
 
   const runCoreTransfer = async (session = null) => {
     const undoActions = [];
@@ -327,20 +355,36 @@ const executeAtomicTeamTransfer = async ({
       }
 
       // STEP 3: Create linked source & destination StockTransaction records
-      const srcTxnType = isReturnToFla ? TRANSACTION_TYPES.TEAM_RETURN : TRANSACTION_TYPES.OUTWARD;
-      const dstTxnType = isReturnToFla ? TRANSACTION_TYPES.INWARD : TRANSACTION_TYPES.TRANSFER_IN;
+      const srcTxnType = isDirectOutward
+        ? TRANSACTION_TYPES.OUTWARD
+        : isReturnToFla
+          ? TRANSACTION_TYPES.TEAM_RETURN
+          : TRANSACTION_TYPES.OUTWARD;
+      const dstTxnType = isDirectOutward
+        ? TRANSACTION_TYPES.TRANSFER_IN
+        : isReturnToFla
+          ? TRANSACTION_TYPES.INWARD
+          : TRANSACTION_TYPES.TRANSFER_IN;
 
-      const srcTxnId = generateTypedTxnId(isReturnToFla ? 'TXN-RET' : 'TXN-OUT');
-      const dstTxnId = generateTypedTxnId(isReturnToFla ? 'TXN-INW' : 'TXN-TIN');
+      const srcTxnId = generateTypedTxnId(
+        srcTxnType === TRANSACTION_TYPES.TEAM_RETURN ? 'TXN-RET' : 'TXN-OUT'
+      );
+      const dstTxnId = generateTypedTxnId(
+        dstTxnType === TRANSACTION_TYPES.INWARD ? 'TXN-INW' : 'TXN-TIN'
+      );
 
       const requestIdVal = requestDoc ? requestDoc.requestId : '';
+      const srcTeamLabel = INVENTORY_TEAM_LABELS[srcKey] || srcKey;
+      const dstTeamLabel = INVENTORY_TEAM_LABELS[dstKey] || dstKey;
       const reqTeamLabel = requestDoc
         ? requestDoc.requestingTeam
         : isReturnToFla
-          ? INVENTORY_TEAM_LABELS[srcKey] || srcKey
-          : INVENTORY_TEAM_LABELS[dstKey] || dstKey;
+          ? srcTeamLabel
+          : dstTeamLabel;
 
       const cleanRemarks = remarks ? String(remarks).trim() : '';
+      const cleanPo = poNumber ? String(poNumber).trim().toUpperCase() : (masterRecord.poNumber || '');
+      const cleanRecipient = recipient ? String(recipient).trim() : dstTeamLabel;
       const requestPurpose = requestDoc?.purpose ? String(requestDoc.purpose).trim() : '';
 
       const baseSnapshot = {
@@ -350,13 +394,17 @@ const executeAtomicTeamTransfer = async ({
         trackingId: masterRecord.trackingId,
         barcode: masterRecord.barcode || '',
         program: masterRecord.program,
-        rack: masterRecord.rack,
-        bin: masterRecord.bin,
-        storageBox: masterRecord.storageBox,
+        poNumber: cleanPo,
+        rack: srcKey === 'FLA' ? masterRecord.rack : (updatedSourceBalance.rack || 'Location Pending'),
+        bin: srcKey === 'FLA' ? masterRecord.bin : (updatedSourceBalance.pin || 'Location Pending'),
+        storageBox:
+          srcKey === 'FLA'
+            ? masterRecord.storageBox
+            : (updatedSourceBalance.assignedLocation || 'Location Pending'),
         quantity: transferQty,
         previousTeamStock,
         totalStockAfterIssue,
-        purpose: requestPurpose,
+        purpose: requestPurpose || cleanRemarks,
         destinationBalance: updatedDestBalance._id,
         destinationRack:
           dstKey === 'FLA'
@@ -387,13 +435,14 @@ const executeAtomicTeamTransfer = async ({
             transactionId: srcTxnId,
             type: srcTxnType,
             linkedTransactionId: dstTxnId,
-            recipient: INVENTORY_TEAM_LABELS[dstKey] || dstKey,
-            referenceNumber: requestIdVal || transferId,
+            recipient: cleanRecipient,
+            referenceNumber: cleanPo || requestIdVal || transferId,
+            ...(cleanIdempotencyKey ? { idempotencyKey: cleanIdempotencyKey } : {}),
             remarks:
               cleanRemarks ||
               (isReturnToFla
-                ? `Returned ${transferQty} units from ${srcKey} to FLA Central Inventory (${transferId})`
-                : `Issued ${transferQty} units from FLA to ${reqTeamLabel} (${requestIdVal || transferId})`),
+                ? `Returned ${transferQty} units from ${srcTeamLabel} to FLA Central Inventory (${transferId})`
+                : `Issued ${transferQty} units from ${srcTeamLabel} to ${dstTeamLabel} (${requestIdVal || transferId})`),
           },
         ],
         sessionOpts
@@ -411,13 +460,13 @@ const executeAtomicTeamTransfer = async ({
             transactionId: dstTxnId,
             type: dstTxnType,
             linkedTransactionId: srcTxnId,
-            recipient: INVENTORY_TEAM_LABELS[dstKey] || dstKey,
-            referenceNumber: requestIdVal || transferId,
+            recipient: cleanRecipient,
+            referenceNumber: cleanPo || requestIdVal || transferId,
             remarks:
               cleanRemarks ||
               (isReturnToFla
-                ? `Received returned ${transferQty} units from ${srcKey} (${transferId})`
-                : `Team receipt of ${transferQty} units from FLA Central Inventory (${requestIdVal || transferId})`),
+                ? `Received returned ${transferQty} units from ${srcTeamLabel} (${transferId})`
+                : `Team receipt of ${transferQty} units from ${srcTeamLabel} (${requestIdVal || transferId})`),
           },
         ],
         sessionOpts

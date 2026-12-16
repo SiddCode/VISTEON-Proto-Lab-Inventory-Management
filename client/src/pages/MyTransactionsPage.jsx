@@ -14,7 +14,8 @@ export default function MyTransactionsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeMine, setScopeMine] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [selectedTxn, setSelectedTxn] = useState(null);
@@ -22,7 +23,7 @@ export default function MyTransactionsPage() {
   const fetchTransactions = async () => {
     setLoading(true);
     try {
-      const params = { page: currentPage, limit: 15 };
+      const params = { page: currentPage, limit: pageLimit };
       if (typeFilter !== 'ALL') params.type = typeFilter;
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (scopeMine) params.mine = 'true';
@@ -30,7 +31,7 @@ export default function MyTransactionsPage() {
       const res = await stockService.getTransactions(params);
       if (res.success) {
         setTransactions(res.transactions || []);
-        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
       }
     } catch (err) {
       console.error('Failed to fetch transactions:', err);
@@ -41,7 +42,7 @@ export default function MyTransactionsPage() {
 
   useEffect(() => {
     fetchTransactions();
-  }, [currentPage, typeFilter, scopeMine]);
+  }, [currentPage, pageLimit, typeFilter, scopeMine]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -181,8 +182,12 @@ export default function MyTransactionsPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
 

@@ -28,11 +28,12 @@ export default function ReportsPage() {
   const [transferCategory, setTransferCategory] = useState('ALL');
   const [transferTeam, setTransferTeam] = useState('ALL');
   const [transferPage, setTransferPage] = useState(1);
+  const [transferLimit, setTransferLimit] = useState(10);
 
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState({ totalTransactions: 0, totalQuantityIssued: 0, distinctPartsCount: 0 });
-  const [pagination, setPagination] = useState({ totalItems: 0, totalPages: 1, currentPage: 1, limit: 15 });
+  const [pagination, setPagination] = useState({ totalItems: 0, totalPages: 1, currentPage: 1, limit: 10 });
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,6 +44,7 @@ export default function ReportsPage() {
   const [availablePrograms, setAvailablePrograms] = useState([]);
   const [availableRecipients, setAvailableRecipients] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageLimit, setPageLimit] = useState(10);
   const [sortBy, setSortBy] = useState('transactionDate');
   const [sortOrder, setSortOrder] = useState('desc');
   const [exporting, setExporting] = useState(false);
@@ -56,7 +58,7 @@ export default function ReportsPage() {
     try {
       const params = {
         page: currentPage,
-        limit: 15,
+        limit: pageLimit,
         sortBy,
         sortOrder,
       };
@@ -71,7 +73,7 @@ export default function ReportsPage() {
       if (res.success) {
         setTransactions(res.transactions || []);
         setSummary(res.summary || { totalTransactions: 0, totalQuantityIssued: 0, distinctPartsCount: 0 });
-        setPagination(res.pagination || { totalItems: 0, totalPages: 1, currentPage: 1, limit: 15 });
+        setPagination(res.pagination || { totalItems: 0, totalPages: 1, currentPage: 1, limit: pageLimit });
         if (res.filters?.availablePrograms) setAvailablePrograms(res.filters.availablePrograms);
         if (res.filters?.availableRecipients) setAvailableRecipients(res.filters.availableRecipients);
       }
@@ -87,7 +89,7 @@ export default function ReportsPage() {
     try {
       const params = {
         page: transferPage,
-        limit: 20,
+        limit: transferLimit,
         category: transferCategory,
         team: transferTeam,
       };
@@ -112,7 +114,7 @@ export default function ReportsPage() {
     } else {
       fetchTransferReports();
     }
-  }, [reportTab, currentPage, programFilter, recipientFilter, startDate, endDate, sortBy, sortOrder, transferCategory, transferTeam, transferPage]);
+  }, [reportTab, currentPage, pageLimit, programFilter, recipientFilter, startDate, endDate, sortBy, sortOrder, transferCategory, transferTeam, transferPage, transferLimit]);
 
   // Debounced search
   useEffect(() => {
@@ -352,8 +354,12 @@ export default function ReportsPage() {
               currentPage={transferData?.pagination?.currentPage || transferPage}
               totalPages={transferData?.pagination?.totalPages || 1}
               totalItems={transferData?.pagination?.totalItems || 0}
-              limit={transferData?.pagination?.limit || 20}
+              limit={transferData?.pagination?.limit || transferLimit}
               onPageChange={(page) => setTransferPage(page)}
+              onLimitChange={(newLimit) => {
+                setTransferLimit(newLimit);
+                setTransferPage(1);
+              }}
             />
           </div>
         </div>
@@ -625,8 +631,12 @@ export default function ReportsPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
         </>

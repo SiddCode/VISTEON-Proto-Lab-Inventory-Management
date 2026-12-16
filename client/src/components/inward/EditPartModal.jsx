@@ -23,6 +23,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
   const [bin, setBin] = useState('');
   const [minStockThreshold, setMinStockThreshold] = useState('10');
   const [remarks, setRemarks] = useState('');
+  const [poNumber, setPoNumber] = useState('');
   const [program, setProgram] = useState('Not Assigned');
   const [programsList, setProgramsList] = useState(PREDEFINED_PROGRAMS);
   const [submitting, setSubmitting] = useState(false);
@@ -46,6 +47,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
       setBin(part.bin || 'BIN-01');
       setMinStockThreshold(String(part.minStockThreshold ?? 10));
       setRemarks(part.remarks || '');
+      setPoNumber(part.poNumber || '');
       setProgram(part.program || 'Not Assigned');
     }
   }, [part]);
@@ -67,6 +69,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
         storageBox: `${rack.trim().toUpperCase()} / ${bin.trim().toUpperCase()}`,
         minStockThreshold: Number(minStockThreshold),
         remarks: remarks.trim(),
+        poNumber: poNumber.trim().toUpperCase(),
         program,
       });
 
@@ -146,23 +149,38 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
           <p className="text-[10px] text-gray-400 mt-1">Triggers low-stock warning when available stock &le; this value</p>
         </div>
 
-        {/* Program */}
-        <div>
-          <label className="block font-semibold text-gray-700 uppercase tracking-wide mb-1">
-            Automotive Program
-          </label>
-          <select
-            value={program}
-            onChange={(e) => setProgram(e.target.value)}
-            className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-          >
-            <option value="Not Assigned">Not Assigned</option>
-            {programsList.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
+        {/* PO Number & Program */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              PO Number (Optional)
+            </label>
+            <input
+              type="text"
+              value={poNumber}
+              onChange={(e) => setPoNumber(e.target.value)}
+              placeholder="e.g. PO-2026-101"
+              className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              Automotive Program
+            </label>
+            <select
+              value={program}
+              onChange={(e) => setProgram(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            >
+              <option value="Not Assigned">Not Assigned</option>
+              {programsList.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Remarks */}

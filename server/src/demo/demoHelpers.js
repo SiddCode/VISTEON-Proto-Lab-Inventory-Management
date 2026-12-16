@@ -3,6 +3,7 @@
     TRANSACTION_TYPES,
     INVENTORY_TEAMS,
     INVENTORY_TEAM_LABELS,
+    ROLE_TO_TEAM,
     PREDEFINED_RACKS,
     ALLOWED_RACKS_UPPER,
     WIP_ROLES,
@@ -173,14 +174,20 @@ const serializeDemoIssueRecord = (store, txn) => {
     trackingId: txn.trackingId,
     barcode: txn.barcode || '',
     program: txn.program,
+    poNumber: txn.poNumber || '',
     previouslyExistingStock: prevStock,
     quantityIssued: qtyIssued,
     totalStockAfterIssue: totalAfter,
     currentTeamStock: bal ? bal.availableQuantity : null,
-    from: INVENTORY_TEAM_LABELS.FLA,
+    from: INVENTORY_TEAM_LABELS[txn.sourceTeam] || txn.sourceTeam || INVENTORY_TEAM_LABELS.FLA,
     sourceTeam: txn.sourceTeam || 'FLA',
     issuedTo: txn.destinationTeam,
-    issuedToLabel: txn.destinationTeam ? txn.destinationTeam.replace('_', ' ') : 'WIP TEAM',
+    issuedToLabel:
+      txn.destinationTeam === 'FLA'
+        ? INVENTORY_TEAM_LABELS.FLA
+        : txn.destinationTeam
+          ? txn.destinationTeam.replace('_', ' ')
+          : 'WIP TEAM',
     issuedBy: txn.processedBy || null,
     issuedByName: txn.processedByName || issuer?.name || 'FLA Demo Operator',
     issuedAtUtc,
@@ -268,6 +275,7 @@ const recomputeDemoParentFromItems = (requestDoc) => {
  */
 const executeDemoTeamTransfer = ({
   inventoryRecordId,
+  sourceTeam = 'FLA',
   destinationTeam,
   quantity,
   processedByUser,
@@ -275,12 +283,44 @@ const executeDemoTeamTransfer = ({
   componentRequestId = null,
   remarks = '',
   purpose = '',
+  poNumber = '',
+  idempotencyKey = '',
   transferDate = null,
 }) => {
   const store = ensureDemoInitialized();
+  const srcKey = sourceTeam || 'FLA';
+  const dstKey = destinationTeam;
+
+  if (!INVENTORY_TEAMS.includes(srcKey) || !INVENTORY_TEAMS.includes(dstKey) || srcKey === dstKey) {
+    const err = new Error('Source and destination teams must be valid and distinct.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const cleanIdempotency = idempotencyKey ? String(idempotencyKey).trim() : '';
+  if (cleanIdempotency) {
+    const existingOutward = store.transactions.find((t) => t.idempotencyKey === cleanIdempotency);
+    if (existingOutward) {
+      const existingInv = store.inventoryRecords.find((r) => String(r._id) === String(existingOutward.inventoryRecord));
+      const existingDst = store.teamInventories.find(
+        (b) => String(b.inventoryRecord) === String(existingOutward.inventoryRecord) && b.owningTeam === dstKey
+      );
+      return {
+        alreadyProcessed: true,
+        transferId: existingOutward.transferId,
+        inventoryRecord: existingInv,
+        destinationBalance: existingDst,
+        outwardTransaction: existingOutward,
+        transferInTransaction: null,
+        previousTeamStock: existingOutward.previousTeamStock || 0,
+        totalStockAfterIssue: existingOutward.totalStockAfterIssue || 0,
+      };
+    }
+  }
+
   const parsedQty = Number(quantity);
-  if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
-    const err = new Error('Transfer quantity must be a positive number.');
+  if (!Number.isFinite(parsedQty) || parsedQty <= 0 || !Number.isInteger(parsedQty)) {
+    const err = new Error('Transfer quantity must be a positive whole number.');
     err.statusCode = 400;
     throw err;
   }
@@ -294,73 +334,126 @@ const executeDemoTeamTransfer = ({
     throw err;
   }
 
-  if (invRecord.availableQuantity < parsedQty) {
-    const err = new Error(
-      `Insufficient FLA Central stock for ${invRecord.partNumber}. Available: ${invRecord.availableQuantity}, Requested: ${parsedQty}.`
-    );
-    err.statusCode = 400;
-    throw err;
-  }
-
+  const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
   const now = transferDate ? new Date(transferDate) : new Date();
   const transferId = generateDemoTransferId();
   const outwardTxnId = generateDemoTxnId('TXN-OUT');
   const receiptTxnId = generateDemoTxnId('TXN-TRF');
 
-  // 1. Deduct FLA Central Inventory
-  invRecord.availableQuantity -= parsedQty;
-  invRecord.updatedAt = now;
-  invRecord.updatedBy = processedByUser._id;
-
-  // Sync FLA TeamInventory row
-  let flaBalance = store.teamInventories.find(
-    (b) => String(b.inventoryRecord) === String(invRecord._id) && b.owningTeam === 'FLA'
+  let sourceBalance = store.teamInventories.find(
+    (b) => String(b.inventoryRecord) === String(invRecord._id) && b.owningTeam === srcKey && b.active
   );
-  if (!flaBalance) {
-    flaBalance = {
-      _id: newObjectId(),
-      inventoryRecord: invRecord._id,
-      owningTeam: 'FLA',
-      availableQuantity: invRecord.availableQuantity,
-      receivedQuantity: invRecord.availableQuantity,
-      lastRequestId: requestId,
-      lastTransferId: transferId,
-      assignedLocation: invRecord.storageBox,
-      rack: invRecord.rack,
-      pin: invRecord.bin,
-      bin: invRecord.bin,
-      locationStatus: 'ASSIGNED',
-      locationAssignedAt: now,
-      locationAssignedBy: processedByUser._id,
-      locationAssignedByName: processedByUser.name,
-      locationHistory: [],
-      receivedDate: invRecord.lastInwardDate || now,
-      lastTransferredBy: processedByUser._id,
-      active: true,
-      createdAt: now,
-      updatedAt: now,
-    };
-    store.teamInventories.push(flaBalance);
+
+  if (srcKey === 'FLA') {
+    if (invRecord.availableQuantity < parsedQty) {
+      const err = new Error(
+        `Insufficient stock in ${srcLabel} for ${invRecord.partNumber}. Available: ${invRecord.availableQuantity}, Requested: ${parsedQty}.`
+      );
+      err.statusCode = 400;
+      err.availableQuantity = invRecord.availableQuantity;
+      throw err;
+    }
+    invRecord.availableQuantity -= parsedQty;
+    invRecord.updatedAt = now;
+    invRecord.updatedBy = processedByUser._id;
+
+    if (!sourceBalance) {
+      sourceBalance = {
+        _id: newObjectId(),
+        inventoryRecord: invRecord._id,
+        owningTeam: 'FLA',
+        availableQuantity: invRecord.availableQuantity,
+        receivedQuantity: invRecord.availableQuantity,
+        lastRequestId: requestId,
+        lastTransferId: transferId,
+        assignedLocation: invRecord.storageBox,
+        rack: invRecord.rack,
+        pin: invRecord.bin,
+        bin: invRecord.bin,
+        locationStatus: 'ASSIGNED',
+        locationAssignedAt: now,
+        locationAssignedBy: processedByUser._id,
+        locationAssignedByName: processedByUser.name,
+        locationHistory: [],
+        receivedDate: invRecord.lastInwardDate || now,
+        lastTransferredBy: processedByUser._id,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.teamInventories.push(sourceBalance);
+    } else {
+      sourceBalance.availableQuantity = invRecord.availableQuantity;
+      sourceBalance.lastTransferId = transferId;
+      sourceBalance.lastTransferredBy = processedByUser._id;
+      sourceBalance.updatedAt = now;
+    }
   } else {
-    flaBalance.availableQuantity = invRecord.availableQuantity;
-    flaBalance.lastTransferId = transferId;
-    flaBalance.lastTransferredBy = processedByUser._id;
-    flaBalance.updatedAt = now;
+    const currentSrcAvail = sourceBalance ? sourceBalance.availableQuantity || 0 : 0;
+    if (!sourceBalance || currentSrcAvail < parsedQty) {
+      const err = new Error(
+        `Insufficient stock in ${srcLabel} for ${invRecord.partNumber}. Available: ${currentSrcAvail}, Requested: ${parsedQty}.`
+      );
+      err.statusCode = 400;
+      err.availableQuantity = currentSrcAvail;
+      throw err;
+    }
+    sourceBalance.availableQuantity = currentSrcAvail - parsedQty;
+    sourceBalance.lastTransferId = transferId;
+    sourceBalance.lastTransferredBy = processedByUser._id;
+    sourceBalance.updatedAt = now;
   }
 
-  // 2. Credit Destination WIP TeamInventory (preserving original part identity & starting Location Pending if new)
   let destBalance = store.teamInventories.find(
-    (b) => String(b.inventoryRecord) === String(invRecord._id) && b.owningTeam === destinationTeam
+    (b) => String(b.inventoryRecord) === String(invRecord._id) && b.owningTeam === dstKey
   );
 
-  const prevTeamStock = destBalance ? destBalance.availableQuantity || 0 : 0;
+  const prevTeamStock = dstKey === 'FLA' ? (invRecord.availableQuantity || 0) : (destBalance ? destBalance.availableQuantity || 0 : 0);
   const totalAfterIssue = prevTeamStock + parsedQty;
 
-  if (!destBalance) {
+  if (dstKey === 'FLA') {
+    invRecord.availableQuantity = totalAfterIssue;
+    invRecord.updatedAt = now;
+    invRecord.updatedBy = processedByUser._id;
+    if (!destBalance) {
+      destBalance = {
+        _id: newObjectId(),
+        inventoryRecord: invRecord._id,
+        owningTeam: 'FLA',
+        availableQuantity: totalAfterIssue,
+        receivedQuantity: totalAfterIssue,
+        lastRequestId: requestId,
+        lastTransferId: transferId,
+        assignedLocation: invRecord.storageBox || 'Location Pending',
+        rack: invRecord.rack || 'Location Pending',
+        pin: invRecord.bin || 'Location Pending',
+        bin: invRecord.bin || 'Location Pending',
+        locationStatus: invRecord.rack ? 'ASSIGNED' : 'LOCATION_PENDING',
+        locationAssignedAt: invRecord.rack ? now : null,
+        locationAssignedBy: invRecord.rack ? processedByUser._id : null,
+        locationAssignedByName: invRecord.rack ? processedByUser.name : '',
+        locationHistory: [],
+        receivedDate: now,
+        lastTransferredBy: processedByUser._id,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.teamInventories.push(destBalance);
+    } else {
+      destBalance.availableQuantity = totalAfterIssue;
+      destBalance.receivedQuantity = (destBalance.receivedQuantity || 0) + parsedQty;
+      destBalance.lastTransferId = transferId;
+      destBalance.lastTransferredBy = processedByUser._id;
+      destBalance.receivedDate = now;
+      destBalance.active = true;
+      destBalance.updatedAt = now;
+    }
+  } else if (!destBalance) {
     destBalance = {
       _id: newObjectId(),
       inventoryRecord: invRecord._id,
-      owningTeam: destinationTeam,
+      owningTeam: dstKey,
       availableQuantity: parsedQty,
       receivedQuantity: parsedQty,
       lastRequestId: requestId,
@@ -392,9 +485,9 @@ const executeDemoTeamTransfer = ({
     destBalance.updatedAt = now;
   }
 
-  const destTeamDisplay = destinationTeam.replace('_', ' ');
+  const destTeamDisplay = dstKey === 'FLA' ? 'FLA Central' : dstKey.replace('_', ' ');
+  const cleanPo = poNumber ? String(poNumber).trim().toUpperCase() : (invRecord.poNumber || '');
 
-  // 3. Create linked OUTWARD + TRANSFER_IN transactions
   const outwardTransaction = {
     _id: newObjectId(),
     transactionId: outwardTxnId,
@@ -409,25 +502,27 @@ const executeDemoTeamTransfer = ({
     trackingId: invRecord.trackingId,
     barcode: invRecord.barcode,
     program: invRecord.program,
-    rack: invRecord.rack,
-    bin: invRecord.bin,
-    storageBox: invRecord.storageBox,
+    poNumber: cleanPo,
+    rack: sourceBalance?.rack || invRecord.rack,
+    bin: sourceBalance?.pin || sourceBalance?.bin || invRecord.bin,
+    storageBox: sourceBalance?.assignedLocation || invRecord.storageBox,
     quantity: parsedQty,
     transactionDate: now,
     recipient: `${destTeamDisplay} Inventory`,
-    referenceNumber: requestId || transferId,
-    purpose: purpose || '',
+    referenceNumber: cleanPo || requestId || transferId,
+    purpose: purpose || remarks || '',
     remarks: remarks || `Issued to ${destTeamDisplay}`,
     processedBy: processedByUser._id,
     processedByName: processedByUser.name,
-    sourceTeam: 'FLA',
-    destinationTeam,
+    sourceTeam: srcKey,
+    destinationTeam: dstKey,
     previousTeamStock: prevTeamStock,
     totalStockAfterIssue: totalAfterIssue,
     destinationBalance: destBalance._id,
     destinationRack: destBalance.rack,
     destinationPin: destBalance.pin,
     destinationLocationStatus: destBalance.locationStatus,
+    ...(cleanIdempotency ? { idempotencyKey: cleanIdempotency } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -446,19 +541,20 @@ const executeDemoTeamTransfer = ({
     trackingId: invRecord.trackingId,
     barcode: invRecord.barcode,
     program: invRecord.program,
+    poNumber: cleanPo,
     rack: destBalance.rack,
     bin: destBalance.pin,
     storageBox: destBalance.assignedLocation,
     quantity: parsedQty,
     transactionDate: now,
     recipient: `${destTeamDisplay} Inventory`,
-    referenceNumber: requestId || transferId,
-    purpose: purpose || '',
-    remarks: remarks || `Received from FLA Central Inventory`,
+    referenceNumber: cleanPo || requestId || transferId,
+    purpose: purpose || remarks || '',
+    remarks: remarks || `Received from ${srcLabel}`,
     processedBy: processedByUser._id,
     processedByName: processedByUser.name,
-    sourceTeam: 'FLA',
-    destinationTeam,
+    sourceTeam: srcKey,
+    destinationTeam: dstKey,
     previousTeamStock: prevTeamStock,
     totalStockAfterIssue: totalAfterIssue,
     destinationBalance: destBalance._id,
@@ -474,6 +570,7 @@ const executeDemoTeamTransfer = ({
   return {
     transferId,
     inventoryRecord: invRecord,
+    sourceBalance,
     destinationBalance: destBalance,
     outwardTransaction,
     transferInTransaction,
@@ -485,12 +582,20 @@ const executeDemoTeamTransfer = ({
 const createDemoTeamNotification = ({
   inventoryRecord,
   actorUser,
+  sourceTeam = 'FLA',
   destinationTeam,
   destinationTeamLabel,
+  quantity,
+  poNumber = '',
+  transferId = '',
+  transactionId = '',
+  transactionDate = null,
+  type = 'FLA_ITEM_ASSIGNED',
+  title = '',
   dedupeKey,
   customMessage,
 }) => {
-  if (!destinationTeam || !WIP_ROLES.includes(destinationTeam)) return null;
+  if (!destinationTeam || !INVENTORY_TEAMS.includes(destinationTeam)) return null;
   const store = ensureDemoInitialized();
 
   if (dedupeKey) {
@@ -498,29 +603,39 @@ const createDemoTeamNotification = ({
     if (existing) return existing;
   }
 
+  const targetLabel = destinationTeamLabel || ROLE_TO_TEAM[destinationTeam] || destinationTeam;
+  const srcKey = sourceTeam || actorUser?.role || 'FLA';
+  const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
   const recipientUser = store.users.find((u) => u.role === destinationTeam && u.active) || null;
-  const itemName = (inventoryRecord.remarks && inventoryRecord.remarks.trim()) || inventoryRecord.partNumber;
+  const itemName = (inventoryRecord?.remarks && inventoryRecord.remarks.trim()) || inventoryRecord?.partNumber || '';
+  const qtyNum = quantity !== undefined ? Number(quantity) : (inventoryRecord?.availableQuantity || 0);
+  const cleanPo = String(poNumber || inventoryRecord?.poNumber || '').trim().toUpperCase();
   const now = new Date();
 
   const notif = {
     _id: newObjectId(),
     recipientTeam: destinationTeam,
-    recipientTeamLabel: destinationTeamLabel,
+    recipientTeamLabel: targetLabel,
     recipientUser: recipientUser?._id || null,
-    type: 'FLA_ITEM_ASSIGNED',
-    title: `New Item for ${destinationTeamLabel}`,
-    message: customMessage || `FLA added a new item for ${destinationTeamLabel}.`,
-    inventoryRecord: inventoryRecord._id,
+    type,
+    title: title || `New Item for ${targetLabel}`,
+    message: customMessage || `${srcLabel} added a new item for ${targetLabel}.`,
+    inventoryRecord: inventoryRecord?._id || null,
     itemName,
-    partNumber: inventoryRecord.partNumber,
-    mpn: inventoryRecord.mpn,
-    trackingId: inventoryRecord.trackingId,
-    barcode: inventoryRecord.barcode || '',
-    program: inventoryRecord.program,
-    quantity: inventoryRecord.availableQuantity || 0,
+    partNumber: inventoryRecord?.partNumber || '',
+    mpn: inventoryRecord?.mpn || '',
+    trackingId: inventoryRecord?.trackingId || '',
+    barcode: inventoryRecord?.barcode || '',
+    program: inventoryRecord?.program || '',
+    poNumber: cleanPo,
+    quantity: qtyNum,
     createdBy: actorUser?._id || null,
-    createdByName: actorUser?.name || 'FLA Demo Receiving Team',
-    createdByTeam: actorUser?.team || actorUser?.role || 'FLA',
+    createdByName: actorUser?.name || srcLabel,
+    createdByTeam: srcKey,
+    createdByTeamLabel: srcLabel,
+    transferId: transferId || '',
+    transactionId: transactionId || '',
+    transactionDate: transactionDate || now,
     read: false,
     readAt: null,
     readBy: null,

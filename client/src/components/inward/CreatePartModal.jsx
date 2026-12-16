@@ -33,6 +33,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     mpn: '',
     trackingId: '',
     destination: '',
+    poNumber: '',
     program: DEFAULT_PROGRAM,
     customProgram: '',
     trackingMode: 'QUANTITY',
@@ -147,6 +148,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
         mpn: formData.mpn.trim().toUpperCase(),
         trackingId: formData.trackingId.trim().toUpperCase(),
         destination: formData.destination,
+        ...(formData.poNumber.trim() ? { poNumber: formData.poNumber.trim().toUpperCase() } : {}),
         program: formData.program || DEFAULT_PROGRAM,
         ...(formData.program === CUSTOM_PROGRAM_OPTION
           ? { customProgram: formData.customProgram.trim() }
@@ -406,6 +408,21 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                   <p className="text-xs text-red-600 mt-1">{errors.minStockThreshold}</p>
                 )}
               </div>
+            </div>
+
+            {/* Optional PO Number */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                PO Number <span className="text-gray-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                name="poNumber"
+                placeholder="e.g. PO-2026-101 (leave blank if unavailable)"
+                value={formData.poNumber}
+                onChange={handleChange}
+                className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+              />
             </div>
 
             {/* Custom Program Name Input (shown only when Program === 'Custom') */}

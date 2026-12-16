@@ -71,7 +71,7 @@ const createDemoTeamRouters = () => {
       locationStatus = 'ALL',
       includeZero = 'false',
       page = 1,
-      limit = 15,
+      limit = 10,
     } = req.query;
 
     // WIP strictly locked to own team (ignore or reject cross-team query parameter)
@@ -109,7 +109,7 @@ const createDemoTeamRouters = () => {
       list = list.filter((b) => {
         const m = masterMap.get(String(b.inventoryRecord));
         if (!m) return false;
-        return [m.partNumber, m.mpn, m.trackingId, m.barcode]
+        return [m.partNumber, m.mpn, m.trackingId, m.barcode, m.poNumber]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle));
       });
@@ -143,6 +143,7 @@ const createDemoTeamRouters = () => {
               trackingId: m.trackingId,
               barcode: m.barcode,
               program: m.program,
+              poNumber: m.poNumber || '',
               trackingMode: m.trackingMode,
               minStockThreshold: m.minStockThreshold,
               rack: m.rack,
@@ -201,21 +202,25 @@ const createDemoTeamRouters = () => {
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((r) =>
-        [r.partNumber, r.mpn, r.trackingId, r.barcode].filter(Boolean).some((f) => String(f).toLowerCase().includes(needle))
+        [r.partNumber, r.mpn, r.trackingId, r.barcode, r.poNumber]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
       );
     }
 
     list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const { slice, pagination } = paginateArray(list, req.query.page || 1, req.query.limit || 10);
     res.json({
       success: true,
       owningTeam: effectiveTeam,
-      items: list.slice(0, 50).map((r) => ({ ...r, createdBy: populateUserStub(store, r.createdBy) })),
+      items: slice.map((r) => ({ ...r, createdBy: populateUserStub(store, r.createdBy) })),
+      pagination,
     });
   });
 
   teamInventoryRouter.get('/consolidated', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
-    const { q = '', program = 'ALL', page = 1, limit = 15 } = req.query;
+    const { q = '', program = 'ALL', page = 1, limit = 10 } = req.query;
 
     let parts = store.inventoryRecords.filter((r) => r.active);
     if (program && program !== 'ALL') parts = parts.filter((r) => r.program === program);
@@ -788,18 +793,37 @@ const createDemoTeamRouters = () => {
     const store = ensureDemoInitialized();
     const role = req.user.role;
     const isWip = WIP_ROLES.includes(role);
-    const { team = 'ALL', partNumber = '', issueId = '', q = '', fromDate = '', toDate = '', page = 1, limit = 20 } = req.query;
+    const { team = 'ALL', sourceTeam = 'ALL', partNumber = '', issueId = '', q = '', fromDate = '', toDate = '', page = 1, limit = 10 } = req.query;
 
     let list = store.transactions.filter(
-      (t) => t.type === TRANSACTION_TYPES.TRANSFER_IN && WIP_ROLES.includes(t.destinationTeam)
+      (t) => t.type === TRANSACTION_TYPES.TRANSFER_IN
     );
 
     if (isWip) {
       list = list.filter((t) => t.destinationTeam === role);
+    } else if (role === 'FLA') {
+      if (team && team !== 'ALL') {
+        const normalizedTeam = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
+        if (INVENTORY_TEAMS.includes(normalizedTeam)) {
+          list = list.filter((t) => t.destinationTeam === normalizedTeam);
+          if (normalizedTeam !== 'FLA') {
+            list = list.filter((t) => t.sourceTeam === 'FLA');
+          }
+        }
+      } else {
+        list = list.filter((t) => t.sourceTeam === 'FLA' || t.destinationTeam === 'FLA');
+      }
     } else if (team && team !== 'ALL') {
       const normalizedTeam = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
-      if (WIP_ROLES.includes(normalizedTeam)) {
+      if (INVENTORY_TEAMS.includes(normalizedTeam)) {
         list = list.filter((t) => t.destinationTeam === normalizedTeam);
+      }
+    }
+
+    if (!isWip && sourceTeam && sourceTeam !== 'ALL') {
+      const srcNorm = TEAM_DISPLAY_TO_KEY[String(sourceTeam).trim()] || String(sourceTeam).trim().toUpperCase();
+      if (INVENTORY_TEAMS.includes(srcNorm)) {
+        list = list.filter((t) => t.sourceTeam === srcNorm);
       }
     }
 
@@ -888,11 +912,12 @@ const createDemoTeamRouters = () => {
   notificationsRouter.get('/', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
     const store = ensureDemoInitialized();
     const role = req.user.role;
+    const isAdmin = role === 'ADMIN';
     const isWip = WIP_ROLES.includes(role);
-    const { team = 'ALL', unreadOnly = 'false', limit = 30 } = req.query;
+    const { team = 'ALL', unreadOnly = 'false', status = 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
     let scoped = [...(store.notifications || [])];
-    if (isWip) {
+    if (isWip || !isAdmin) {
       scoped = scoped.filter((n) => n.recipientTeam === role);
     } else if (team && team !== 'ALL') {
       const norm = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
@@ -902,26 +927,37 @@ const createDemoTeamRouters = () => {
     }
 
     const unreadCount = scoped.filter((n) => !n.read).length;
-    if (unreadOnly === 'true') {
+    if (unreadOnly === 'true' || status === 'UNREAD') {
       scoped = scoped.filter((n) => !n.read);
+    } else if (status === 'READ') {
+      scoped = scoped.filter((n) => n.read);
+    }
+
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      scoped = scoped.filter((n) =>
+        [n.title, n.message, n.itemName, n.partNumber, n.mpn, n.barcode, n.poNumber, n.createdByTeamLabel, n.recipientTeamLabel]
+          .filter(Boolean)
+          .some((f) => String(f).toLowerCase().includes(needle))
+      );
     }
 
     scoped.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
+    const { slice, pagination } = paginateArray(scoped, page, limit);
     res.json({
       success: true,
-      notifications: scoped.slice(0, limitNum),
+      notifications: slice,
       unreadCount,
+      pagination,
     });
   });
 
   notificationsRouter.patch('/read-all', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
     const store = ensureDemoInitialized();
     const role = req.user.role;
-    const isWip = WIP_ROLES.includes(role);
     const now = new Date();
     (store.notifications || []).forEach((n) => {
-      if (!n.read && (!isWip || n.recipientTeam === role)) {
+      if (!n.read && (role === 'ADMIN' || n.recipientTeam === role)) {
         n.read = true;
         n.readAt = now;
         n.readBy = req.user._id;
@@ -937,7 +973,7 @@ const createDemoTeamRouters = () => {
       return res.status(404).json({ success: false, message: 'Notification not found' });
     }
     const role = req.user.role;
-    if (WIP_ROLES.includes(role) && notif.recipientTeam !== role) {
+    if (role !== 'ADMIN' && notif.recipientTeam !== role) {
       return res.status(403).json({
         success: false,
         message: 'Access denied. You cannot access another team notification.',
@@ -949,7 +985,7 @@ const createDemoTeamRouters = () => {
       notif.readBy = req.user._id;
     }
     const unreadCount = (store.notifications || []).filter(
-      (n) => !n.read && (!WIP_ROLES.includes(role) || n.recipientTeam === role)
+      (n) => !n.read && (role === 'ADMIN' || n.recipientTeam === role)
     ).length;
     res.json({ success: true, notification: notif, unreadCount });
   });

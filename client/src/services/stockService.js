@@ -6,6 +6,11 @@ export const stockService = {
     return response.data;
   },
 
+  async getOutwardItems(params = {}) {
+    const response = await api.get('/stock/outward/items', { params });
+    return response.data;
+  },
+
   async issueStock(data) {
     const response = await api.post('/stock/outward', data);
     return response.data;

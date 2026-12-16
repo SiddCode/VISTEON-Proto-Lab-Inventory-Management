@@ -49,6 +49,9 @@ export default function MyInventoryPage() {
   const [activeTab, setActiveTab] = useState('INVENTORY'); // INVENTORY | LOCATIONS | HISTORY
   const [items, setItems] = useState([]);
   const [incomingItems, setIncomingItems] = useState([]);
+  const [incomingPage, setIncomingPage] = useState(1);
+  const [incomingLimit, setIncomingLimit] = useState(10);
+  const [incomingPagination, setIncomingPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
   const [programsList, setProgramsList] = useState(PREDEFINED_PROGRAMS);
   const [summary, setSummary] = useState({ totalUnits: 0, activeSkus: 0, pendingLocations: 0 });
   const [loading, setLoading] = useState(true);
@@ -60,14 +63,16 @@ export default function MyInventoryPage() {
   const [availableRacks, setAvailableRacks] = useState([]);
   const [availablePins, setAvailablePins] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   // History state
   const [transactions, setTransactions] = useState([]);
   const [txnLoading, setTxnLoading] = useState(false);
   const [txnTypeFilter, setTxnTypeFilter] = useState('ALL');
   const [txnPage, setTxnPage] = useState(1);
-  const [txnPagination, setTxnPagination] = useState({ totalPages: 1, totalItems: 0, limit: 20 });
+  const [txnLimit, setTxnLimit] = useState(10);
+  const [txnPagination, setTxnPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   // Barcode modal
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
@@ -87,9 +92,20 @@ export default function MyInventoryPage() {
 
   const fetchIncomingItems = async () => {
     try {
-      const res = await teamInventoryService.getIncomingAssignedItems();
+      const res = await teamInventoryService.getIncomingAssignedItems({
+        page: incomingPage,
+        limit: incomingLimit,
+      });
       if (res?.success) {
         setIncomingItems(res.items || []);
+        setIncomingPagination(
+          res.pagination || {
+            totalPages: 1,
+            totalItems: (res.items || []).length,
+            currentPage: incomingPage,
+            limit: incomingLimit,
+          }
+        );
       }
     } catch {
       // ignore transient error
@@ -105,13 +121,16 @@ export default function MyInventoryPage() {
         }
       })
       .catch(() => {});
-    fetchIncomingItems();
   }, []);
+
+  useEffect(() => {
+    fetchIncomingItems();
+  }, [incomingPage, incomingLimit]);
 
   const fetchMyInventory = async () => {
     setLoading(true);
     try {
-      const params = { page: currentPage, limit: 15 };
+      const params = { page: currentPage, limit: pageLimit };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (programFilter !== 'ALL') params.program = programFilter;
       if (rackFilter !== 'ALL') params.rack = rackFilter;
@@ -124,7 +143,7 @@ export default function MyInventoryPage() {
         setSummary(res.summary || { totalUnits: 0, activeSkus: 0, pendingLocations: 0 });
         setAvailableRacks(res.filters?.availableRacks || []);
         setAvailablePins(res.filters?.availablePins || []);
-        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
       }
     } catch (err) {
       console.error('Failed to load team inventory:', err);
@@ -136,12 +155,12 @@ export default function MyInventoryPage() {
   const fetchMyHistory = async () => {
     setTxnLoading(true);
     try {
-      const params = { page: txnPage, limit: 20, type: txnTypeFilter };
+      const params = { page: txnPage, limit: txnLimit, type: txnTypeFilter };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       const res = await teamInventoryService.getTeamTransfers(params);
       if (res.success) {
         setTransactions(res.transactions || []);
-        setTxnPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 20 });
+        setTxnPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: txnLimit });
       }
     } catch (err) {
       console.error('Failed to load team transfer history:', err);
@@ -156,7 +175,7 @@ export default function MyInventoryPage() {
     } else if (activeTab === 'HISTORY') {
       fetchMyHistory();
     }
-  }, [activeTab, currentPage, programFilter, rackFilter, pinFilter, locationStatusFilter, txnPage, txnTypeFilter]);
+  }, [activeTab, currentPage, pageLimit, programFilter, rackFilter, pinFilter, locationStatusFilter, txnPage, txnLimit, txnTypeFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -267,7 +286,7 @@ export default function MyInventoryPage() {
               <h3 className="text-sm font-black text-[#20252B] flex items-center gap-2">
                 Incoming Items Assigned by FLA (Awaiting Physical Issue)
                 <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#F58220] text-white">
-                  {incomingItems.length}
+                  {incomingPagination.totalItems || incomingItems.length}
                 </span>
               </h3>
               <p className="text-[11px] text-amber-900 mt-0.5">
@@ -321,6 +340,17 @@ export default function MyInventoryPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={incomingPagination.currentPage || incomingPage}
+            totalPages={incomingPagination.totalPages || 1}
+            totalItems={incomingPagination.totalItems || incomingItems.length}
+            limit={incomingPagination.limit || incomingLimit}
+            onPageChange={(p) => setIncomingPage(p)}
+            onLimitChange={(newLimit) => {
+              setIncomingLimit(newLimit);
+              setIncomingPage(1);
+            }}
+          />
         </div>
       )}
 
@@ -600,8 +630,12 @@ export default function MyInventoryPage() {
             currentPage={pagination.currentPage || currentPage}
             totalPages={pagination.totalPages}
             totalItems={pagination.totalItems}
-            limit={pagination.limit}
+            limit={pagination.limit || pageLimit}
             onPageChange={(page) => setCurrentPage(page)}
+            onLimitChange={(newLimit) => {
+              setPageLimit(newLimit);
+              setCurrentPage(1);
+            }}
           />
         </div>
       ) : (
@@ -662,8 +696,12 @@ export default function MyInventoryPage() {
             currentPage={txnPagination.currentPage || txnPage}
             totalPages={txnPagination.totalPages}
             totalItems={txnPagination.totalItems}
-            limit={txnPagination.limit}
+            limit={txnPagination.limit || txnLimit}
             onPageChange={(page) => setTxnPage(page)}
+            onLimitChange={(newLimit) => {
+              setTxnLimit(newLimit);
+              setTxnPage(1);
+            }}
           />
         </div>
       )}

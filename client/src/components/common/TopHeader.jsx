@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Menu,
-  Search,
   Bell,
   LogOut,
   User,
@@ -22,7 +21,6 @@ export default function TopHeader({ onToggleSidebar }) {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifLoading, setNotifLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
   const navigate = useNavigate();
@@ -32,6 +30,7 @@ export default function TopHeader({ onToggleSidebar }) {
     const path = location.pathname;
     if (path.includes('/dashboard')) return 'Dashboard Overview';
     if (path.includes('/availability')) return 'Component Availability Checker';
+    if (path.includes('/notifications')) return 'Notifications Center';
     if (path.includes('/requests')) return 'Request Window';
     if (path.includes('/my-requests')) return 'My Team Requests';
     if (path.includes('/my-inventory')) return 'My Team Inventory';
@@ -49,7 +48,7 @@ export default function TopHeader({ onToggleSidebar }) {
   const fetchNotifications = async () => {
     if (!isAuthenticated) return;
     try {
-      const res = await notificationService.getNotifications({ limit: 25 });
+      const res = await notificationService.getNotifications({ limit: 10, page: 1 });
       if (res?.success) {
         setNotifications(res.notifications || []);
         setUnreadCount(res.unreadCount || 0);
@@ -62,7 +61,12 @@ export default function TopHeader({ onToggleSidebar }) {
   useEffect(() => {
     fetchNotifications();
     const timer = setInterval(fetchNotifications, 25000);
-    return () => clearInterval(timer);
+    const onNotifUpdated = () => fetchNotifications();
+    window.addEventListener('visteon:notifications-updated', onNotifUpdated);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('visteon:notifications-updated', onNotifUpdated);
+    };
   }, [isAuthenticated, location.pathname, user?.role]);
 
   useEffect(() => {
@@ -97,10 +101,11 @@ export default function TopHeader({ onToggleSidebar }) {
             prev.map((n) => (n._id === notif._id ? { ...n, read: true } : n))
           );
           setUnreadCount(res.unreadCount ?? Math.max(0, unreadCount - 1));
+          window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
         }
       }
       setNotifOpen(false);
-      navigate('/inventory');
+      navigate('/notifications');
     } catch {
       // noop
     }
@@ -112,17 +117,11 @@ export default function TopHeader({ onToggleSidebar }) {
       if (res?.success) {
         setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
         setUnreadCount(0);
+        window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
       }
     } catch {
       // noop
     }
-  };
-
-  const handleGlobalSearch = (e) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-    // Route global search to Availability Checker (accessible by all 5 accounts)
-    navigate(`/availability?q=${encodeURIComponent(searchQuery.trim())}`);
   };
 
   return (
@@ -155,20 +154,6 @@ export default function TopHeader({ onToggleSidebar }) {
             VISTEON Proto Lab - Inventory Control
           </p>
         </div>
-      </div>
-
-      {/* Center Global Search */}
-      <div className="flex-1 max-w-xs sm:max-w-md mx-2 sm:mx-6">
-        <form onSubmit={handleGlobalSearch} className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search Part No, MPN, Tracking ID..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-1.5 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white transition-all placeholder:text-gray-400"
-          />
-        </form>
       </div>
 
       {/* Right User & Actions */}
@@ -255,6 +240,19 @@ export default function TopHeader({ onToggleSidebar }) {
                     </button>
                   ))
                 )}
+              </div>
+
+              <div className="px-4 py-2.5 bg-gray-50 border-t border-gray-200 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen(false);
+                    navigate('/notifications');
+                  }}
+                  className="text-xs font-bold text-[#F58220] hover:text-[#DF7215]"
+                >
+                  Open Dedicated Notifications Page →
+                </button>
               </div>
             </div>
           )}

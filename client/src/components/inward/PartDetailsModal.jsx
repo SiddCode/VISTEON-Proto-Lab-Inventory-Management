@@ -49,6 +49,11 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                 <p className="text-xs text-gray-600 font-mono mt-0.5">MPN: {part.mpn}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {part.poNumber && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 font-mono">
+                    PO: {part.poNumber}
+                  </span>
+                )}
                 {part.destinationTeamLabel && (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FFF3E8] text-[#C96311] border border-[#F58220]/30">
                     Destination: {part.destinationTeamLabel}

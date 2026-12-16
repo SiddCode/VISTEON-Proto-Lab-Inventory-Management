@@ -67,7 +67,7 @@ const getInventory = async (req, res, next) => {
       bin,
       storageBox,
       stockStatus,
-      sortBy = 'updatedAt',
+      sortBy = 'createdAt',
       sortOrder = 'desc',
       page = 1,
       limit = 10,
@@ -75,7 +75,7 @@ const getInventory = async (req, res, next) => {
 
     const query = { active: true };
 
-    // Search by Part Number, MPN, Tracking ID, Barcode, Rack, Bin, or Box
+    // Search by Part Number, MPN, Tracking ID, Barcode, PO Number, Rack, Bin, or Box
     if (q && q.trim()) {
       const searchRegex = new RegExp(q.trim(), 'i');
       query.$or = [
@@ -83,6 +83,7 @@ const getInventory = async (req, res, next) => {
         { mpn: searchRegex },
         { trackingId: searchRegex },
         { barcode: searchRegex },
+        { poNumber: searchRegex },
         { rack: searchRegex },
         { bin: searchRegex },
         { storageBox: searchRegex },
@@ -129,12 +130,13 @@ const getInventory = async (req, res, next) => {
       query.availableQuantity = 0;
     }
 
-    const pageNum = parseInt(page, 10) || 1;
-    const limitNum = parseInt(limit, 10) || 10;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const sortOptions = {};
     sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
+    sortOptions._id = sortOrder === 'asc' ? 1 : -1;
 
     const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc] = await Promise.all([
       InventoryRecord.find(query)
@@ -251,6 +253,7 @@ const createPart = async (req, res, next) => {
       customProgram,
       destination,
       destinationTeam: rawDestinationTeam,
+      poNumber,
       quantity,
       availableQuantity,
       minStockThreshold,
@@ -337,6 +340,7 @@ const createPart = async (req, res, next) => {
     const cleanPartNumber = partNumber.trim().toUpperCase();
     const cleanMpn = mpn.trim().toUpperCase();
     const cleanTrackingId = trackingId.trim().toUpperCase();
+    const cleanPoNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
     // Always generate a unique Code 128 barcode safely on the backend (manual entry disallowed)
     const cleanBarcode = await generateGuaranteedUniqueBarcode();
     const parsedQty = Number(initialQty);
@@ -378,6 +382,7 @@ const createPart = async (req, res, next) => {
       program: resolvedProgram.program,
       destinationTeam: destInfo.destinationTeam,
       destinationTeamLabel: destInfo.destinationTeamLabel,
+      poNumber: cleanPoNumber,
       trackingMode: trackingMode || 'QUANTITY',
       availableQuantity: parsedQty,
       minStockThreshold: parsedThreshold,
@@ -434,6 +439,8 @@ const createPart = async (req, res, next) => {
         quantity: parsedQty,
         transactionDate: effectiveDate,
         destinationTeam: 'FLA',
+        poNumber: cleanPoNumber,
+        referenceNumber: cleanPoNumber || '',
         remarks: remarks ? `Initial Registration: ${remarks.trim()}` : 'Initial Part Registration',
         processedBy: req.user?._id,
         processedByName: req.user?.name || 'System Operator',
@@ -477,7 +484,7 @@ const updatePart = async (req, res, next) => {
       });
     }
 
-    const { rack, bin, storageBox, minStockThreshold, remarks, program, customProgram, destination } = req.body;
+    const { rack, bin, storageBox, minStockThreshold, remarks, program, customProgram, destination, poNumber } = req.body;
 
     if (rack) {
       const cleanRack = rack.trim().toUpperCase();
@@ -512,6 +519,9 @@ const updatePart = async (req, res, next) => {
 
     if (remarks !== undefined) {
       item.remarks = remarks.trim();
+    }
+    if (poNumber !== undefined) {
+      item.poNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
     }
     if (program !== undefined) {
       const settingsDoc = await Settings.findOne();

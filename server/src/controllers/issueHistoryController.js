@@ -2,6 +2,7 @@ const StockTransaction = require('../models/StockTransaction');
 const TeamInventory = require('../models/TeamInventory');
 const {
   TRANSACTION_TYPES,
+  INVENTORY_TEAMS,
   WIP_ROLES,
   INVENTORY_TEAM_LABELS,
   TEAM_DISPLAY_TO_KEY,
@@ -77,14 +78,20 @@ const serializeIssueRecord = (txn, fallbackBalanceMap = new Map()) => {
     trackingId: txn.trackingId,
     barcode: txn.barcode || '',
     program: txn.program,
+    poNumber: txn.poNumber || '',
     previouslyExistingStock: prevStock,
     quantityIssued: qtyIssued,
     totalStockAfterIssue: totalAfter,
     currentTeamStock: bal ? bal.availableQuantity : null,
-    from: INVENTORY_TEAM_LABELS.FLA,
+    from: INVENTORY_TEAM_LABELS[txn.sourceTeam] || txn.sourceTeam || INVENTORY_TEAM_LABELS.FLA,
     sourceTeam: txn.sourceTeam || 'FLA',
     issuedTo: txn.destinationTeam,
-    issuedToLabel: txn.destinationTeam ? txn.destinationTeam.replace('_', ' ') : 'WIP TEAM',
+    issuedToLabel:
+      txn.destinationTeam === 'FLA'
+        ? INVENTORY_TEAM_LABELS.FLA
+        : txn.destinationTeam
+          ? txn.destinationTeam.replace('_', ' ')
+          : 'WIP TEAM',
     issuedBy: txn.processedBy?._id || txn.processedBy || null,
     issuedByName: txn.processedByName || txn.processedBy?.name || 'FLA Operator',
     issuedAtUtc,
@@ -111,13 +118,14 @@ const getIssueHistory = async (req, res, next) => {
 
     const {
       team = 'ALL',
+      sourceTeam = 'ALL',
       q = '',
       partNumber = '',
       issueId = '',
       fromDate = '',
       toDate = '',
       page = 1,
-      limit = 20,
+      limit = 10,
     } = req.query;
 
     // Strict RBAC enforcement for WIP teams
@@ -133,22 +141,39 @@ const getIssueHistory = async (req, res, next) => {
 
     const query = {
       type: TRANSACTION_TYPES.TRANSFER_IN,
-      sourceTeam: 'FLA',
     };
 
     if (isWip) {
       query.destinationTeam = role;
+    } else if (role === 'FLA') {
+      if (team && team !== 'ALL') {
+        const targetKey = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
+        if (!INVENTORY_TEAMS.includes(targetKey)) {
+          return res.status(400).json({ success: false, message: `Invalid destination team '${team}'.` });
+        }
+        query.destinationTeam = targetKey;
+        if (targetKey !== 'FLA') {
+          query.sourceTeam = 'FLA';
+        }
+      } else {
+        query.$or = [{ sourceTeam: 'FLA' }, { destinationTeam: 'FLA' }];
+      }
     } else if (team && team !== 'ALL') {
       const targetKey = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
-      if (!WIP_ROLES.includes(targetKey)) {
+      if (!INVENTORY_TEAMS.includes(targetKey)) {
         return res.status(400).json({
           success: false,
-          message: `Invalid WIP destination team '${team}'.`,
+          message: `Invalid destination team '${team}'.`,
         });
       }
       query.destinationTeam = targetKey;
-    } else {
-      query.destinationTeam = { $in: WIP_ROLES };
+    }
+
+    if (!isWip && sourceTeam && sourceTeam !== 'ALL') {
+      const srcKey = TEAM_DISPLAY_TO_KEY[String(sourceTeam).trim()] || String(sourceTeam).trim().toUpperCase();
+      if (INVENTORY_TEAMS.includes(srcKey)) {
+        query.sourceTeam = srcKey;
+      }
     }
 
     if (partNumber && partNumber.trim()) {
@@ -196,7 +221,7 @@ const getIssueHistory = async (req, res, next) => {
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const [txns, totalItems, totalsAgg] = await Promise.all([

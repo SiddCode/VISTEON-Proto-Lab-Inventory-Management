@@ -53,7 +53,8 @@ export default function AvailabilityCheckerPage() {
   const [availableRacks, setAvailableRacks] = useState([]);
   const [availableBins, setAvailableBins] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   // Single Quick Request Modal state
   const [requestModalOpen, setRequestModalOpen] = useState(false);
@@ -83,7 +84,7 @@ export default function AvailabilityCheckerPage() {
     try {
       const params = {
         page: currentPage,
-        limit: 15,
+        limit: pageLimit,
       };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (programFilter !== 'ALL') params.program = programFilter;
@@ -94,7 +95,7 @@ export default function AvailabilityCheckerPage() {
       const res = await availabilityService.checkAvailability(params);
       if (res.success) {
         setItems(res.items || []);
-        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
         if (res.filters?.availablePrograms) setAvailablePrograms(res.filters.availablePrograms);
         if (res.filters?.availableRacks) setAvailableRacks(res.filters.availableRacks);
         if (res.filters?.availableBins) setAvailableBins(res.filters.availableBins);
@@ -108,7 +109,7 @@ export default function AvailabilityCheckerPage() {
 
   useEffect(() => {
     fetchAvailability();
-  }, [currentPage, programFilter, rackFilter, binFilter, availabilityFilter]);
+  }, [currentPage, pageLimit, programFilter, rackFilter, binFilter, availabilityFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -763,8 +764,12 @@ export default function AvailabilityCheckerPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
 

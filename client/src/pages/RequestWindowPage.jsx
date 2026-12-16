@@ -43,7 +43,8 @@ export default function RequestWindowPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusCounts, setStatusCounts] = useState({});
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   // Modals
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
@@ -66,7 +67,7 @@ export default function RequestWindowPage() {
     try {
       const params = {
         page: currentPage,
-        limit: 15,
+        limit: pageLimit,
         status: statusFilter,
       };
       if (isFlaOrAdmin && teamFilter !== 'ALL') {
@@ -79,7 +80,7 @@ export default function RequestWindowPage() {
       if (res.success) {
         setRequests(res.requests || []);
         setStatusCounts(res.statusCounts || {});
-        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
       }
     } catch (err) {
       console.error('Failed to load requests:', err);
@@ -90,7 +91,7 @@ export default function RequestWindowPage() {
 
   useEffect(() => {
     fetchRequests();
-  }, [currentPage, statusFilter, teamFilter]);
+  }, [currentPage, pageLimit, statusFilter, teamFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -498,8 +499,12 @@ export default function RequestWindowPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
 

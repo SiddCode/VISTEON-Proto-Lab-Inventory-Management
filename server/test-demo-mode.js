@@ -480,14 +480,15 @@ const runSuite = async () => {
     await sampleWb.xlsx.load(sampleBuf);
     const sampleHeaders = sampleWb.worksheets[0].getRow(1).values;
     assert(sampleHeaders.includes('Destination'), 'Bulk sample workbook must include Destination column');
+    assert(sampleHeaders.includes('PO Number'), 'Bulk sample workbook must include PO Number column');
 
-    // Build mixed-destination workbook (with one invalid destination to verify preview catch + correction)
+    // Build mixed-destination workbook (with optional PO Number + one invalid destination)
     const mixWb = new ExcelJS.Workbook();
     const mixSheet = mixWb.addWorksheet('Mixed');
-    mixSheet.addRow(['Part Number', 'MPN', 'Tracking ID', 'Program', 'Destination', 'Tracking Mode', 'Quantity', 'Minimum Stock Threshold', 'Rack', 'Bin', 'Remarks']);
-    mixSheet.addRow(['BULK-MIX-1', 'MPN-BM-1', 'TRK-BM-1', 'Skoda', 'WIP PROTO', 'QUANTITY', 20, 5, 'Rack A', 'BIN-01', 'Proto bulk item']);
-    mixSheet.addRow(['BULK-MIX-2', 'MPN-BM-2', 'TRK-BM-2', '', 'WIP VIPRA', 'QUANTITY', 15, 5, 'Rack B', 'BIN-02', 'Default Not Assigned program']);
-    mixSheet.addRow(['BULK-MIX-3', 'MPN-BM-3', 'TRK-BM-3', 'Honda', 'BAD_DEST', 'QUANTITY', 10, 2, 'Rack C', 'BIN-03', 'Warranty corrected item']);
+    mixSheet.addRow(['Part Number', 'MPN', 'Tracking ID', 'Program', 'Destination', 'PO Number', 'Tracking Mode', 'Quantity', 'Minimum Stock Threshold', 'Rack', 'Bin', 'Remarks']);
+    mixSheet.addRow(['BULK-MIX-1', 'MPN-BM-1', 'TRK-BM-1', 'Skoda', 'WIP PROTO', 'PO-BULK-01', 'QUANTITY', 20, 5, 'Rack A', 'BIN-01', 'Proto bulk item']);
+    mixSheet.addRow(['BULK-MIX-2', 'MPN-BM-2', 'TRK-BM-2', '', 'WIP VIPRA', '', 'QUANTITY', 15, 5, 'Rack B', 'BIN-02', 'Default Not Assigned program']);
+    mixSheet.addRow(['BULK-MIX-3', 'MPN-BM-3', 'TRK-BM-3', 'Honda', 'BAD_DEST', 'PO-BULK-03', 'QUANTITY', 10, 2, 'Rack C', 'BIN-03', 'Warranty corrected item']);
     const mixBuf = await mixWb.xlsx.writeBuffer();
 
     const fd = new FormData();
@@ -508,22 +509,140 @@ const runSuite = async () => {
     assert(confirmRes.status === 200 && confirmRes.data.summary.imported === 3, `Mixed bulk confirm failed: ${JSON.stringify(confirmRes.data)}`);
 
     // Re-importing same rows with SKIP_DUPLICATES skips all 3 & creates ZERO duplicate notifications
-    const notifCountBeforeDup = (await apiCall('GET', '/api/notifications', null, tokens.ADMIN)).data.notifications.length;
+    const notifCountBeforeDup = (await apiCall('GET', '/api/notifications?limit=100', null, tokens.ADMIN)).data.pagination.totalItems;
     const dupConfirmRes = await apiCall('POST', '/api/inventory/import/confirm', { rows: previewRes.data.allRows, mode: 'SKIP_DUPLICATES' }, tokens.FLA);
     assert(dupConfirmRes.status === 200 && dupConfirmRes.data.summary.skipped === 3 && dupConfirmRes.data.summary.imported === 0, 'Duplicate bulk import must skip all 3');
-    const notifCountAfterDup = (await apiCall('GET', '/api/notifications', null, tokens.ADMIN)).data.notifications.length;
+    const notifCountAfterDup = (await apiCall('GET', '/api/notifications?limit=100', null, tokens.ADMIN)).data.pagination.totalItems;
     assert(notifCountAfterDup === notifCountBeforeDup, 'Duplicate import must never create duplicate notifications');
 
     // Verify all 3 WIP teams received their specific mixed-import notifications
-    const protoAfterMix = await apiCall('GET', '/api/notifications', null, tokens.WIP_PROTO);
-    const vipraAfterMix = await apiCall('GET', '/api/notifications', null, tokens.WIP_VIPRA);
-    const warAfterMix = await apiCall('GET', '/api/notifications', null, tokens.WIP_WARRANTY);
-    assert(protoAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-1'), 'PROTO missed mixed bulk notification');
+    const protoAfterMix = await apiCall('GET', '/api/notifications?limit=100', null, tokens.WIP_PROTO);
+    const vipraAfterMix = await apiCall('GET', '/api/notifications?limit=100', null, tokens.WIP_VIPRA);
+    const warAfterMix = await apiCall('GET', '/api/notifications?limit=100', null, tokens.WIP_WARRANTY);
+    assert(protoAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-1' && n.poNumber === 'PO-BULK-01'), 'PROTO missed mixed bulk notification/PO');
     assert(vipraAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-2'), 'VIPRA missed mixed bulk notification');
-    assert(warAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-3'), 'WARRANTY missed mixed bulk notification');
+    assert(warAfterMix.data.notifications.some((n) => n.partNumber === 'BULK-MIX-3' && n.poNumber === 'PO-BULK-03'), 'WARRANTY missed mixed bulk notification/PO');
     console.log('[PASS] 11. Destination dropdown, default/custom programs, mixed bulk import, incoming items, and isolated notifications verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (11/11 Groups, All 5 Roles).');
+    // 12. 4-Team Outward Transfers, Threshold Warnings, PO Number, Idempotency & Newest-First Sorting
+    const poPartRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-4TEAM-PO',
+        mpn: 'MPN-4T-01',
+        trackingId: 'TRK-4T-999',
+        destination: 'WIP PROTO',
+        poNumber: 'PO-2026-999',
+        quantity: 100,
+        minStockThreshold: 25,
+        rack: 'Rack A',
+        bin: 'BIN-10',
+        remarks: '4-Team Outward Master',
+      },
+      tokens.FLA
+    );
+    assert(poPartRes.status === 201 && poPartRes.data.item.poNumber === 'PO-2026-999', 'Optional PO Number failed to save');
+    const part4Id = poPartRes.data.item._id;
+
+    // Verify newest-first FLA Inventory sorting & pagination
+    const flaListPage1 = await apiCall('GET', '/api/inventory?limit=10&page=1', null, tokens.FLA);
+    assert(flaListPage1.status === 200 && flaListPage1.data.items[0].trackingId === 'TRK-4T-999', `Newest part must be first in FLA inventory, got ${flaListPage1.data.items[0]?.trackingId}`);
+    assert(flaListPage1.data.pagination && flaListPage1.data.pagination.limit === 10, 'Default pagination metadata missing');
+
+    // Outward 1: FLA -> WIP PROTO (with threshold warning trigger: 100 - 80 = 20 <= 25)
+    const idempKey = 'idemp-fla-proto-test-001';
+    const flaOutRes = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      {
+        inventoryRecordId: part4Id,
+        quantity: 80,
+        destination: 'WIP_PROTO',
+        poNumber: 'PO-2026-999',
+        remarks: 'Direct outward to Proto',
+        idempotencyKey: idempKey,
+      },
+      tokens.FLA
+    );
+    assert(flaOutRes.status === 200 && flaOutRes.data.remainingSourceQuantity === 20, `FLA->PROTO outward failed: ${JSON.stringify(flaOutRes.data)}`);
+    assert(
+      flaOutRes.data.thresholdWarning && flaOutRes.data.thresholdWarning.includes('20') && flaOutRes.data.thresholdWarning.includes('25'),
+      `Expected threshold warning for remaining 20 <= 25, got: ${flaOutRes.data.thresholdWarning}`
+    );
+    assert(flaOutRes.data.destinationBalance?.rack === 'Location Pending', 'Receiving WIP team location must start as Location Pending');
+
+    // Duplicate retry with same idempotencyKey must NOT deduct again
+    const dupOutRes = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      {
+        inventoryRecordId: part4Id,
+        quantity: 80,
+        destination: 'WIP_PROTO',
+        idempotencyKey: idempKey,
+      },
+      tokens.FLA
+    );
+    assert(dupOutRes.status === 200 && dupOutRes.data.alreadyProcessed === true, 'Duplicate outward idempotency must block repeat deduction');
+    const flaAvailCheck = await apiCall('GET', `/api/stock/outward/items?q=TRK-4T-999`, null, tokens.FLA);
+    assert(flaAvailCheck.data.items[0].availableQuantity === 20, 'FLA balance changed on duplicate retry!');
+
+    // Block same-team destination, insufficient stock, and WIP sourceTeam spoofing
+    const sameTeamRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 5, destination: 'FLA' }, tokens.FLA);
+    assert(sameTeamRes.status === 400, `Expected 400 on same-team destination, got ${sameTeamRes.status}`);
+    const overQtyRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 999, destination: 'WIP_VIPRA' }, tokens.WIP_PROTO);
+    assert(overQtyRes.status === 400, `Expected 400 on insufficient stock, got ${overQtyRes.status}`);
+    const spoofSrcRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 5, sourceTeam: 'FLA', destination: 'WIP_VIPRA' }, tokens.WIP_PROTO);
+    assert(spoofSrcRes.status === 403, `Expected 403 when WIP spoofs sourceTeam FLA, got ${spoofSrcRes.status}`);
+
+    // Outward 2: WIP PROTO (has 80) -> WIP VIPRA (issues 30 -> PROTO=50, VIPRA=30)
+    const protoToVipra = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 30, destination: 'WIP_VIPRA', remarks: 'Proto forwarding to Vipra' },
+      tokens.WIP_PROTO
+    );
+    assert(protoToVipra.status === 200 && protoToVipra.data.remainingSourceQuantity === 50, 'WIP_PROTO->WIP_VIPRA outward failed');
+
+    // Outward 3: WIP VIPRA (has 30) -> WIP WARRANTY (issues 15 -> VIPRA=15, WARRANTY=15)
+    const vipraToWar = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 15, destination: 'WIP_WARRANTY', remarks: 'Vipra forwarding to Warranty' },
+      tokens.WIP_VIPRA
+    );
+    assert(vipraToWar.status === 200 && vipraToWar.data.remainingSourceQuantity === 15, 'WIP_VIPRA->WIP_WARRANTY outward failed');
+
+    // Outward 4: WIP WARRANTY (has 15) -> FLA (issues 10 back -> WARRANTY=5, FLA=20+10=30)
+    const warToFla = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 10, destination: 'FLA', remarks: 'Warranty return transfer to FLA' },
+      tokens.WIP_WARRANTY
+    );
+    assert(warToFla.status === 200 && warToFla.data.remainingSourceQuantity === 5, 'WIP_WARRANTY->FLA outward failed');
+
+    // Verify FLA received notification for WIP_WARRANTY -> FLA outward (and WIP teams only see own notifications)
+    const flaNotifs = await apiCall('GET', '/api/notifications?limit=100', null, tokens.FLA);
+    assert(
+      flaNotifs.data.notifications.some((n) => n.recipientTeam === 'FLA' && n.partNumber === 'PART-4TEAM-PO' && n.createdByTeam === 'WIP_WARRANTY'),
+      'FLA must receive notification for WIP_WARRANTY -> FLA outward'
+    );
+    const vipraOutItems = await apiCall('GET', '/api/stock/outward/items?q=TRK-4T-999', null, tokens.WIP_VIPRA);
+    assert(vipraOutItems.data.items[0]?.availableQuantity === 15, `Expected WIP_VIPRA stock 15, got ${vipraOutItems.data.items[0]?.availableQuantity}`);
+    const warOutItems = await apiCall('GET', '/api/stock/outward/items?q=TRK-4T-999', null, tokens.WIP_WARRANTY);
+    assert(warOutItems.data.items[0]?.availableQuantity === 5, `Expected WIP_WARRANTY stock 5, got ${warOutItems.data.items[0]?.availableQuantity}`);
+
+    // Verify pagination across Incoming & IssueHistory & Notifications
+    const incomingPaged = await apiCall('GET', '/api/team-inventory/incoming?page=1&limit=10', null, tokens.WIP_PROTO);
+    assert(incomingPaged.status === 200 && incomingPaged.data.pagination?.limit === 10, 'Incoming items endpoint must return pagination');
+    const historyCheck = await apiCall('GET', '/api/issue-history?q=TRK-4T-999&limit=10', null, tokens.ADMIN);
+    assert(historyCheck.status === 200 && historyCheck.data.issues.length === 4, `Expected all 4 transfer issue records across teams, got ${historyCheck.data.issues.length}`);
+
+    console.log('[PASS] 12. 4-team Outward transfers, threshold warnings, optional PO, idempotency, newest-first sorting & notifications verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (12/12 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

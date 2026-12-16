@@ -50,8 +50,9 @@ export default function InwardPage() {
   const [availableRacks, setAvailableRacks] = useState([]);
   const [availableBins, setAvailableBins] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageLimit, setPageLimit] = useState(10);
   const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
-  const [sortBy, setSortBy] = useState('updatedAt');
+  const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState('desc');
 
   useEffect(() => {
@@ -86,7 +87,7 @@ export default function InwardPage() {
     try {
       const params = {
         page: currentPage,
-        limit: 10,
+        limit: pageLimit,
         sortBy,
         sortOrder,
       };
@@ -114,7 +115,7 @@ export default function InwardPage() {
 
   useEffect(() => {
     fetchInventory();
-  }, [currentPage, programFilter, rackFilter, binFilter, stockStatusFilter, sortBy, sortOrder]);
+  }, [currentPage, pageLimit, programFilter, rackFilter, binFilter, stockStatusFilter, sortBy, sortOrder]);
 
   // Debounced search
   useEffect(() => {
@@ -493,17 +494,22 @@ export default function InwardPage() {
                         />
                       </td>
 
-                      {/* Part Number */}
+                      {/* Part Number & Optional PO Number */}
                       <td className="py-3 px-3 font-bold text-[#20252B]">
                         <button
                           onClick={() => {
                             setDetailsPartId(part._id);
                             setDetailsModalOpen(true);
                           }}
-                          className="hover:text-[#F58220] transition-colors text-left"
+                          className="hover:text-[#F58220] transition-colors text-left block"
                         >
                           {part.partNumber}
                         </button>
+                        {part.poNumber && (
+                          <span className="inline-block mt-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            PO: {part.poNumber}
+                          </span>
+                        )}
                       </td>
 
                       {/* MPN */}
@@ -652,8 +658,12 @@ export default function InwardPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
 

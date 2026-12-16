@@ -68,7 +68,8 @@ export default function InventoryCatalogPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [programFilter, setProgramFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 15 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [detailsPartId, setDetailsPartId] = useState(null);
@@ -85,7 +86,7 @@ export default function InventoryCatalogPage() {
     }
     setLoading(true);
     try {
-      const params = { page: currentPage, limit: 15 };
+      const params = { page: currentPage, limit: pageLimit };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (programFilter !== 'ALL') params.program = programFilter;
 
@@ -95,13 +96,13 @@ export default function InventoryCatalogPage() {
           setConsolidatedItems(res.items || []);
           setTeamTotals(res.teamTotals || null);
           setConsolidatedTotalUnits(res.consolidatedTotalUnits || 0);
-          setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+          setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
         }
       } else if (viewMode === 'TRANSFERS') {
         const res = await teamInventoryService.getTeamTransfers(params);
         if (res.success) {
           setTransfers(res.transactions || []);
-          setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 20 });
+          setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
         }
       } else {
         const res = await teamInventoryService.getTeamInventory({
@@ -113,7 +114,7 @@ export default function InventoryCatalogPage() {
           setTeamItems(res.items || []);
           if (res.teamTotals) setTeamTotals(res.teamTotals);
           if (res.consolidatedTotalUnits !== undefined) setConsolidatedTotalUnits(res.consolidatedTotalUnits);
-          setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 15 });
+          setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
         }
       }
     } catch (err) {
@@ -125,7 +126,7 @@ export default function InventoryCatalogPage() {
 
   useEffect(() => {
     fetchData();
-  }, [viewMode, currentPage, programFilter]);
+  }, [viewMode, currentPage, pageLimit, programFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -262,6 +263,7 @@ export default function InventoryCatalogPage() {
                 className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg"
               >
                 <option value="ALL">All Programs</option>
+                <option value="Not Assigned">Not Assigned</option>
                 {PREDEFINED_PROGRAMS.map((p) => (
                   <option key={p} value={p}>{p}</option>
                 ))}
@@ -507,8 +509,12 @@ export default function InventoryCatalogPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
       )}

@@ -67,7 +67,7 @@ const getTeamInventory = async (req, res, next) => {
       locationStatus = 'ALL',
       includeZero = 'false',
       page = 1,
-      limit = 15,
+      limit = 10,
     } = req.query;
 
     // Security enforcement: WIP teams can NEVER query another team's inventory
@@ -113,6 +113,7 @@ const getTeamInventory = async (req, res, next) => {
           { mpn: searchRegex },
           { trackingId: searchRegex },
           { barcode: searchRegex },
+          { poNumber: searchRegex },
         ];
       }
       const matchingMasterIds = await InventoryRecord.find(masterQuery, '_id').lean();
@@ -120,7 +121,7 @@ const getTeamInventory = async (req, res, next) => {
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const baseTeamFilter = {
@@ -136,7 +137,7 @@ const getTeamInventory = async (req, res, next) => {
         .limit(limitNum)
         .populate(
           'inventoryRecord',
-          'partNumber mpn trackingId barcode program trackingMode minStockThreshold rack bin storageBox'
+          'partNumber mpn trackingId barcode program poNumber trackingMode minStockThreshold rack bin storageBox'
         )
         .populate('lastTransferredBy', 'name team')
         .populate('locationAssignedBy', 'name team')
@@ -211,7 +212,7 @@ const getTeamInventory = async (req, res, next) => {
 // @access  Private (ADMIN, FLA)
 const getConsolidatedInventory = async (req, res, next) => {
   try {
-    const { q = '', program = 'ALL', page = 1, limit = 15 } = req.query;
+    const { q = '', program = 'ALL', page = 1, limit = 10 } = req.query;
 
     const masterQuery = { active: true };
     if (program && program !== 'ALL') {
@@ -228,7 +229,7 @@ const getConsolidatedInventory = async (req, res, next) => {
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const [records, totalItems, { totals, consolidatedTotalUnits }] = await Promise.all([
@@ -301,7 +302,7 @@ const getIncomingAssignedItems = async (req, res, next) => {
   try {
     const role = req.user.role;
     const isWip = WIP_ROLES.includes(role);
-    const { team = isWip ? role : 'ALL', q = '' } = req.query;
+    const { team = isWip ? role : 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
     const effectiveTeam = isWip ? role : team;
     const query = { active: true, availableQuantity: { $gt: 0 } };
@@ -321,19 +322,34 @@ const getIncomingAssignedItems = async (req, res, next) => {
         { mpn: searchRegex },
         { trackingId: searchRegex },
         { barcode: searchRegex },
+        { poNumber: searchRegex },
       ];
     }
 
-    const items = await InventoryRecord.find(query)
-      .sort({ createdAt: -1 })
-      .limit(50)
-      .populate('createdBy', 'name role team')
-      .lean();
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [items, totalItems] = await Promise.all([
+      InventoryRecord.find(query)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .populate('createdBy', 'name role team')
+        .lean(),
+      InventoryRecord.countDocuments(query),
+    ]);
 
     res.json({
       success: true,
       owningTeam: effectiveTeam,
       items,
+      pagination: {
+        totalItems,
+        totalPages: Math.ceil(totalItems / limitNum) || 1,
+        currentPage: pageNum,
+        limit: limitNum,
+      },
     });
   } catch (err) {
     next(err);
@@ -347,7 +363,7 @@ const getTeamTransfers = async (req, res, next) => {
   try {
     const role = req.user.role;
     const isWip = WIP_ROLES.includes(role);
-    const { type = 'ALL', team = 'ALL', q = '', page = 1, limit = 20 } = req.query;
+    const { type = 'ALL', team = 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
     const query = {};
 
@@ -406,7 +422,7 @@ const getTeamTransfers = async (req, res, next) => {
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const [transactions, totalItems] = await Promise.all([

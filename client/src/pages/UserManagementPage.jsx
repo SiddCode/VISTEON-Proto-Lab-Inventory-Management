@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { userService } from '../services/userService';
 import { useNotification } from '../context/NotificationContext';
 import { TeamBadge } from '../components/common/Badge';
+import Pagination from '../components/common/Pagination';
 import Modal from '../components/common/Modal';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import { Users, ShieldCheck, KeyRound, Edit, Lock, CheckCircle2, XCircle } from 'lucide-react';
@@ -11,6 +12,8 @@ export default function UserManagementPage() {
 
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageLimit, setPageLimit] = useState(10);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
 
@@ -138,7 +141,9 @@ export default function UserManagementPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {users.map((u) => (
+              {users
+                .slice((currentPage - 1) * pageLimit, currentPage * pageLimit)
+                .map((u) => (
                 <tr key={u._id} className="hover:bg-gray-50/70">
                   <td className="py-3 px-4">
                     <TeamBadge team={u.team} />
@@ -186,6 +191,17 @@ export default function UserManagementPage() {
             </tbody>
           </table>
         </div>
+        <Pagination
+          currentPage={currentPage}
+          totalPages={Math.ceil(users.length / pageLimit) || 1}
+          totalItems={users.length}
+          limit={pageLimit}
+          onPageChange={(p) => setCurrentPage(p)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
+        />
       </div>
 
       {/* Edit Fixed User Modal */}

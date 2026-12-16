@@ -1,97 +1,168 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../common/Modal';
 import { stockService } from '../../services/stockService';
+import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
-import { ProgramBadge } from '../common/Badge';
-import { ArrowUpFromLine, Package, MapPin, AlertTriangle, CheckCircle2, Barcode, ShieldAlert } from 'lucide-react';
+import { ProgramBadge, TeamBadge } from '../common/Badge';
+import {
+  ArrowUpFromLine,
+  Package,
+  MapPin,
+  AlertTriangle,
+  CheckCircle2,
+  Barcode,
+  ShieldAlert,
+} from 'lucide-react';
 
-export default function OutwardModal({ isOpen, onClose, part, onSuccess }) {
+const TEAM_DESTINATION_OPTIONS = {
+  FLA: [
+    { value: 'WIP_PROTO', label: 'WIP PROTO' },
+    { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
+    { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
+  ],
+  WIP_PROTO: [
+    { value: 'FLA', label: 'FLA' },
+    { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
+    { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
+  ],
+  WIP_VIPRA: [
+    { value: 'FLA', label: 'FLA' },
+    { value: 'WIP_PROTO', label: 'WIP PROTO' },
+    { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
+  ],
+  WIP_WARRANTY: [
+    { value: 'FLA', label: 'FLA' },
+    { value: 'WIP_PROTO', label: 'WIP PROTO' },
+    { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
+  ],
+};
+
+const createIdempotencyKey = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `out-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride = '', onSuccess }) {
+  const { user } = useAuth();
   const { notifySuccess, notifyError } = useNotification();
   const getTodayDate = () => new Date().toISOString().split('T')[0];
 
+  const effectiveSourceTeam =
+    user?.role === 'ADMIN'
+      ? (sourceTeamOverride || part?.owningTeam || 'FLA')
+      : (user?.role || 'FLA');
+
+  const destinationOptions = useMemo(
+    () => TEAM_DESTINATION_OPTIONS[effectiveSourceTeam] || TEAM_DESTINATION_OPTIONS.FLA,
+    [effectiveSourceTeam]
+  );
+
   const [quantity, setQuantity] = useState('');
-  const [recipient, setRecipient] = useState('');
-  const [referenceNumber, setReferenceNumber] = useState('');
+  const [destination, setDestination] = useState('');
+  const [poNumber, setPoNumber] = useState('');
   const [remarks, setRemarks] = useState('');
   const [outwardDate, setOutwardDate] = useState(getTodayDate());
+  const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [showConfirmStep, setShowConfirmStep] = useState(false);
 
-  React.useEffect(() => {
-    if (part) {
+  useEffect(() => {
+    if (part && isOpen) {
       setQuantity('');
-      setRecipient('');
-      setReferenceNumber('');
+      setDestination('');
+      setPoNumber(part.poNumber || '');
       setRemarks('');
+      setOutwardDate(getTodayDate());
+      setIdempotencyKey(createIdempotencyKey());
       setError('');
-      setShowConfirmStep(false);
     }
-  }, [part]);
+  }, [part, isOpen, effectiveSourceTeam]);
 
   if (!part) return null;
 
-  const availableStock = part.availableQuantity || 0;
+  const availableStock = part.availableQuantity ?? 0;
+  const minThreshold = part.minStockThreshold ?? 10;
   const parsedQty = Number(quantity);
+  const isQtyPositiveInt =
+    quantity !== '' && Number.isFinite(parsedQty) && parsedQty > 0 && Number.isInteger(parsedQty);
+  const hasInsufficientStock = quantity !== '' && parsedQty > availableStock;
+  const remainingAfterDispatch = availableStock - (parsedQty > 0 ? parsedQty : 0);
+  const showsThresholdWarning =
+    isQtyPositiveInt && !hasInsufficientStock && remainingAfterDispatch <= minThreshold;
 
-  const handleValidateAndProceed = (e) => {
+  const selectedDestLabel =
+    destinationOptions.find((d) => d.value === destination)?.label || '';
+
+  const locationDisplay =
+    part.rack && part.pin
+      ? `${part.rack} / ${part.pin}`
+      : part.rack || part.bin
+        ? `${part.rack || '—'} / ${part.bin || '—'}`
+        : part.storageBox || 'Location Pending';
+
+  const handleConfirmDispatch = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
 
-    if (!quantity || isNaN(parsedQty) || parsedQty <= 0) {
-      setError('Outward quantity must be a positive number greater than 0');
+    if (!isQtyPositiveInt) {
+      setError('Outward quantity must be a positive whole number greater than 0.');
       return;
     }
 
     if (parsedQty > availableStock) {
-      setError(`Insufficient stock! Cannot issue ${parsedQty} units. Maximum available is ${availableStock} units.`);
+      setError(`Insufficient stock! Available: ${availableStock} units, Requested: ${parsedQty} units.`);
       return;
     }
 
-    setShowConfirmStep(true);
-  };
+    if (!destination) {
+      setError('Please select a destination team.');
+      return;
+    }
 
-  const handleConfirmDispatch = async () => {
     setSubmitting(true);
-    setError('');
-
     try {
       const payload = {
         inventoryRecordId: part._id,
         trackingId: part.trackingId,
         quantity: parsedQty,
-        recipient: recipient.trim() || 'Assembly Line / General Dispatch',
-        referenceNumber: referenceNumber.trim(),
+        destination,
+        ...(user?.role === 'ADMIN' ? { sourceTeam: effectiveSourceTeam } : {}),
+        ...(poNumber.trim() ? { poNumber: poNumber.trim().toUpperCase() } : {}),
         remarks: remarks.trim(),
         outwardDate,
+        idempotencyKey,
       };
 
       const res = await stockService.issueStock(payload);
       if (res.success) {
         notifySuccess(
-          `Dispatched ${parsedQty} units of ${part.partNumber}. Remaining stock: ${res.item?.availableQuantity} units.`
+          res.message ||
+            `Issued ${parsedQty} units of ${part.partNumber} to ${selectedDestLabel}. Remaining: ${res.remainingSourceQuantity} units.`
         );
-        onSuccess?.(res.item);
+        window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
+        onSuccess?.(res);
         onClose();
       }
     } catch (err) {
-      const msg = err.response?.data?.message || 'Failed to dispatch component. Insufficient stock or server error.';
+      const msg = err.response?.data?.message || 'Failed to complete outward transfer.';
       setError(msg);
       notifyError(msg);
-      setShowConfirmStep(false);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const remainingAfterDispatch = availableStock - (parsedQty > 0 ? parsedQty : 0);
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Issue / Dispatch Component (Outward)" maxWidth="max-w-xl">
-      {/* Component Specification Snapshot */}
+    <Modal isOpen={isOpen} onClose={onClose} title="Issue / Transfer Component (Outward)" maxWidth="max-w-xl">
+      {/* Issuing Team & Component Snapshot */}
       <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 mb-5">
-        <div className="flex items-start justify-between mb-2">
+        <div className="flex items-start justify-between gap-2 mb-2">
           <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">From:</span>
+              <TeamBadge team={effectiveSourceTeam} />
+            </div>
             <h4 className="text-base font-bold text-[#20252B]">{part.partNumber}</h4>
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 font-mono mt-0.5">
               <span>MPN: {part.mpn}</span>
@@ -121,28 +192,26 @@ export default function OutwardModal({ isOpen, onClose, part, onSuccess }) {
           <div className="flex items-center gap-2">
             <MapPin className="w-4 h-4 text-[#F58220]" />
             <div>
-              <span className="text-gray-500 block text-[10px] uppercase font-semibold">Location</span>
-              <span className="font-bold text-gray-800">
-                {part.rack || part.bin ? `${part.rack || '—'} / ${part.bin || '—'}` : part.storageBox || '—'}
-              </span>
+              <span className="text-gray-500 block text-[10px] uppercase font-semibold">Source Location</span>
+              <span className="font-bold text-gray-800">{locationDisplay}</span>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-500" />
             <div>
               <span className="text-gray-500 block text-[10px] uppercase font-semibold">Min Threshold</span>
-              <span className="font-bold text-gray-800">{part.minStockThreshold ?? 10} units</span>
+              <span className="font-bold text-gray-800">{minThreshold} units</span>
             </div>
           </div>
         </div>
       </div>
 
-      {!showConfirmStep ? (
-        <form onSubmit={handleValidateAndProceed} className="space-y-4">
+      <form onSubmit={handleConfirmDispatch} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {/* Outward Quantity */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Outward Quantity to Issue <span className="text-red-500">*</span>
+              Outward Quantity <span className="text-red-500">*</span>
             </label>
             <div className="relative">
               <input
@@ -158,182 +227,152 @@ export default function OutwardModal({ isOpen, onClose, part, onSuccess }) {
                   setError('');
                 }}
                 className={`w-full px-3 py-2 text-base font-semibold rounded-lg border ${
-                  error ? 'border-red-500 bg-red-50/20' : 'border-gray-300'
+                  hasInsufficientStock || error ? 'border-red-500 bg-red-50/20' : 'border-gray-300'
                 } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">
                 UNITS
               </span>
             </div>
-
-            {error && (
-              <p className="text-xs text-red-600 mt-1 font-semibold flex items-center gap-1">
-                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-                {error}
-              </p>
-            )}
-
-            {parsedQty > 0 && parsedQty <= availableStock && (
-              <p className="text-xs text-gray-600 mt-1 font-medium">
-                Remaining inventory after issue: <span className="font-bold text-gray-900">{remainingAfterDispatch} units</span>
-              </p>
-            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Destination / Recipient */}
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                Destination / Recipient Line
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Assembly Line 3, QA Bench, Client Dispatch"
-                value={recipient}
-                onChange={(e) => setRecipient(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-              />
-            </div>
-
-            {/* Reference Number */}
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                Reference / Work Order No
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. WO-RN-2026-092 or DISP-8801"
-                value={referenceNumber}
-                onChange={(e) => setReferenceNumber(e.target.value)}
-                className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Outward Date */}
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                Outward Date
-              </label>
-              <input
-                type="date"
-                value={outwardDate}
-                onChange={(e) => setOutwardDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-              />
-            </div>
-
-            {/* Remarks */}
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                Remarks / Dispatch Notes
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Urgent morning shift line replenishment"
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-              />
-            </div>
-          </div>
-
-          {/* Form Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none transition-colors"
+          {/* Dynamic Destination Team Dropdown (excludes logged-in team) */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              Destination Team <span className="text-red-500">*</span>
+            </label>
+            <select
+              value={destination}
+              onChange={(e) => {
+                setDestination(e.target.value);
+                setError('');
+              }}
+              className="w-full px-3 py-2.5 text-sm font-semibold bg-white rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+              required
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={availableStock <= 0}
-              className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-white rounded-lg shadow-sm bg-[#F58220] hover:bg-[#DF7215] focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <ArrowUpFromLine className="w-4 h-4" />
-              Review & Issue Outward
-            </button>
-          </div>
-        </form>
-      ) : (
-        /* Confirmation step */
-        <div className="space-y-4">
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900">
-            <div className="flex items-center gap-2 font-bold text-sm text-amber-800 mb-1">
-              <AlertTriangle className="w-4 h-4 text-amber-600" />
-              Confirm Stock Dispatch Transaction
-            </div>
-            <p>
-              Please review the transaction summary below. Upon confirmation, stock will be deducted atomically from
-              the database and logged in the immutable audit ledger.
-            </p>
-          </div>
-
-          <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2 text-xs">
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Component:</span>
-              <span className="font-bold text-gray-900">{part.partNumber} ({part.trackingId})</span>
-            </div>
-            {part.barcode && (
-              <div className="flex justify-between py-1 border-b border-gray-100">
-                <span className="text-gray-500">Barcode:</span>
-                <span className="font-mono font-bold text-gray-800">{part.barcode}</span>
-              </div>
-            )}
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Storage Location:</span>
-              <span className="font-medium text-gray-800">
-                {part.rack || part.bin ? `${part.rack || '—'} / ${part.bin || '—'}` : part.storageBox || '—'}
-              </span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Program:</span>
-              <span className="font-semibold text-gray-800">{part.program}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Dispatch Quantity:</span>
-              <span className="font-extrabold text-sm text-[#F58220]">{parsedQty} units</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Remaining Balance:</span>
-              <span className="font-bold text-gray-800">{remainingAfterDispatch} units</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Destination:</span>
-              <span className="font-medium text-gray-800">{recipient || 'Assembly Line / General'}</span>
-            </div>
-            <div className="flex justify-between py-1">
-              <span className="text-gray-500">Reference:</span>
-              <span className="font-mono text-gray-800">{referenceNumber || 'N/A'}</span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-            <button
-              type="button"
-              onClick={() => setShowConfirmStep(false)}
-              disabled={submitting}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              Back to Edit
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmDispatch}
-              disabled={submitting}
-              className={`inline-flex items-center gap-2 px-6 py-2 text-sm font-bold text-white rounded-lg shadow-md bg-[#F58220] hover:bg-[#DF7215] focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all ${
-                submitting ? 'opacity-70 cursor-not-allowed' : ''
-              }`}
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {submitting ? 'Processing Dispatch...' : 'Confirm Outward'}
-            </button>
+              <option value="">Select destination team...</option>
+              {destinationOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
-      )}
+
+        {/* Quantity Summary & Live Inline Threshold Warning */}
+        {isQtyPositiveInt && !hasInsufficientStock && (
+          <div className="bg-gray-50 border border-gray-200 rounded-lg px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Available: <strong className="text-[#20252B]">{availableStock}</strong>
+            </span>
+            <span>
+              Outward: <strong className="text-[#F58220]">{parsedQty}</strong>
+            </span>
+            <span>
+              Remaining: <strong className="text-[#20252B]">{remainingAfterDispatch}</strong>
+            </span>
+          </div>
+        )}
+
+        {showsThresholdWarning && (
+          <div
+            role="alert"
+            className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950 flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">
+                Warning: Remaining stock will reach {remainingAfterDispatch}, which is at or below the minimum stock threshold of {minThreshold}.
+              </div>
+              <div className="text-[11px] text-amber-800 mt-0.5">
+                Available: {availableStock} | Outward: {parsedQty} | Remaining: {remainingAfterDispatch}. You may still confirm outward if sufficient stock exists.
+              </div>
+            </div>
+          </div>
+        )}
+
+        {hasInsufficientStock && (
+          <div className="bg-rose-50 border border-rose-300 rounded-xl p-3 text-xs text-rose-800 font-semibold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+            Insufficient stock! Only {availableStock} units available in {effectiveSourceTeam}.
+          </div>
+        )}
+
+        {error && !hasInsufficientStock && (
+          <p className="text-xs text-red-600 font-semibold flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+            {error}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Optional PO Number */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              PO Number (Optional)
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. PO-2026-101"
+              value={poNumber}
+              onChange={(e) => setPoNumber(e.target.value)}
+              className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            />
+          </div>
+
+          {/* Outward Date */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              Outward Date
+            </label>
+            <input
+              type="date"
+              value={outwardDate}
+              onChange={(e) => setOutwardDate(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            />
+          </div>
+        </div>
+
+        {/* Remarks */}
+        <div>
+          <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+            Remarks (Optional)
+          </label>
+          <input
+            type="text"
+            placeholder="e.g. Sub-assembly bench transfer or verification sample"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+          />
+        </div>
+
+        <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+          Receiving team location starts as <strong>Location Pending</strong> (issuing Rack/Pin is never copied) and the receiving team is automatically notified.
+        </p>
+
+        {/* Actions */}
+        <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || availableStock <= 0 || hasInsufficientStock || !destination || !isQtyPositiveInt}
+            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-white rounded-lg shadow-sm bg-[#F58220] hover:bg-[#DF7215] focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {submitting ? 'Confirming Outward...' : 'Confirm Outward'}
+          </button>
+        </div>
+      </form>
     </Modal>
   );
 }

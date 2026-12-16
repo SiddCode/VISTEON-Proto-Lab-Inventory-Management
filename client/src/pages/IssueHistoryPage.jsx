@@ -29,7 +29,8 @@ export default function IssueHistoryPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 20 });
+  const [pageLimit, setPageLimit] = useState(10);
+  const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState(null);
@@ -37,7 +38,7 @@ export default function IssueHistoryPage() {
   const fetchHistory = async () => {
     setLoading(true);
     try {
-      const params = { page: currentPage, limit: 20 };
+      const params = { page: currentPage, limit: pageLimit };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (!isWip && teamFilter !== 'ALL') params.team = teamFilter;
       if (fromDate) params.fromDate = fromDate;
@@ -47,7 +48,7 @@ export default function IssueHistoryPage() {
       if (res.success) {
         setIssues(res.issues || []);
         setSummary(res.summary || { totalIssues: 0, totalQuantityIssued: 0 });
-        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: 20 });
+        setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
       }
     } catch (err) {
       console.error('Failed to fetch issue history:', err);
@@ -58,7 +59,7 @@ export default function IssueHistoryPage() {
 
   useEffect(() => {
     fetchHistory();
-  }, [currentPage, teamFilter, fromDate, toDate]);
+  }, [currentPage, pageLimit, teamFilter, fromDate, toDate]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -294,8 +295,12 @@ export default function IssueHistoryPage() {
           currentPage={pagination.currentPage || currentPage}
           totalPages={pagination.totalPages}
           totalItems={pagination.totalItems}
-          limit={pagination.limit}
+          limit={pagination.limit || pageLimit}
           onPageChange={(page) => setCurrentPage(page)}
+          onLimitChange={(newLimit) => {
+            setPageLimit(newLimit);
+            setCurrentPage(1);
+          }}
         />
       </div>
 

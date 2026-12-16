@@ -3,6 +3,7 @@ const {
   CUSTOM_PROGRAM_OPTION,
   PREDEFINED_PROGRAMS,
   WIP_ROLES,
+  INVENTORY_TEAMS,
   TEAM_DISPLAY_TO_KEY,
   ROLE_TO_TEAM,
 } = require('../config/constants');
@@ -119,8 +120,43 @@ const resolveWipDestination = (rawDestination, { required = true } = {}) => {
   };
 };
 
+const resolveOutwardDestination = (rawDestination, excludedSourceTeam = '') => {
+  const cleaned = rawDestination ? String(rawDestination).trim().replace(/\s+/g, ' ').toUpperCase() : '';
+  const allowedTeams = INVENTORY_TEAMS.filter((t) => t !== excludedSourceTeam);
+  const allowedLabels = allowedTeams.map((t) => ROLE_TO_TEAM[t]);
+
+  if (!cleaned) {
+    const err = new Error(`Destination team is required (${allowedLabels.join(', ')}).`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const mappedKey = TEAM_DISPLAY_TO_KEY[cleaned] || TEAM_DISPLAY_TO_KEY[cleaned.replace(/\s+/g, '_')];
+  if (!mappedKey || !INVENTORY_TEAMS.includes(mappedKey)) {
+    const err = new Error(
+      `Invalid Destination '${rawDestination}'. Allowed options: ${allowedLabels.join(', ')}.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (mappedKey === excludedSourceTeam) {
+    const err = new Error(
+      `Destination cannot be your own team (${ROLE_TO_TEAM[excludedSourceTeam] || excludedSourceTeam}). Choose one of: ${allowedLabels.join(', ')}.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  return {
+    destinationTeam: mappedKey,
+    destinationTeamLabel: ROLE_TO_TEAM[mappedKey],
+  };
+};
+
 module.exports = {
   mergeKnownPrograms,
   resolveProgramSelection,
   resolveWipDestination,
+  resolveOutwardDestination,
 };
