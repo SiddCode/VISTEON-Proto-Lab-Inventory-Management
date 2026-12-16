@@ -10,5 +10,4 @@
   "seed": "npm run seed --prefix server",
   "build": "npm install --include=dev --prefix server && npm install --include=dev --prefix client && npm run build --prefix client",
   "start": "node server/src/server.js"
-}
-}
+} }

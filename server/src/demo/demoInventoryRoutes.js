@@ -3,10 +3,12 @@ const ExcelJS = require('exceljs');
 const multer = require('multer');
 const stream = require('stream');
 const {
+  DEFAULT_PROGRAM,
   PREDEFINED_PROGRAMS,
   PREDEFINED_RACKS,
   ALLOWED_RACKS_UPPER,
   TRANSACTION_TYPES,
+  USER_ROLES,
   WIP_ROLES,
   ROLE_TO_TEAM,
   REQUEST_STATUSES,
@@ -21,7 +23,13 @@ const {
   paginateArray,
   populateUserStub,
   getDemoTeamTotals,
+  createDemoTeamNotification,
 } = require('./demoHelpers');
+const {
+  mergeKnownPrograms,
+  resolveProgramSelection,
+  resolveWipDestination,
+} = require('../utils/programHelper');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -134,16 +142,31 @@ const createDemoInventoryRouters = () => {
     }
   });
 
+  // GET /api/inventory/programs (all 5 roles)
+  inventoryRouter.get('/programs', protectDemo, authorizeDemo(...USER_ROLES), (_req, res) => {
+    const store = ensureDemoInitialized();
+    const programs = mergeKnownPrograms(
+      PREDEFINED_PROGRAMS,
+      store.settings?.allowedPrograms || [],
+      store.inventoryRecords.filter((r) => r.active).map((r) => r.program)
+    );
+    res.json({
+      success: true,
+      defaultProgram: DEFAULT_PROGRAM,
+      programs,
+    });
+  });
+
   inventoryRouter.get('/import/sample', protectDemo, authorizeDemo('ADMIN', 'FLA'), async (req, res, next) => {
     try {
       const workbook = new ExcelJS.Workbook();
-      const sheet = workbook.addWorksheet('Sample Import');
+      const sheet = workbook.addWorksheet('Bulk Import Sample');
       sheet.addRow([
-        'S.no',
         'Part Number',
         'MPN',
         'Tracking ID',
         'Program',
+        'Destination',
         'Tracking Mode',
         'Quantity',
         'Minimum Stock Threshold',
@@ -151,12 +174,13 @@ const createDemoInventoryRouters = () => {
         'Bin',
         'Remarks',
       ]);
-      sheet.addRow([1, 'DEMO-NEW-101', 'MPN-NEW-101', 'TRK-NEW-101', 'Skoda', 'QUANTITY', 60, 15, 'Rack A', 'BIN-01', 'Sample proto PCB']);
-      sheet.addRow([2, 'DEMO-NEW-102', 'MPN-NEW-102', 'TRK-NEW-102', 'Tata', 'QUANTITY', 40, 10, 'Rack B', 'BIN-02', 'Sample TCU harness']);
-      sheet.addRow([3, 'DEMO-NEW-103', 'MPN-NEW-103', 'TRK-NEW-103', 'Mahindra', 'QUANTITY', 25, 10, 'Rack C', 'BIN-01', 'Sample cluster LCD']);
+      sheet.addRow(['VP-DEMO-IC-101', '24810-DEMO-01', 'TRK-DEMO-RN-001', 'Renault Nissan', 'WIP PROTO', 'QUANTITY', 45, 15, 'Rack A', 'BIN-01', 'Sample proto PCB']);
+      sheet.addRow(['VP-DEMO-MCU-202', 'MPC5748G-DEMO-02', 'TRK-DEMO-MH-002', 'Mahindra', 'WIP VIPRA', 'QUANTITY', 30, 10, 'Rack B', 'BIN-04', 'Sample TCU harness']);
+      sheet.addRow(['VP-DEMO-HUD-303', 'HUD-OPT-DEMO-03', 'TRK-DEMO-TT-003', 'Not Assigned', 'WIP WARRANTY', 'SERIALIZED', 1, 1, 'Rack C', 'BIN-07', 'Sample optical unit']);
+      sheet.addRow(['VP-DEMO-CAN-404', 'TJA1043-DEMO-04', 'TRK-DEMO-MS-004', 'Maruti Suzuki', 'WIP PROTO', 'QUANTITY', 120, 25, 'Rack D', 'BIN-12', 'Sample transceiver reel']);
       const buf = await workbook.xlsx.writeBuffer();
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Inward_Bulk_Sample.xlsx"');
+      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Bulk_Import_Sample.xlsx"');
       res.send(Buffer.from(buf));
     } catch (err) {
       next(err);
@@ -174,6 +198,7 @@ const createDemoInventoryRouters = () => {
           return res.status(400).json({ success: false, message: 'Please upload an Excel or CSV file.' });
         }
         const store = ensureDemoInitialized();
+        const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, store.settings?.allowedPrograms || []);
         const workbook = new ExcelJS.Workbook();
         try {
           await workbook.xlsx.load(req.file.buffer);
@@ -190,6 +215,10 @@ const createDemoInventoryRouters = () => {
         let headerMap = {};
         let headerRow = -1;
         const parsedRows = [];
+        const errors = [];
+        const fileTrackingSet = new Set();
+        const fileBarcodeSet = new Set();
+        let duplicateRowsInFile = 0;
 
         sheet.eachRow((row, rowNumber) => {
           if (headerRow === -1) {
@@ -198,7 +227,7 @@ const createDemoInventoryRouters = () => {
               const norm = normalizeHeader(parseCellVal(cell.value));
               if (norm) temp[norm] = colNumber;
             });
-            if (temp.partnumber || temp.partno || temp.mpn) {
+            if (temp.partnumber || temp.partno || temp.mpn || temp.tracking || temp.trackingid) {
               headerMap = temp;
               headerRow = rowNumber;
             }
@@ -212,7 +241,8 @@ const createDemoInventoryRouters = () => {
             const partNumber = get('partnumber', 'partno').toUpperCase();
             const mpn = get('mpn').toUpperCase();
             const trackingId = get('trackingid', 'tracking').toUpperCase();
-            const program = get('program');
+            const rawProgram = get('program', 'customerprogram', 'oem');
+            const rawDestination = get('destination', 'destinationteam', 'targetteam', 'dest');
             const trackingModeRaw = get('trackingmode').toUpperCase();
             const trackingMode = trackingModeRaw === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY';
             const qtyRaw = get('quantity', 'qty');
@@ -220,6 +250,7 @@ const createDemoInventoryRouters = () => {
             const rackRaw = get('rack');
             const binRaw = get('bin');
             const locRaw = get('location', 'storagebox');
+            const barcode = get('barcode', 'barcodeid').toUpperCase();
             const remarks = get('remarks', 'remark');
 
             if (!partNumber && !mpn && !trackingId) return;
@@ -227,22 +258,72 @@ const createDemoInventoryRouters = () => {
             const parsedLoc = parseLocation(locRaw);
             const rack = (rackRaw || parsedLoc.rack || '').trim().toUpperCase();
             const bin = (binRaw || parsedLoc.bin || 'BIN-01').trim().toUpperCase();
-            const errors = [];
+            const rowErrors = [];
 
-            if (!partNumber) errors.push('Part Number is required');
-            if (!mpn) errors.push('MPN is required');
-            if (!trackingId) errors.push('Tracking ID is required');
-            if (!PREDEFINED_PROGRAMS.includes(program)) errors.push(`Invalid Program '${program}'`);
-            if (!ALLOWED_RACKS_UPPER.includes(rack)) {
-              errors.push(`Invalid Rack '${rack || 'empty'}'. Allowed: Rack A, Rack B, Rack C, Rack D`);
+            if (!partNumber) rowErrors.push('Part Number is required');
+            if (!mpn) rowErrors.push('MPN is required');
+            if (!trackingId) rowErrors.push('Tracking ID is required');
+
+            let program = DEFAULT_PROGRAM;
+            if (rawProgram && rawProgram.toLowerCase() !== DEFAULT_PROGRAM.toLowerCase()) {
+              const matchedProg = knownPrograms.find((p) => p.toLowerCase() === rawProgram.toLowerCase());
+              if (matchedProg) {
+                program = matchedProg;
+              } else {
+                program = rawProgram;
+                rowErrors.push(`Unknown Program '${rawProgram}'`);
+              }
             }
-            const qty = Number(qtyRaw);
-            if (!Number.isFinite(qty) || qty < 0) errors.push('Quantity must be a non-negative number');
+
+            let destination = rawDestination.trim();
+            let destinationTeam = '';
+            try {
+              const destInfo = resolveWipDestination(rawDestination, { required: true });
+              destination = destInfo.destinationTeamLabel;
+              destinationTeam = destInfo.destinationTeam;
+            } catch (destErr) {
+              rowErrors.push(destErr.message);
+            }
+
+            if (!ALLOWED_RACKS_UPPER.includes(rack)) {
+              rowErrors.push(`Invalid Rack '${rack || 'empty'}'. Allowed: Rack A, Rack B, Rack C, Rack D`);
+            }
+            const qty = qtyRaw !== '' ? Number(qtyRaw) : 0;
+            if (!Number.isFinite(qty) || qty < 0) rowErrors.push('Quantity must be a non-negative number');
             const minStockThreshold = Number(minThresholdRaw || 10);
 
-            const existing = store.inventoryRecords.find(
-              (r) => r.active && (r.trackingId === trackingId || r.partNumber === partNumber)
-            );
+            if (trackingId) {
+              if (fileTrackingSet.has(trackingId)) {
+                duplicateRowsInFile += 1;
+                rowErrors.push(`Duplicate Tracking ID '${trackingId}' found in uploaded file`);
+              } else {
+                fileTrackingSet.add(trackingId);
+              }
+            }
+
+            if (barcode) {
+              if (fileBarcodeSet.has(barcode)) {
+                rowErrors.push(`Duplicate Barcode '${barcode}' appears multiple times in file`);
+              } else {
+                fileBarcodeSet.add(barcode);
+                const owner = store.inventoryRecords.find((r) => r.active && r.barcode === barcode);
+                if (owner && owner.trackingId !== trackingId) {
+                  rowErrors.push(`Barcode '${barcode}' already belongs to ${owner.trackingId}`);
+                }
+              }
+            }
+
+            const existing = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingId);
+            const status = existing ? 'EXISTING_DB' : 'NEW';
+
+            if (rowErrors.length > 0) {
+              errors.push({
+                rowNumber,
+                trackingId: trackingId || 'N/A',
+                partNumber: partNumber || 'N/A',
+                reasons: rowErrors,
+              });
+            }
 
             parsedRows.push({
               rowNumber,
@@ -250,15 +331,20 @@ const createDemoInventoryRouters = () => {
               mpn,
               trackingId,
               program,
+              destination,
+              destinationTeam,
               trackingMode,
+              quantity: Number.isFinite(qty) ? qty : 0,
               availableQuantity: Number.isFinite(qty) ? qty : 0,
               minStockThreshold: Number.isFinite(minStockThreshold) ? minStockThreshold : 10,
               rack,
               bin,
               storageBox: rack && bin ? `${rack} / ${bin}` : '',
+              barcode,
               remarks,
-              isValid: errors.length === 0,
-              errors,
+              status,
+              isValid: rowErrors.length === 0,
+              errors: rowErrors,
               isExisting: Boolean(existing),
             });
           }
@@ -269,15 +355,19 @@ const createDemoInventoryRouters = () => {
 
         res.json({
           success: true,
-          rows: parsedRows,
+          worksheetTitle: sheet.name || 'Sheet1',
           summary: {
             totalRows: parsedRows.length,
             validRows: validCount,
             invalidRows: invalidCount,
             newRecords: parsedRows.filter((r) => r.isValid && !r.isExisting).length,
             existingRecords: parsedRows.filter((r) => r.isExisting).length,
-            duplicateRows: 0,
+            duplicateRowsInFile,
           },
+          previewRows: parsedRows.slice(0, 50),
+          allRows: parsedRows,
+          rows: parsedRows,
+          errors,
         });
       } catch (err) {
         next(err);
@@ -287,31 +377,78 @@ const createDemoInventoryRouters = () => {
 
   inventoryRouter.post('/import/confirm', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
-    const { rows = [], duplicateMode = 'SKIP' } = req.body;
+    const { rows, allRows, mode, duplicatePolicy, duplicateMode } = req.body || {};
+    const targetRows = rows || allRows || [];
+    let effectiveMode = mode || duplicatePolicy || duplicateMode || 'SKIP_DUPLICATES';
+    if (effectiveMode === 'SKIP') effectiveMode = 'SKIP_DUPLICATES';
+    if (effectiveMode === 'INWARD_RECEIPT') effectiveMode = 'IMPORT_AS_INWARD_RECEIPT';
+
+    const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, store.settings?.allowedPrograms || []);
     const now = new Date();
     let importedCount = 0;
     let skippedCount = 0;
     let updatedCount = 0;
     const failed = [];
+    const batchTrackingSeen = new Set();
 
-    for (const row of rows) {
-      if (!row.isValid && row.errors?.length) {
-        failed.push({ rowNumber: row.rowNumber, partNumber: row.partNumber, reason: row.errors.join(', ') });
+    for (const row of targetRows) {
+      if (row.isValid === false && row.errors?.length) {
+        failed.push({
+          rowNumber: row.rowNumber,
+          trackingId: row.trackingId,
+          partNumber: row.partNumber,
+          reason: row.errors.join('; '),
+        });
         continue;
       }
+
+      const trackingUpper = String(row.trackingId || '').trim().toUpperCase();
+      if (!row.partNumber || !row.mpn || !trackingUpper) {
+        failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: 'Missing required fields' });
+        continue;
+      }
+
+      if (batchTrackingSeen.has(trackingUpper)) {
+        skippedCount += 1;
+        continue;
+      }
+      batchTrackingSeen.add(trackingUpper);
+
       const rackUpper = String(row.rack || '').trim().toUpperCase();
       if (!ALLOWED_RACKS_UPPER.includes(rackUpper)) {
-        failed.push({ rowNumber: row.rowNumber, partNumber: row.partNumber, reason: `Invalid rack '${row.rack}'` });
+        failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: `Invalid rack '${row.rack}'` });
         continue;
       }
 
-      const existing = store.inventoryRecords.find(
-        (r) => r.active && (r.trackingId === row.trackingId || r.partNumber === row.partNumber)
-      );
+      let destInfo;
+      try {
+        destInfo = resolveWipDestination(row.destination || row.destinationTeam, { required: true });
+      } catch (destErr) {
+        failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: destErr.message });
+        continue;
+      }
+
+      let resolvedProg;
+      try {
+        resolvedProg = resolveProgramSelection({ program: row.program, existingPrograms: knownPrograms });
+      } catch (progErr) {
+        failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: progErr.message });
+        continue;
+      }
+
+      const parsedQty = Number(row.quantity !== undefined ? row.quantity : row.availableQuantity);
+      if (!Number.isFinite(parsedQty) || parsedQty < 0) {
+        failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: 'Invalid quantity' });
+        continue;
+      }
+
+      const existing = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
       if (existing) {
-        if (duplicateMode === 'UPDATE_METADATA') {
-          existing.mpn = row.mpn || existing.mpn;
-          existing.program = row.program || existing.program;
+        if (effectiveMode === 'UPDATE_METADATA') {
+          existing.mpn = String(row.mpn || existing.mpn).trim().toUpperCase();
+          existing.program = resolvedProg.program;
+          existing.destinationTeam = destInfo.destinationTeam;
+          existing.destinationTeamLabel = destInfo.destinationTeamLabel;
           existing.minStockThreshold = Number(row.minStockThreshold ?? existing.minStockThreshold);
           existing.rack = rackUpper;
           existing.bin = String(row.bin || existing.bin).trim().toUpperCase();
@@ -319,23 +456,66 @@ const createDemoInventoryRouters = () => {
           existing.remarks = row.remarks ?? existing.remarks;
           existing.updatedAt = now;
           updatedCount += 1;
+        } else if (effectiveMode === 'IMPORT_AS_INWARD_RECEIPT' && parsedQty > 0) {
+          existing.availableQuantity += parsedQty;
+          existing.rack = rackUpper;
+          existing.bin = String(row.bin || existing.bin).trim().toUpperCase();
+          existing.storageBox = `${existing.rack} / ${existing.bin}`;
+          existing.lastInwardDate = now;
+          existing.updatedAt = now;
+          const flaBal = store.teamInventories.find(
+            (b) => String(b.inventoryRecord) === String(existing._id) && b.owningTeam === 'FLA'
+          );
+          if (flaBal) {
+            flaBal.availableQuantity = existing.availableQuantity;
+            flaBal.receivedQuantity = (flaBal.receivedQuantity || 0) + parsedQty;
+            flaBal.updatedAt = now;
+          }
+          store.transactions.push({
+            _id: newObjectId(),
+            transactionId: generateDemoTxnId('TXN-INW'),
+            type: TRANSACTION_TYPES.INWARD,
+            inventoryRecord: existing._id,
+            partNumber: existing.partNumber,
+            mpn: existing.mpn,
+            trackingId: existing.trackingId,
+            barcode: existing.barcode,
+            program: existing.program,
+            rack: existing.rack,
+            bin: existing.bin,
+            storageBox: existing.storageBox,
+            quantity: parsedQty,
+            transactionDate: now,
+            recipient: 'FLA Central Inventory',
+            referenceNumber: 'EXCEL-IMPORT-RECEIPT',
+            remarks: row.remarks || 'Bulk inward receipt (Demo)',
+            processedBy: req.user._id,
+            processedByName: req.user.name,
+            sourceTeam: '',
+            destinationTeam: 'FLA',
+            createdAt: now,
+            updatedAt: now,
+          });
+          updatedCount += 1;
         } else {
           skippedCount += 1;
         }
         continue;
       }
 
-      const barcode = generateDemoBarcode(store);
+      const barcode = row.barcode ? String(row.barcode).trim().toUpperCase() : generateDemoBarcode(store);
       const binUpper = String(row.bin || 'BIN-01').trim().toUpperCase();
       const newRec = {
         _id: newObjectId(),
         partNumber: String(row.partNumber).trim().toUpperCase(),
         mpn: String(row.mpn).trim().toUpperCase(),
-        trackingId: String(row.trackingId).trim().toUpperCase(),
+        trackingId: trackingUpper,
         barcode,
-        program: row.program,
+        program: resolvedProg.program,
+        destinationTeam: destInfo.destinationTeam,
+        destinationTeamLabel: destInfo.destinationTeamLabel,
         trackingMode: row.trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY',
-        availableQuantity: Number(row.availableQuantity) || 0,
+        availableQuantity: parsedQty,
         minStockThreshold: Number(row.minStockThreshold) || 10,
         rack: rackUpper,
         bin: binUpper,
@@ -372,30 +552,39 @@ const createDemoInventoryRouters = () => {
         createdAt: now,
         updatedAt: now,
       });
-      store.transactions.push({
-        _id: newObjectId(),
-        transactionId: generateDemoTxnId('TXN-INW'),
-        type: TRANSACTION_TYPES.INWARD,
-        inventoryRecord: newRec._id,
-        partNumber: newRec.partNumber,
-        mpn: newRec.mpn,
-        trackingId: newRec.trackingId,
-        barcode: newRec.barcode,
-        program: newRec.program,
-        rack: newRec.rack,
-        bin: newRec.bin,
-        storageBox: newRec.storageBox,
-        quantity: newRec.availableQuantity,
-        transactionDate: now,
-        recipient: 'FLA Central Inventory',
-        referenceNumber: 'BULK-IMPORT',
-        remarks: newRec.remarks || 'Demo Bulk Import',
-        processedBy: req.user._id,
-        processedByName: req.user.name,
-        sourceTeam: '',
-        destinationTeam: 'FLA',
-        createdAt: now,
-        updatedAt: now,
+      if (parsedQty > 0) {
+        store.transactions.push({
+          _id: newObjectId(),
+          transactionId: generateDemoTxnId('TXN-INW'),
+          type: TRANSACTION_TYPES.INWARD,
+          inventoryRecord: newRec._id,
+          partNumber: newRec.partNumber,
+          mpn: newRec.mpn,
+          trackingId: newRec.trackingId,
+          barcode: newRec.barcode,
+          program: newRec.program,
+          rack: newRec.rack,
+          bin: newRec.bin,
+          storageBox: newRec.storageBox,
+          quantity: newRec.availableQuantity,
+          transactionDate: now,
+          recipient: 'FLA Central Inventory',
+          referenceNumber: 'BULK-IMPORT',
+          remarks: newRec.remarks || 'Demo Bulk Import',
+          processedBy: req.user._id,
+          processedByName: req.user.name,
+          sourceTeam: '',
+          destinationTeam: 'FLA',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      createDemoTeamNotification({
+        inventoryRecord: newRec,
+        actorUser: req.user,
+        destinationTeam: destInfo.destinationTeam,
+        destinationTeamLabel: destInfo.destinationTeamLabel,
+        dedupeKey: `fla-inward:${trackingUpper}`,
       });
       importedCount += 1;
     }
@@ -408,6 +597,7 @@ const createDemoInventoryRouters = () => {
         skipped: skippedCount,
         failed: failed.length,
       },
+      failureDetails: failed,
       failedRows: failed,
       message: `Demo import complete: ${importedCount} created, ${updatedCount} updated, ${skippedCount} skipped.`,
     });
@@ -477,12 +667,17 @@ const createDemoInventoryRouters = () => {
     }));
 
     const activeAll = store.inventoryRecords.filter((r) => r.active);
+    const mergedPrograms = mergeKnownPrograms(
+      PREDEFINED_PROGRAMS,
+      store.settings?.allowedPrograms || [],
+      activeAll.map((r) => r.program)
+    );
     res.json({
       success: true,
       items,
       pagination,
       filters: {
-        availablePrograms: PREDEFINED_PROGRAMS,
+        availablePrograms: mergedPrograms,
         availableRacks: Array.from(new Set(activeAll.map((r) => r.rack).filter(Boolean))).sort(),
         availableBins: Array.from(new Set(activeAll.map((r) => r.bin).filter(Boolean))).sort(),
         availableBoxes: Array.from(new Set(activeAll.map((r) => r.storageBox).filter(Boolean))).sort(),
@@ -521,6 +716,9 @@ const createDemoInventoryRouters = () => {
       mpn,
       trackingId,
       program,
+      customProgram,
+      destination,
+      destinationTeam: rawDestinationTeam,
       trackingMode = 'QUANTITY',
       quantity,
       minStockThreshold = 10,
@@ -530,15 +728,31 @@ const createDemoInventoryRouters = () => {
       inwardDate,
     } = req.body;
 
-    if (!partNumber || !mpn || !trackingId || !program || quantity === undefined || !rack || !bin) {
+    if (!partNumber || !mpn || !trackingId || quantity === undefined || !rack || !bin) {
       return res.status(400).json({
         success: false,
-        message: 'Part Number, MPN, Tracking ID, Program, Quantity, Rack, and Bin are required.',
+        message: 'Part Number, MPN, Tracking ID, Quantity, Rack, and Bin are required.',
       });
     }
 
-    if (!PREDEFINED_PROGRAMS.includes(program)) {
-      return res.status(400).json({ success: false, message: `Invalid program '${program}'.` });
+    let destInfo;
+    try {
+      destInfo = resolveWipDestination(destination !== undefined ? destination : rawDestinationTeam, {
+        required: true,
+      });
+    } catch (destErr) {
+      return res.status(destErr.statusCode || 400).json({ success: false, message: destErr.message });
+    }
+
+    let resolvedProgram;
+    try {
+      resolvedProgram = resolveProgramSelection({
+        program,
+        customProgram,
+        existingPrograms: store.settings?.allowedPrograms || [],
+      });
+    } catch (progErr) {
+      return res.status(progErr.statusCode || 400).json({ success: false, message: progErr.message });
     }
 
     const rackUpper = String(rack).trim().toUpperCase();
@@ -550,8 +764,8 @@ const createDemoInventoryRouters = () => {
     }
 
     const parsedQty = Number(quantity);
-    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
-      return res.status(400).json({ success: false, message: 'Quantity must be greater than zero.' });
+    if (!Number.isFinite(parsedQty) || parsedQty < 0) {
+      return res.status(400).json({ success: false, message: 'Quantity must be a non-negative number.' });
     }
 
     const trackingUpper = String(trackingId).trim().toUpperCase();
@@ -575,7 +789,9 @@ const createDemoInventoryRouters = () => {
       mpn: String(mpn).trim().toUpperCase(),
       trackingId: trackingUpper,
       barcode,
-      program,
+      program: resolvedProgram.program,
+      destinationTeam: destInfo.destinationTeam,
+      destinationTeamLabel: destInfo.destinationTeamLabel,
       trackingMode: trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY',
       availableQuantity: parsedQty,
       minStockThreshold: Number(minStockThreshold) >= 0 ? Number(minStockThreshold) : 10,
@@ -590,6 +806,10 @@ const createDemoInventoryRouters = () => {
       createdAt: now,
       updatedAt: now,
     };
+
+    if (resolvedProgram.isNewCustom && store.settings) {
+      store.settings.allowedPrograms = mergeKnownPrograms(store.settings.allowedPrograms, [resolvedProgram.program]);
+    }
 
     store.inventoryRecords.push(newRecord);
     store.teamInventories.push({
@@ -616,38 +836,49 @@ const createDemoInventoryRouters = () => {
       updatedAt: now,
     });
 
-    const txn = {
-      _id: newObjectId(),
-      transactionId: generateDemoTxnId('TXN-INW'),
-      type: TRANSACTION_TYPES.INWARD,
-      inventoryRecord: newRecord._id,
-      partNumber: newRecord.partNumber,
-      mpn: newRecord.mpn,
-      trackingId: newRecord.trackingId,
-      barcode: newRecord.barcode,
-      program: newRecord.program,
-      rack: rackUpper,
-      bin: binUpper,
-      storageBox: newRecord.storageBox,
-      quantity: parsedQty,
-      transactionDate: effectiveDate,
-      recipient: 'FLA Central Inventory',
-      referenceNumber: 'NEW-PART-DEMO',
-      remarks: newRecord.remarks || 'Initial part registration (Demo)',
-      processedBy: req.user._id,
-      processedByName: req.user.name,
-      sourceTeam: '',
-      destinationTeam: 'FLA',
-      createdAt: now,
-      updatedAt: now,
-    };
-    store.transactions.push(txn);
+    let txn = null;
+    if (parsedQty > 0) {
+      txn = {
+        _id: newObjectId(),
+        transactionId: generateDemoTxnId('TXN-INW'),
+        type: TRANSACTION_TYPES.INWARD,
+        inventoryRecord: newRecord._id,
+        partNumber: newRecord.partNumber,
+        mpn: newRecord.mpn,
+        trackingId: newRecord.trackingId,
+        barcode: newRecord.barcode,
+        program: newRecord.program,
+        rack: rackUpper,
+        bin: binUpper,
+        storageBox: newRecord.storageBox,
+        quantity: parsedQty,
+        transactionDate: effectiveDate,
+        recipient: 'FLA Central Inventory',
+        referenceNumber: 'NEW-PART-DEMO',
+        remarks: newRecord.remarks || 'Initial part registration (Demo)',
+        processedBy: req.user._id,
+        processedByName: req.user.name,
+        sourceTeam: '',
+        destinationTeam: 'FLA',
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.transactions.push(txn);
+    }
+
+    createDemoTeamNotification({
+      inventoryRecord: newRecord,
+      actorUser: req.user,
+      destinationTeam: destInfo.destinationTeam,
+      destinationTeamLabel: destInfo.destinationTeamLabel,
+      dedupeKey: `fla-inward:${trackingUpper}`,
+    });
 
     res.status(201).json({
       success: true,
       item: newRecord,
       transaction: txn,
-      message: `Part ${newRecord.partNumber} registered in Demo FLA Central Inventory.`,
+      message: `Part ${newRecord.partNumber} registered for ${destInfo.destinationTeamLabel} in Demo FLA Central Inventory.`,
     });
   });
 
@@ -659,10 +890,35 @@ const createDemoInventoryRouters = () => {
       return res.status(404).json({ success: false, message: 'Inventory record not found' });
     }
 
-    const { partNumber, mpn, program, rack, bin, minStockThreshold, remarks } = req.body;
+    const { partNumber, mpn, program, customProgram, destination, rack, bin, minStockThreshold, remarks } = req.body;
     if (partNumber) record.partNumber = String(partNumber).trim().toUpperCase();
     if (mpn) record.mpn = String(mpn).trim().toUpperCase();
-    if (program && PREDEFINED_PROGRAMS.includes(program)) record.program = program;
+    if (program !== undefined) {
+      try {
+        const resolvedProg = resolveProgramSelection({
+          program,
+          customProgram,
+          existingPrograms: store.settings?.allowedPrograms || [],
+        });
+        record.program = resolvedProg.program;
+        if (resolvedProg.isNewCustom && store.settings) {
+          store.settings.allowedPrograms = mergeKnownPrograms(store.settings.allowedPrograms, [resolvedProg.program]);
+        }
+      } catch (progErr) {
+        return res.status(progErr.statusCode || 400).json({ success: false, message: progErr.message });
+      }
+    }
+    if (destination !== undefined) {
+      try {
+        const destInfo = resolveWipDestination(destination, { required: false });
+        if (destInfo.destinationTeam) {
+          record.destinationTeam = destInfo.destinationTeam;
+          record.destinationTeamLabel = destInfo.destinationTeamLabel;
+        }
+      } catch (destErr) {
+        return res.status(destErr.statusCode || 400).json({ success: false, message: destErr.message });
+      }
+    }
     if (rack !== undefined) {
       const rUpper = String(rack).trim().toUpperCase();
       if (!ALLOWED_RACKS_UPPER.includes(rUpper)) {
@@ -1125,12 +1381,17 @@ const createDemoInventoryRouters = () => {
     });
 
     const activeAll = store.inventoryRecords.filter((r) => r.active);
+    const mergedPrograms = mergeKnownPrograms(
+      PREDEFINED_PROGRAMS,
+      store.settings?.allowedPrograms || [],
+      activeAll.map((r) => r.program)
+    );
     res.json({
       success: true,
       items,
       pagination,
       filters: {
-        availablePrograms: PREDEFINED_PROGRAMS,
+        availablePrograms: mergedPrograms,
         availableRacks: Array.from(
           new Set([...PREDEFINED_RACKS.map((r) => r.toUpperCase()), ...activeAll.map((r) => r.rack).filter(Boolean)])
         ).sort(),

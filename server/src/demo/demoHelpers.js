@@ -1,11 +1,12 @@
-const {
-  REQUEST_STATUSES,
-  TRANSACTION_TYPES,
-  INVENTORY_TEAMS,
-  INVENTORY_TEAM_LABELS,
-  PREDEFINED_RACKS,
-  ALLOWED_RACKS_UPPER,
-} = require('../config/constants');
+  const {
+    REQUEST_STATUSES,
+    TRANSACTION_TYPES,
+    INVENTORY_TEAMS,
+    INVENTORY_TEAM_LABELS,
+    PREDEFINED_RACKS,
+    ALLOWED_RACKS_UPPER,
+    WIP_ROLES,
+  } = require('../config/constants');
 const { newObjectId, ensureDemoInitialized } = require('./demoStore');
 
 const istDateFormatter = new Intl.DateTimeFormat('en-IN', {
@@ -481,6 +482,57 @@ const executeDemoTeamTransfer = ({
   };
 };
 
+const createDemoTeamNotification = ({
+  inventoryRecord,
+  actorUser,
+  destinationTeam,
+  destinationTeamLabel,
+  dedupeKey,
+  customMessage,
+}) => {
+  if (!destinationTeam || !WIP_ROLES.includes(destinationTeam)) return null;
+  const store = ensureDemoInitialized();
+
+  if (dedupeKey) {
+    const existing = store.notifications.find((n) => n.dedupeKey === dedupeKey);
+    if (existing) return existing;
+  }
+
+  const recipientUser = store.users.find((u) => u.role === destinationTeam && u.active) || null;
+  const itemName = (inventoryRecord.remarks && inventoryRecord.remarks.trim()) || inventoryRecord.partNumber;
+  const now = new Date();
+
+  const notif = {
+    _id: newObjectId(),
+    recipientTeam: destinationTeam,
+    recipientTeamLabel: destinationTeamLabel,
+    recipientUser: recipientUser?._id || null,
+    type: 'FLA_ITEM_ASSIGNED',
+    title: `New Item for ${destinationTeamLabel}`,
+    message: customMessage || `FLA added a new item for ${destinationTeamLabel}.`,
+    inventoryRecord: inventoryRecord._id,
+    itemName,
+    partNumber: inventoryRecord.partNumber,
+    mpn: inventoryRecord.mpn,
+    trackingId: inventoryRecord.trackingId,
+    barcode: inventoryRecord.barcode || '',
+    program: inventoryRecord.program,
+    quantity: inventoryRecord.availableQuantity || 0,
+    createdBy: actorUser?._id || null,
+    createdByName: actorUser?.name || 'FLA Demo Receiving Team',
+    createdByTeam: actorUser?.team || actorUser?.role || 'FLA',
+    read: false,
+    readAt: null,
+    readBy: null,
+    dedupeKey: dedupeKey || undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  store.notifications.push(notif);
+  return notif;
+};
+
 module.exports = {
   PREDEFINED_RACKS,
   INVENTORY_TEAMS,
@@ -497,4 +549,5 @@ module.exports = {
   serializeDemoIssueRecord,
   recomputeDemoParentFromItems,
   executeDemoTeamTransfer,
+  createDemoTeamNotification,
 };

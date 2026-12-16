@@ -2,13 +2,22 @@ const ExcelJS = require('exceljs');
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
+const Settings = require('../models/Settings');
 const {
   TRANSACTION_TYPES,
+  DEFAULT_PROGRAM,
   PREDEFINED_PROGRAMS,
   PREDEFINED_RACKS,
   ALLOWED_RACKS_UPPER,
   TRACKING_MODES,
+  WIP_TEAMS,
 } = require('../config/constants');
+const {
+  mergeKnownPrograms,
+  resolveProgramSelection,
+  resolveWipDestination,
+} = require('../utils/programHelper');
+const { createTeamNotification } = require('./notificationController');
 const {
   generateTxnId,
   generateGuaranteedUniqueBarcode,
@@ -116,6 +125,7 @@ const mapRowToPart = (row, headerMap) => {
   const mpn = getVal('mpn', 'materialpartnumber', 'materialpartno');
   const trackingId = getVal('tracking', 'trackingid', 'trackingno', 'serial');
   const program = getVal('program', 'customerprogram', 'oem');
+  const destination = getVal('destination', 'destinationteam', 'targetteam', 'dest');
   const trackingModeStr = getVal('trackingmode', 'trackingtype', 'mode');
   const qtyStr = getVal('qty', 'quantity', 'availablequantity', 'availableqty');
   const locationStr = getVal('location', 'storagebox', 'storage');
@@ -143,6 +153,7 @@ const mapRowToPart = (row, headerMap) => {
     mpn: mpn.trim().toUpperCase(),
     trackingId: trackingId.trim().toUpperCase(),
     program: program.trim(),
+    destination: destination.trim(),
     trackingMode: cleanTrackingMode,
     quantity: qtyStr !== '' ? Number(qtyStr) : 0,
     minStockThreshold: thresholdStr !== '' ? Number(thresholdStr) : 10,
@@ -172,11 +183,15 @@ const previewImport = async (req, res, next) => {
       });
     }
 
-    // Existing database identifiers for conflict detection
-    const existingRecords = await InventoryRecord.find(
-      { active: true },
-      'trackingId barcode partNumber mpn availableQuantity minStockThreshold rack bin storageBox'
-    );
+    // Existing database identifiers & saved programs
+    const [existingRecords, settingsDoc] = await Promise.all([
+      InventoryRecord.find(
+        { active: true },
+        'trackingId barcode partNumber mpn availableQuantity minStockThreshold rack bin storageBox'
+      ),
+      Settings.findOne().select('allowedPrograms').lean(),
+    ]);
+    const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, settingsDoc?.allowedPrograms || []);
     const existingTrackingMap = new Map();
     const existingBarcodeMap = new Map();
 
@@ -210,16 +225,30 @@ const previewImport = async (req, res, next) => {
         rowErrors.push('Tracking ID is required');
       }
 
-      // Program check
-      let matchingProgram = PREDEFINED_PROGRAMS.find(
-        (p) => p.toLowerCase() === (row.program || '').toLowerCase()
-      );
-      if (row.program && matchingProgram) {
-        row.program = matchingProgram;
-      } else if (!row.program) {
-        row.program = 'Renault Nissan'; // sensible default if unstated
+      // Program check (defaults to 'Not Assigned' if blank; allows predefined & saved custom programs)
+      if (!row.program || row.program.toLowerCase() === DEFAULT_PROGRAM.toLowerCase()) {
+        row.program = DEFAULT_PROGRAM;
       } else {
-        rowErrors.push(`Invalid Program '${row.program}'. Allowed: ${PREDEFINED_PROGRAMS.join(', ')}`);
+        const matchingProgram = knownPrograms.find(
+          (p) => p.toLowerCase() === (row.program || '').toLowerCase()
+        );
+        if (matchingProgram) {
+          row.program = matchingProgram;
+        } else {
+          rowErrors.push(`Unknown Program '${row.program}'. Allowed: ${DEFAULT_PROGRAM}, ${knownPrograms.join(', ')}`);
+        }
+      }
+
+      // Destination check (required: WIP PROTO, WIP VIPRA, WIP WARRANTY)
+      try {
+        const destInfo = resolveWipDestination(row.destination, { required: true });
+        row.destination = destInfo.destinationTeamLabel;
+        row.destinationTeam = destInfo.destinationTeam;
+        row.destinationValid = true;
+      } catch (destErr) {
+        row.destinationValid = false;
+        row.destinationTeam = '';
+        rowErrors.push(destErr.message);
       }
 
       // Tracking Mode validation
@@ -328,11 +357,17 @@ const executeImport = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'No rows provided to import' });
     }
 
-    // Load existing barcodes into a Set to prevent batch collisions
-    const existingBarcodesDocs = await InventoryRecord.find({}, 'barcode');
+    // Load existing barcodes & saved programs
+    const [existingBarcodesDocs, settingsDoc] = await Promise.all([
+      InventoryRecord.find({}, 'barcode'),
+      Settings.findOne().select('allowedPrograms').lean(),
+    ]);
+    const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, settingsDoc?.allowedPrograms || []);
     const usedBarcodes = new Set(
       existingBarcodesDocs.map((d) => (d.barcode ? d.barcode.toUpperCase() : '')).filter(Boolean)
     );
+    const batchTrackingSeen = new Set();
+    const batchNotificationsSummary = new Map();
 
     let importedCount = 0;
     let updatedCount = 0;
@@ -400,19 +435,41 @@ const executeImport = async (req, res, next) => {
           continue;
         }
 
-        const matchingProgram = PREDEFINED_PROGRAMS.find(
-          (p) => p.toLowerCase() === String(row.program || '').trim().toLowerCase()
-        );
-        if (row.program && !matchingProgram) {
+        if (batchTrackingSeen.has(cleanTrackingId)) {
+          skippedCount++;
+          continue;
+        }
+        batchTrackingSeen.add(cleanTrackingId);
+
+        let destInfo;
+        try {
+          destInfo = resolveWipDestination(row.destination || row.destinationTeam, { required: true });
+        } catch (destErr) {
           failedCount++;
           failureDetails.push({
             rowNumber: row.rowNumber,
             trackingId: cleanTrackingId,
-            reason: `Invalid Program '${row.program}'`,
+            reason: destErr.message,
           });
           continue;
         }
-        const program = matchingProgram || 'Renault Nissan';
+
+        let resolvedProg;
+        try {
+          resolvedProg = resolveProgramSelection({
+            program: row.program,
+            existingPrograms: knownPrograms,
+          });
+        } catch (progErr) {
+          failedCount++;
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: cleanTrackingId,
+            reason: progErr.message,
+          });
+          continue;
+        }
+        const program = resolvedProg.program;
 
         // Check existing by Tracking ID
         const existing = await InventoryRecord.findOne({ trackingId: cleanTrackingId });
@@ -529,6 +586,8 @@ const executeImport = async (req, res, next) => {
           trackingId: cleanTrackingId,
           barcode: cleanBarcode,
           program,
+          destinationTeam: destInfo.destinationTeam,
+          destinationTeamLabel: destInfo.destinationTeamLabel,
           trackingMode: cleanTrackingMode,
           availableQuantity: parsedQty,
           minStockThreshold: parsedThreshold,
@@ -540,6 +599,19 @@ const executeImport = async (req, res, next) => {
           createdBy: req.user?._id,
           updatedBy: req.user?._id,
         });
+
+        // Create persistent notification for the destination WIP team (deduplicated per Tracking ID)
+        await createTeamNotification({
+          inventoryRecord: newRecord,
+          actorUser: req.user,
+          destinationTeam: destInfo.destinationTeam,
+          destinationTeamLabel: destInfo.destinationTeamLabel,
+          dedupeKey: `fla-inward:${cleanTrackingId}`,
+        });
+        batchNotificationsSummary.set(
+          destInfo.destinationTeamLabel,
+          (batchNotificationsSummary.get(destInfo.destinationTeamLabel) || 0) + 1
+        );
 
         // Create FLA Central Inventory balance
         await TeamInventory.create({
@@ -829,6 +901,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
       { header: 'MPN', key: 'mpn', width: 20 },
       { header: 'Tracking ID', key: 'trackingId', width: 22 },
       { header: 'Program', key: 'program', width: 18 },
+      { header: 'Destination', key: 'destination', width: 18 },
       { header: 'Tracking Mode', key: 'trackingMode', width: 16 },
       { header: 'Quantity', key: 'quantity', width: 12 },
       { header: 'Minimum Stock Threshold', key: 'minStockThreshold', width: 24 },
@@ -867,6 +940,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
         mpn: '24810-DEMO-01',
         trackingId: 'TRK-DEMO-RN-001',
         program: 'Renault Nissan',
+        destination: 'WIP PROTO',
         trackingMode: 'QUANTITY',
         quantity: 45,
         minStockThreshold: 15,
@@ -879,6 +953,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
         mpn: 'MPC5748G-DEMO-02',
         trackingId: 'TRK-DEMO-MH-002',
         program: 'Mahindra',
+        destination: 'WIP VIPRA',
         trackingMode: 'QUANTITY',
         quantity: 30,
         minStockThreshold: 10,
@@ -890,7 +965,8 @@ const downloadSampleImportExcel = async (req, res, next) => {
         partNumber: 'VP-DEMO-HUD-303',
         mpn: 'HUD-OPT-DEMO-03',
         trackingId: 'TRK-DEMO-TT-003',
-        program: 'Tata',
+        program: 'Not Assigned',
+        destination: 'WIP WARRANTY',
         trackingMode: 'SERIALIZED',
         quantity: 1,
         minStockThreshold: 1,
@@ -903,6 +979,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
         mpn: 'TJA1043-DEMO-04',
         trackingId: 'TRK-DEMO-MS-004',
         program: 'Maruti Suzuki',
+        destination: 'WIP PROTO',
         trackingMode: 'QUANTITY',
         quantity: 120,
         minStockThreshold: 25,

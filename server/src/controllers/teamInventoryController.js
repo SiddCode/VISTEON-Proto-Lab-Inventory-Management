@@ -294,6 +294,52 @@ const getConsolidatedInventory = async (req, res, next) => {
   }
 };
 
+// @desc    Get incoming items registered by FLA for a WIP team (awaiting FLA Request/Issue; NOT physical team stock)
+// @route   GET /api/team-inventory/incoming
+// @access  Private (All 5 roles; WIP strictly locked to own team)
+const getIncomingAssignedItems = async (req, res, next) => {
+  try {
+    const role = req.user.role;
+    const isWip = WIP_ROLES.includes(role);
+    const { team = isWip ? role : 'ALL', q = '' } = req.query;
+
+    const effectiveTeam = isWip ? role : team;
+    const query = { active: true, availableQuantity: { $gt: 0 } };
+    if (effectiveTeam && effectiveTeam !== 'ALL') {
+      if (!WIP_ROLES.includes(effectiveTeam)) {
+        return res.status(400).json({ success: false, message: `Invalid destination team '${effectiveTeam}'.` });
+      }
+      query.destinationTeam = effectiveTeam;
+    } else {
+      query.destinationTeam = { $in: WIP_ROLES };
+    }
+
+    if (q && q.trim()) {
+      const searchRegex = new RegExp(q.trim(), 'i');
+      query.$or = [
+        { partNumber: searchRegex },
+        { mpn: searchRegex },
+        { trackingId: searchRegex },
+        { barcode: searchRegex },
+      ];
+    }
+
+    const items = await InventoryRecord.find(query)
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .populate('createdBy', 'name role team')
+      .lean();
+
+    res.json({
+      success: true,
+      owningTeam: effectiveTeam,
+      items,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 // @desc    Get team transfer & receipt history (WIP sees only own team; FLA/ADMIN see all transfers)
 // @route   GET /api/team-inventory/transfers
 // @access  Private (All 5 accounts)
@@ -605,6 +651,7 @@ const blockManualAdjustment = async (req, res) => {
 
 module.exports = {
   getTeamInventory,
+  getIncomingAssignedItems,
   getConsolidatedInventory,
   getTeamTransfers,
   returnToFla,

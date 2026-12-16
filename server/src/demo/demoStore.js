@@ -83,6 +83,7 @@ const state = {
   teamInventories: [],
   requests: [],
   transactions: [],
+  notifications: [],
   activeIssueLocks: new Set(),
 };
 
@@ -167,6 +168,8 @@ const createInitialDemoData = () => {
     trackingId: p.trackingId,
     barcode: p.barcode,
     program: p.program,
+    destinationTeam: p.destinationTeam || '',
+    destinationTeamLabel: p.destinationTeamLabel || '',
     trackingMode: 'QUANTITY',
     availableQuantity: p.availableQuantity,
     minStockThreshold: p.minStockThreshold,
@@ -568,6 +571,7 @@ const createInitialDemoData = () => {
   state.teamInventories = teamInventories;
   state.requests = requests;
   state.transactions = transactions;
+  state.notifications = [];
   state.activeIssueLocks.clear();
   state.lastResetAt = new Date().toISOString();
   if (!state.initializedAt) {

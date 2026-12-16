@@ -8,6 +8,7 @@ const upload = multer({
 
 const {
   getInventory,
+  getPrograms,
   getInventoryById,
   createPart,
   updatePart,
@@ -23,6 +24,10 @@ const {
 } = require('../controllers/excelController');
 
 const { protect, authorize } = require('../middleware/auth');
+const { USER_ROLES } = require('../config/constants');
+
+// Program list (available to all 5 roles for dropdowns and filters)
+router.get('/programs', protect, authorize(...USER_ROLES), getPrograms);
 
 // Export routes (Must be before /:id) — Restricted to ADMIN and FLA
 router.get('/export/excel', protect, authorize('ADMIN', 'FLA'), exportPrimaryExcel);

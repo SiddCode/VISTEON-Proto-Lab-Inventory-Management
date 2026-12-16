@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { PREDEFINED_PROGRAMS, TRACKING_MODES } = require('../config/constants');
+const { DEFAULT_PROGRAM, WIP_ROLES, TRACKING_MODES } = require('../config/constants');
 
 const generateUniqueBarcode = () => {
   const timestamp = Date.now().toString().slice(-6);
@@ -41,8 +41,20 @@ const inventoryRecordSchema = new mongoose.Schema(
     program: {
       type: String,
       required: [true, 'Program is required'],
-      enum: PREDEFINED_PROGRAMS,
+      trim: true,
+      default: DEFAULT_PROGRAM,
       index: true,
+    },
+    destinationTeam: {
+      type: String,
+      enum: ['', ...WIP_ROLES],
+      default: '',
+      index: true,
+    },
+    destinationTeamLabel: {
+      type: String,
+      trim: true,
+      default: '',
     },
     trackingMode: {
       type: String,

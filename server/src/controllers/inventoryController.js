@@ -1,12 +1,20 @@
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
+const Settings = require('../models/Settings');
 const {
   TRANSACTION_TYPES,
+  DEFAULT_PROGRAM,
   PREDEFINED_PROGRAMS,
   PREDEFINED_RACKS,
   ALLOWED_RACKS_UPPER,
 } = require('../config/constants');
+const {
+  mergeKnownPrograms,
+  resolveProgramSelection,
+  resolveWipDestination,
+} = require('../utils/programHelper');
+const { createTeamNotification } = require('./notificationController');
 
 // Generate unique transaction ID
 const generateTxnId = (type) => {
@@ -54,6 +62,7 @@ const getInventory = async (req, res, next) => {
     const {
       q,
       program,
+      destinationTeam,
       rack,
       bin,
       storageBox,
@@ -83,6 +92,11 @@ const getInventory = async (req, res, next) => {
     // Program filter
     if (program && program !== 'ALL') {
       query.program = program;
+    }
+
+    // Destination Team filter
+    if (destinationTeam && destinationTeam !== 'ALL') {
+      query.destinationTeam = destinationTeam;
     }
 
     // Rack filter
@@ -122,7 +136,7 @@ const getInventory = async (req, res, next) => {
     const sortOptions = {};
     sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
 
-    const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes] = await Promise.all([
+    const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc] = await Promise.all([
       InventoryRecord.find(query)
         .sort(sortOptions)
         .skip(skip)
@@ -134,7 +148,14 @@ const getInventory = async (req, res, next) => {
       InventoryRecord.distinct('rack', { active: true }),
       InventoryRecord.distinct('bin', { active: true }),
       InventoryRecord.distinct('storageBox', { active: true }),
+      Settings.findOne().select('allowedPrograms').lean(),
     ]);
+
+    const mergedPrograms = mergeKnownPrograms(
+      PREDEFINED_PROGRAMS,
+      settingsDoc?.allowedPrograms || [],
+      distinctPrograms
+    );
 
     const totalPages = Math.ceil(totalItems / limitNum) || 1;
 
@@ -148,11 +169,37 @@ const getInventory = async (req, res, next) => {
         limit: limitNum,
       },
       filters: {
-        availablePrograms: distinctPrograms.length > 0 ? distinctPrograms : PREDEFINED_PROGRAMS,
+        availablePrograms: mergedPrograms,
         availableRacks: distinctRacks.filter(Boolean).sort(),
         availableBins: distinctBins.filter(Boolean).sort(),
         availableBoxes: distinctBoxes.filter(Boolean).sort(),
       },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Get saved + predefined programs list (all authenticated roles)
+// @route   GET /api/inventory/programs
+// @access  Private
+const getPrograms = async (req, res, next) => {
+  try {
+    const [settingsDoc, distinctPrograms] = await Promise.all([
+      Settings.findOne().select('allowedPrograms').lean(),
+      InventoryRecord.distinct('program', { active: true }),
+    ]);
+
+    const programs = mergeKnownPrograms(
+      PREDEFINED_PROGRAMS,
+      settingsDoc?.allowedPrograms || [],
+      distinctPrograms
+    );
+
+    res.json({
+      success: true,
+      defaultProgram: DEFAULT_PROGRAM,
+      programs,
     });
   } catch (err) {
     next(err);
@@ -200,8 +247,10 @@ const createPart = async (req, res, next) => {
       partNumber,
       mpn,
       trackingId,
-      barcode,
       program,
+      customProgram,
+      destination,
+      destinationTeam: rawDestinationTeam,
       quantity,
       availableQuantity,
       minStockThreshold,
@@ -216,10 +265,48 @@ const createPart = async (req, res, next) => {
     const initialQty = quantity !== undefined ? quantity : availableQuantity;
 
     // Validation
-    if (!partNumber || !mpn || !trackingId || !program || initialQty === undefined) {
+    if (!partNumber || !mpn || !trackingId || initialQty === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide all required fields: Part Number, MPN, Tracking ID, Program, Quantity',
+        message: 'Please provide all required fields: Part Number, MPN, Tracking ID, Quantity',
+      });
+    }
+
+    // Validate mandatory Destination team via canonical team definitions (never raw frontend IDs)
+    let destInfo;
+    try {
+      destInfo = resolveWipDestination(destination !== undefined ? destination : rawDestinationTeam, {
+        required: true,
+      });
+    } catch (destErr) {
+      return res.status(destErr.statusCode || 400).json({
+        success: false,
+        message: destErr.message,
+      });
+    }
+
+    // Load saved programs so custom programs persist & duplicate names are blocked
+    let settingsDoc = await Settings.findOne();
+    if (!settingsDoc) {
+      settingsDoc = await Settings.create({
+        companyName: 'VISTEON',
+        allowedPrograms: PREDEFINED_PROGRAMS,
+        defaultBoxPrefix: 'BOX-',
+        lowStockThreshold: 10,
+      });
+    }
+
+    let resolvedProgram;
+    try {
+      resolvedProgram = resolveProgramSelection({
+        program,
+        customProgram,
+        existingPrograms: settingsDoc.allowedPrograms || [],
+      });
+    } catch (progErr) {
+      return res.status(progErr.statusCode || 400).json({
+        success: false,
+        message: progErr.message,
       });
     }
 
@@ -282,13 +369,15 @@ const createPart = async (req, res, next) => {
 
     const effectiveDate = inwardDate ? new Date(inwardDate) : new Date();
 
-    // Create the inventory record
+    // Create the inventory record (stock enters FLA Central Inventory; WIP team receives only after physical issue)
     const newRecord = await InventoryRecord.create({
       partNumber: cleanPartNumber,
       mpn: cleanMpn,
       trackingId: cleanTrackingId,
       barcode: cleanBarcode,
-      program,
+      program: resolvedProgram.program,
+      destinationTeam: destInfo.destinationTeam,
+      destinationTeamLabel: destInfo.destinationTeamLabel,
       trackingMode: trackingMode || 'QUANTITY',
       availableQuantity: parsedQty,
       minStockThreshold: parsedThreshold,
@@ -300,6 +389,14 @@ const createPart = async (req, res, next) => {
       createdBy: req.user?._id,
       updatedBy: req.user?._id,
     });
+
+    // Save newly created custom program into persistent Settings so future items reuse it
+    if (resolvedProgram.isNewCustom) {
+      await Settings.updateOne(
+        { _id: settingsDoc._id },
+        { $addToSet: { allowedPrograms: resolvedProgram.program } }
+      );
+    }
 
     // Create FLA Central Inventory balance
     await TeamInventory.create({
@@ -330,7 +427,7 @@ const createPart = async (req, res, next) => {
         mpn: cleanMpn,
         trackingId: cleanTrackingId,
         barcode: cleanBarcode,
-        program,
+        program: resolvedProgram.program,
         rack: cleanRack,
         bin: cleanBin,
         storageBox: combinedLocation,
@@ -343,9 +440,18 @@ const createPart = async (req, res, next) => {
       });
     }
 
+    // Create persistent notification for the target WIP destination team (idempotent via dedupeKey)
+    await createTeamNotification({
+      inventoryRecord: newRecord,
+      actorUser: req.user,
+      destinationTeam: destInfo.destinationTeam,
+      destinationTeamLabel: destInfo.destinationTeamLabel,
+      dedupeKey: `fla-inward:${cleanTrackingId}`,
+    });
+
     res.status(201).json({
       success: true,
-      message: `Part ${cleanPartNumber} (${cleanTrackingId}) registered successfully with ${parsedQty} units. Barcode: ${cleanBarcode}`,
+      message: `Part ${cleanPartNumber} (${cleanTrackingId}) registered for ${destInfo.destinationTeamLabel} with ${parsedQty} units. Barcode: ${cleanBarcode}`,
       item: newRecord,
     });
   } catch (err) {
@@ -371,7 +477,7 @@ const updatePart = async (req, res, next) => {
       });
     }
 
-    const { rack, bin, storageBox, minStockThreshold, remarks, program } = req.body;
+    const { rack, bin, storageBox, minStockThreshold, remarks, program, customProgram, destination } = req.body;
 
     if (rack) {
       const cleanRack = rack.trim().toUpperCase();
@@ -407,8 +513,36 @@ const updatePart = async (req, res, next) => {
     if (remarks !== undefined) {
       item.remarks = remarks.trim();
     }
-    if (program) {
-      item.program = program;
+    if (program !== undefined) {
+      const settingsDoc = await Settings.findOne();
+      let resolvedProg;
+      try {
+        resolvedProg = resolveProgramSelection({
+          program,
+          customProgram,
+          existingPrograms: settingsDoc?.allowedPrograms || [],
+        });
+      } catch (progErr) {
+        return res.status(progErr.statusCode || 400).json({ success: false, message: progErr.message });
+      }
+      item.program = resolvedProg.program;
+      if (resolvedProg.isNewCustom && settingsDoc) {
+        await Settings.updateOne(
+          { _id: settingsDoc._id },
+          { $addToSet: { allowedPrograms: resolvedProg.program } }
+        );
+      }
+    }
+    if (destination !== undefined) {
+      try {
+        const destInfo = resolveWipDestination(destination, { required: false });
+        if (destInfo.destinationTeam) {
+          item.destinationTeam = destInfo.destinationTeam;
+          item.destinationTeamLabel = destInfo.destinationTeamLabel;
+        }
+      } catch (destErr) {
+        return res.status(destErr.statusCode || 400).json({ success: false, message: destErr.message });
+      }
     }
 
     item.updatedBy = req.user?._id;
@@ -473,6 +607,7 @@ const deletePart = async (req, res, next) => {
 
 module.exports = {
   getInventory,
+  getPrograms,
   getInventoryById,
   createPart,
   updatePart,

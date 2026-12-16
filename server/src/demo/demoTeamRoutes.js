@@ -180,6 +180,39 @@ const createDemoTeamRouters = () => {
     res.json(responsePayload);
   });
 
+  // GET /api/team-inventory/incoming
+  teamInventoryRouter.get('/incoming', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const role = req.user.role;
+    const isWip = WIP_ROLES.includes(role);
+    const { team = isWip ? role : 'ALL', q = '' } = req.query;
+
+    const effectiveTeam = isWip ? role : team;
+    let list = store.inventoryRecords.filter((r) => r.active && (r.availableQuantity || 0) > 0);
+    if (effectiveTeam && effectiveTeam !== 'ALL') {
+      if (!WIP_ROLES.includes(effectiveTeam)) {
+        return res.status(400).json({ success: false, message: `Invalid destination team '${effectiveTeam}'.` });
+      }
+      list = list.filter((r) => r.destinationTeam === effectiveTeam);
+    } else {
+      list = list.filter((r) => WIP_ROLES.includes(r.destinationTeam));
+    }
+
+    if (q && q.trim()) {
+      const needle = q.trim().toLowerCase();
+      list = list.filter((r) =>
+        [r.partNumber, r.mpn, r.trackingId, r.barcode].filter(Boolean).some((f) => String(f).toLowerCase().includes(needle))
+      );
+    }
+
+    list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    res.json({
+      success: true,
+      owningTeam: effectiveTeam,
+      items: list.slice(0, 50).map((r) => ({ ...r, createdBy: populateUserStub(store, r.createdBy) })),
+    });
+  });
+
   teamInventoryRouter.get('/consolidated', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
     const { q = '', program = 'ALL', page = 1, limit = 15 } = req.query;
@@ -847,10 +880,85 @@ const createDemoTeamRouters = () => {
     res.json({ success: true, issue: serializeDemoIssueRecord(store, txn) });
   });
 
+  // =========================================================================
+  // 4. NOTIFICATIONS ROUTER (/api/notifications)
+  // =========================================================================
+  const notificationsRouter = express.Router();
+
+  notificationsRouter.get('/', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const role = req.user.role;
+    const isWip = WIP_ROLES.includes(role);
+    const { team = 'ALL', unreadOnly = 'false', limit = 30 } = req.query;
+
+    let scoped = [...(store.notifications || [])];
+    if (isWip) {
+      scoped = scoped.filter((n) => n.recipientTeam === role);
+    } else if (team && team !== 'ALL') {
+      const norm = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
+      if (USER_ROLES.includes(norm)) {
+        scoped = scoped.filter((n) => n.recipientTeam === norm);
+      }
+    }
+
+    const unreadCount = scoped.filter((n) => !n.read).length;
+    if (unreadOnly === 'true') {
+      scoped = scoped.filter((n) => !n.read);
+    }
+
+    scoped.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
+    res.json({
+      success: true,
+      notifications: scoped.slice(0, limitNum),
+      unreadCount,
+    });
+  });
+
+  notificationsRouter.patch('/read-all', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const role = req.user.role;
+    const isWip = WIP_ROLES.includes(role);
+    const now = new Date();
+    (store.notifications || []).forEach((n) => {
+      if (!n.read && (!isWip || n.recipientTeam === role)) {
+        n.read = true;
+        n.readAt = now;
+        n.readBy = req.user._id;
+      }
+    });
+    res.json({ success: true, unreadCount: 0 });
+  });
+
+  notificationsRouter.patch('/:id/read', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+    const store = ensureDemoInitialized();
+    const notif = (store.notifications || []).find((n) => String(n._id) === String(req.params.id));
+    if (!notif) {
+      return res.status(404).json({ success: false, message: 'Notification not found' });
+    }
+    const role = req.user.role;
+    if (WIP_ROLES.includes(role) && notif.recipientTeam !== role) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You cannot access another team notification.',
+      });
+    }
+    if (!notif.read) {
+      notif.read = true;
+      notif.readAt = new Date();
+      notif.readBy = req.user._id;
+    }
+    const unreadCount = (store.notifications || []).filter(
+      (n) => !n.read && (!WIP_ROLES.includes(role) || n.recipientTeam === role)
+    ).length;
+    res.json({ success: true, notification: notif, unreadCount });
+  });
+
   return {
     teamInventoryRouter,
     teamLocationsRouter,
     issueHistoryRouter,
+    notificationsRouter,
   };
 };
 

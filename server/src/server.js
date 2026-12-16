@@ -212,6 +212,7 @@ if (DEMO_ACTIVE) {
   app.use('/api/team-inventory', require('./routes/teamInventory'));
   app.use('/api/team-locations', require('./routes/teamLocations'));
   app.use('/api/issue-history', require('./routes/issueHistory'));
+  app.use('/api/notifications', require('./routes/notifications'));
   app.use('/api/users', require('./routes/users'));
   app.use('/api/inventory', require('./routes/inventory'));
   app.use('/api/stock', require('./routes/stock'));

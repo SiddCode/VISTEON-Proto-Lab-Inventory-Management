@@ -1,3 +1,6 @@
+const DEFAULT_PROGRAM = 'Not Assigned';
+const CUSTOM_PROGRAM_OPTION = 'Custom';
+
 const PREDEFINED_PROGRAMS = [
   'Renault Nissan',
   'Mahindra',
@@ -109,6 +112,8 @@ const TRACKING_MODES = {
 };
 
 module.exports = {
+  DEFAULT_PROGRAM,
+  CUSTOM_PROGRAM_OPTION,
   PREDEFINED_PROGRAMS,
   PREDEFINED_RACKS,
   ALLOWED_RACKS_UPPER,

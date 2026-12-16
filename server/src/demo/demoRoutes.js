@@ -33,6 +33,7 @@ const mountDemoRoutes = (app, authLimiter) => {
   app.use('/api/team-inventory', team.teamInventoryRouter);
   app.use('/api/team-locations', team.teamLocationsRouter);
   app.use('/api/issue-history', team.issueHistoryRouter);
+  app.use('/api/notifications', team.notificationsRouter);
 
   // Guard /api/seed in DEMO mode: only ADMIN can reset ephemeral demo state
   app.post('/api/seed', protectDemo, authorizeDemo('ADMIN'), (req, res) => {

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   getTeamInventory,
+  getIncomingAssignedItems,
   getConsolidatedInventory,
   getTeamTransfers,
   returnToFla,
@@ -12,6 +13,7 @@ const { protect, authorize } = require('../middleware/auth');
 const { USER_ROLES, WIP_ROLES } = require('../config/constants');
 
 router.get('/', protect, authorize(...USER_ROLES), getTeamInventory);
+router.get('/incoming', protect, authorize(...USER_ROLES), getIncomingAssignedItems);
 router.get('/consolidated', protect, authorize('ADMIN', 'FLA'), getConsolidatedInventory);
 router.get('/transfers', protect, authorize(...USER_ROLES), getTeamTransfers);
 router.post('/return', protect, authorize(...WIP_ROLES), returnToFla);
