@@ -136,7 +136,6 @@ export default function MyRequestsPage() {
           <option value="ALL">All Statuses</option>
           <option value="PENDING">Pending</option>
           <option value="ACCEPTED">Accepted</option>
-          <option value="PARTIALLY_ISSUED">Partially Issued</option>
           <option value="ISSUED">Issued</option>
           <option value="REJECTED">Rejected</option>
           <option value="CANCELLED">Cancelled</option>

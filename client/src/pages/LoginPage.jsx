@@ -108,7 +108,7 @@ export default function LoginPage() {
             <span className="w-2.5 h-2.5 rounded-full bg-[#F58220]"></span>
           </div>
           <p className="mt-1 text-xs text-gray-500 font-medium">
-            Proto Lab - Inventory Management System
+            Inventory Management System
           </p>
         </div>
       </div>

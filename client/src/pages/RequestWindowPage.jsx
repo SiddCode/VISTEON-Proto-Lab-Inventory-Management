@@ -172,7 +172,6 @@ export default function RequestWindowPage() {
     { key: 'ALL', label: 'All Requests' },
     { key: 'PENDING', label: 'Pending' },
     { key: 'ACCEPTED', label: 'Accepted' },
-    { key: 'PARTIALLY_ISSUED', label: 'Partially Issued' },
     { key: 'ISSUED', label: 'Issued' },
     { key: 'REJECTED', label: 'Rejected' },
     { key: 'CANCELLED', label: 'Cancelled' },

@@ -156,15 +156,6 @@ export default function DashboardPage() {
             accentColor="#3B82F6"
           />
           <StatCard
-            title="My Partially Issued"
-            value={kpis.myPartiallyIssuedRequests ?? 0}
-            subtitle="Partial qty received"
-            icon={ArrowUpFromLine}
-            badgeText="In Progress"
-            badgeType="neutral"
-            accentColor="#6366F1"
-          />
-          <StatCard
             title="My Completed Requests"
             value={kpis.myCompletedRequests ?? 0}
             subtitle="Fully issued to team"

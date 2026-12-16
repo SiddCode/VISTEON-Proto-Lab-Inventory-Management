@@ -252,14 +252,12 @@ const recomputeDemoParentFromItems = (requestDoc) => {
   requestDoc.issuedQuantity = issSum;
   requestDoc.itemCount = items.length;
 
-  if (hasPartial || (hasIssued && (hasAccepted || hasPending))) {
-    requestDoc.status = REQUEST_STATUSES.PARTIALLY_ISSUED;
-  } else if (hasIssued && !hasPending && !hasAccepted && !hasPartial) {
+  if (hasAccepted || hasPartial || hasPending) {
+    requestDoc.status = (hasAccepted || hasPartial)
+      ? REQUEST_STATUSES.ACCEPTED
+      : REQUEST_STATUSES.PENDING;
+  } else if (hasIssued) {
     requestDoc.status = REQUEST_STATUSES.ISSUED;
-  } else if (hasAccepted) {
-    requestDoc.status = REQUEST_STATUSES.ACCEPTED;
-  } else if (hasPending) {
-    requestDoc.status = REQUEST_STATUSES.PENDING;
   } else if (hasRejected && !hasCancelled) {
     requestDoc.status = REQUEST_STATUSES.REJECTED;
   } else if (hasCancelled) {

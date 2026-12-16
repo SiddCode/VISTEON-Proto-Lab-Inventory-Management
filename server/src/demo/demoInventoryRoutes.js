@@ -476,6 +476,7 @@ const createDemoInventoryRouters = () => {
           if (flaBal) {
             flaBal.availableQuantity = existing.availableQuantity;
             flaBal.receivedQuantity = (flaBal.receivedQuantity || 0) + parsedQty;
+            flaBal.receivedDate = now;
             flaBal.updatedAt = now;
           }
           store.transactions.push({
@@ -622,7 +623,7 @@ const createDemoInventoryRouters = () => {
       bin = 'ALL',
       storageBox = 'ALL',
       stockStatus = 'ALL',
-      sortBy = 'createdAt',
+      sortBy = 'lastInwardDate',
       sortOrder = 'desc',
       page = 1,
       limit = 10,
@@ -661,8 +662,10 @@ const createDemoInventoryRouters = () => {
     list.sort((a, b) => {
       const av = a[sortBy];
       const bv = b[sortBy];
-      if (av instanceof Date || bv instanceof Date) {
-        return (new Date(av).getTime() - new Date(bv).getTime()) * dir;
+      if (av instanceof Date || bv instanceof Date || sortBy === 'lastInwardDate' || sortBy === 'createdAt' || sortBy === 'updatedAt') {
+        const diff = (new Date(av || 0).getTime() - new Date(bv || 0).getTime()) * dir;
+        if (diff !== 0) return diff;
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
       }
       if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
       return String(av || '').localeCompare(String(bv || '')) * dir;
@@ -1012,6 +1015,7 @@ const createDemoInventoryRouters = () => {
     if (flaBal) {
       flaBal.availableQuantity = record.availableQuantity;
       flaBal.receivedQuantity = (flaBal.receivedQuantity || 0) + parsedQty;
+      flaBal.receivedDate = effectiveDate;
       flaBal.rack = record.rack;
       flaBal.pin = record.bin;
       flaBal.bin = record.bin;
@@ -1274,17 +1278,44 @@ const createDemoInventoryRouters = () => {
     const store = ensureDemoInitialized();
     const role = req.user.role;
     const isWip = WIP_ROLES.includes(role);
-    const { type = 'ALL', sourceTeam = 'ALL', destinationTeam = 'ALL', program = 'ALL', q = '', page = 1, limit = 10 } = req.query;
+    const { type = 'ALL', sourceTeam = 'ALL', destinationTeam = 'ALL', program = 'ALL', mine = 'false', q = '', page = 1, limit = 10 } = req.query;
+
+    const INWARD_TYPES = [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN];
+    const OUTWARD_TYPES = [TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN];
+
     let list = [...store.transactions].sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate));
+
+    // Strict per-team ledger deduplication:
+    // Each team sees ONLY 1 row per movement (INWARD when destinationTeam === team; OUTWARD when sourceTeam === team).
     if (isWip) {
-      list = list.filter((t) => t.sourceTeam === role || t.destinationTeam === role);
+      list = list.filter(
+        (t) =>
+          (INWARD_TYPES.includes(t.type) && t.destinationTeam === role) ||
+          (OUTWARD_TYPES.includes(t.type) && t.sourceTeam === role)
+      );
     } else if (role === 'FLA') {
-      list = list.filter((t) => t.sourceTeam === 'FLA' || t.destinationTeam === 'FLA' || !t.sourceTeam);
+      list = list.filter(
+        (t) =>
+          (INWARD_TYPES.includes(t.type) && (t.destinationTeam === 'FLA' || !t.destinationTeam)) ||
+          (OUTWARD_TYPES.includes(t.type) && (t.sourceTeam === 'FLA' || !t.sourceTeam))
+      );
     }
+
     if (sourceTeam && sourceTeam !== 'ALL') list = list.filter((t) => t.sourceTeam === sourceTeam);
     if (destinationTeam && destinationTeam !== 'ALL') list = list.filter((t) => t.destinationTeam === destinationTeam);
     if (program && program !== 'ALL') list = list.filter((t) => t.program === program);
-    if (type && type !== 'ALL') list = list.filter((t) => t.type === type);
+    if (mine === 'true') {
+      list = list.filter((t) => (isWip ? t.sourceTeam === role : String(t.processedBy) === String(req.user._id)));
+    }
+    if (type && type !== 'ALL') {
+      if (type === 'INWARD' || type === TRANSACTION_TYPES.TRANSFER_IN) {
+        list = list.filter((t) => INWARD_TYPES.includes(t.type));
+      } else if (type === 'OUTWARD' || type === TRANSACTION_TYPES.TEAM_RETURN) {
+        list = list.filter((t) => OUTWARD_TYPES.includes(t.type));
+      } else {
+        list = list.filter((t) => t.type === type);
+      }
+    }
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((t) =>
@@ -1296,7 +1327,13 @@ const createDemoInventoryRouters = () => {
     const { slice, pagination } = paginateArray(list, page, limit);
     res.json({
       success: true,
-      transactions: slice.map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) })),
+      transactions: slice.map((t) => ({
+        ...t,
+        rawType: t.type,
+        displayType: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+        type: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+        processedBy: populateUserStub(store, t.processedBy),
+      })),
       pagination,
     });
   });
@@ -1338,11 +1375,15 @@ const createDemoInventoryRouters = () => {
       const myRecentTransactions = store.transactions
         .filter(
           (t) =>
-            (t.type === TRANSACTION_TYPES.TRANSFER_IN && t.destinationTeam === role) ||
-            (t.type === TRANSACTION_TYPES.TEAM_RETURN && t.sourceTeam === role)
+            ([TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN].includes(t.type) && t.destinationTeam === role) ||
+            ([TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN].includes(t.type) && t.sourceTeam === role)
         )
         .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
-        .slice(0, 8);
+        .slice(0, 8)
+        .map((t) => ({
+          ...t,
+          displayType: [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN].includes(t.type) ? 'INWARD' : 'OUTWARD',
+        }));
 
       const myRecentRequests = [...teamReqs]
         .sort((a, b) => new Date(b.requestedAt) - new Date(a.requestedAt))

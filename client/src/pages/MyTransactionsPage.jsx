@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { stockService } from '../services/stockService';
 import { ProgramBadge, TransactionTypeBadge } from '../components/common/Badge';
 import Pagination from '../components/common/Pagination';
@@ -8,6 +9,8 @@ import TransactionDetailsModal from '../components/reports/TransactionDetailsMod
 import { History, Search, RefreshCw, Eye } from 'lucide-react';
 
 export default function MyTransactionsPage() {
+  const { user } = useAuth();
+  const teamLabel = user?.team ? user.team.replace('_', ' ') : 'Team';
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState('ALL');
@@ -59,11 +62,11 @@ export default function MyTransactionsPage() {
           <div className="flex items-center gap-2">
             <History className="w-6 h-6 text-[#F58220]" />
             <h2 className="text-xl sm:text-2xl font-black text-[#20252B] tracking-tight">
-              FLA Inward &amp; Outward Transactions
+              My Transactions — {teamLabel}
             </h2>
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            Audit history of component receipts, direct dispatches, and request-linked WIP issues
+            Team audit history showing only INWARD (received) and OUTWARD (issued) component movements
           </p>
         </div>
 
@@ -110,8 +113,8 @@ export default function MyTransactionsPage() {
           className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg"
         >
           <option value="ALL">All Types (Inward &amp; Outward)</option>
-          <option value="INWARD">Inward Receipts Only</option>
-          <option value="OUTWARD">Outward Issues Only</option>
+          <option value="INWARD">Inward Only</option>
+          <option value="OUTWARD">Outward Only</option>
         </select>
       </div>
 
@@ -145,7 +148,7 @@ export default function MyTransactionsPage() {
                 transactions.map((t) => (
                   <tr key={t._id} className="hover:bg-gray-50/70">
                     <td className="py-3 px-4 font-mono font-bold text-[#20252B]">{t.transactionId}</td>
-                    <td className="py-3 px-4"><TransactionTypeBadge type={t.type} /></td>
+                    <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
                     <td className="py-3 px-4 text-gray-600">{new Date(t.transactionDate).toLocaleString()}</td>
                     <td className="py-3 px-4 font-bold">{t.partNumber}</td>
                     <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>

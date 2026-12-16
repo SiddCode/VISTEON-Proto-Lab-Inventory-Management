@@ -389,7 +389,7 @@ export default function MyInventoryPage() {
               }`}
             >
               <History className="w-3.5 h-3.5" />
-              Receipt &amp; Return History
+              My Transactions (Inward &amp; Outward)
             </button>
           </div>
 
@@ -482,9 +482,9 @@ export default function MyInventoryPage() {
                 }}
                 className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg"
               >
-                <option value="ALL">All Team Movements</option>
-                <option value="TRANSFER_IN">Received from FLA</option>
-                <option value="TEAM_RETURN">Returned to FLA</option>
+                <option value="ALL">All Transactions (Inward &amp; Outward)</option>
+                <option value="INWARD">Inward</option>
+                <option value="OUTWARD">Outward</option>
               </select>
             )}
           </div>
@@ -671,15 +671,15 @@ export default function MyInventoryPage() {
                   transactions.map((t) => (
                     <tr key={t._id} className="hover:bg-gray-50/70">
                       <td className="py-3 px-4 font-mono font-bold text-[#F58220]">{t.transferId || t.transactionId}</td>
-                      <td className="py-3 px-4"><TransactionTypeBadge type={t.type} /></td>
+                      <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
                       <td className="py-3 px-4 font-mono text-gray-700">{t.requestId || t.referenceNumber || '—'}</td>
                       <td className="py-3 px-4 font-bold text-[#20252B]">{t.partNumber}</td>
                       <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>
                       <td className="py-3 px-4 text-right font-mono font-black">
-                        {t.type === 'TRANSFER_IN' ? (
+                        {(t.displayType || t.type) === 'INWARD' || t.type === 'TRANSFER_IN' ? (
                           <span className="text-emerald-700">+{t.quantity}</span>
                         ) : (
-                          <span className="text-purple-700">-{t.quantity}</span>
+                          <span className="text-orange-700">-{t.quantity}</span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-gray-700">{t.processedByName}</td>

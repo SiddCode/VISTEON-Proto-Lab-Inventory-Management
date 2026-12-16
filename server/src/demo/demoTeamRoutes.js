@@ -116,6 +116,11 @@ const createDemoTeamRouters = () => {
     }
 
     list.sort((a, b) => {
+      if (effectiveTeam === 'FLA') {
+        const diff = new Date(b.receivedDate || b.createdAt || 0) - new Date(a.receivedDate || a.createdAt || 0);
+        if (diff !== 0) return diff;
+        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+      }
       if (a.locationStatus !== b.locationStatus) {
         return String(a.locationStatus).localeCompare(String(b.locationStatus));
       }
@@ -264,27 +269,36 @@ const createDemoTeamRouters = () => {
     const store = ensureDemoInitialized();
     const role = req.user.role;
     const isWip = WIP_ROLES.includes(role);
-    const { q = '', type = 'ALL', team = 'ALL', page = 1, limit = 20 } = req.query;
+    const { q = '', type = 'ALL', team = 'ALL', page = 1, limit = 10 } = req.query;
 
-    let list = store.transactions.filter((t) =>
-      [TRANSACTION_TYPES.TRANSFER_IN, TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN].includes(t.type)
-    );
+    const INWARD_TYPES = [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN];
+    const OUTWARD_TYPES = [TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN];
+
+    let list = store.transactions.filter((t) => [...INWARD_TYPES, ...OUTWARD_TYPES].includes(t.type));
 
     if (isWip) {
       list = list.filter(
         (t) =>
-          (t.type === TRANSACTION_TYPES.TRANSFER_IN && t.destinationTeam === role) ||
-          (t.type === TRANSACTION_TYPES.TEAM_RETURN && t.sourceTeam === role)
+          (INWARD_TYPES.includes(t.type) && t.destinationTeam === role) ||
+          (OUTWARD_TYPES.includes(t.type) && t.sourceTeam === role)
       );
     } else if (team && team !== 'ALL') {
       list = list.filter((t) => t.sourceTeam === team || t.destinationTeam === team);
     }
 
-    if (type && type !== 'ALL') list = list.filter((t) => t.type === type);
+    if (type && type !== 'ALL') {
+      if (type === 'INWARD' || type === TRANSACTION_TYPES.TRANSFER_IN) {
+        list = list.filter((t) => INWARD_TYPES.includes(t.type));
+      } else if (type === 'OUTWARD' || type === TRANSACTION_TYPES.TEAM_RETURN) {
+        list = list.filter((t) => OUTWARD_TYPES.includes(t.type));
+      } else {
+        list = list.filter((t) => t.type === type);
+      }
+    }
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((t) =>
-        [t.transferId, t.transactionId, t.requestId, t.partNumber, t.mpn]
+        [t.transferId, t.transactionId, t.requestId, t.partNumber, t.mpn, t.trackingId, t.barcode]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle))
       );
@@ -294,7 +308,13 @@ const createDemoTeamRouters = () => {
     const { slice, pagination } = paginateArray(list, page, limit);
     res.json({
       success: true,
-      transactions: slice.map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) })),
+      transactions: slice.map((t) => ({
+        ...t,
+        rawType: t.type,
+        displayType: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+        type: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+        processedBy: populateUserStub(store, t.processedBy),
+      })),
       pagination,
     });
   });

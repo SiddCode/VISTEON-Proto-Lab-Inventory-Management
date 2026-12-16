@@ -99,13 +99,13 @@ const receiveStock = async (req, res, next) => {
           rack: updatedRecord.rack,
           bin: updatedRecord.bin,
           assignedLocation: updatedRecord.storageBox,
+          receivedDate: effectiveDate,
           lastTransferredBy: req.user?._id,
           active: true,
         },
         $setOnInsert: {
           inventoryRecord: updatedRecord._id,
           owningTeam: 'FLA',
-          receivedDate: effectiveDate,
         },
       },
       { upsert: true, new: true }
@@ -469,7 +469,7 @@ const getTransactions = async (req, res, next) => {
     const role = req.user.role;
     const isWip = WIP_ROLES.includes(role);
     const {
-      type,
+      type = 'ALL',
       program,
       sourceTeam,
       destinationTeam,
@@ -484,40 +484,80 @@ const getTransactions = async (req, res, next) => {
     } = req.query;
 
     const query = {};
+    const INWARD_TYPES = [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN];
+    const OUTWARD_TYPES = [TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN];
 
-    // Strict backend team isolation on transaction history
+    // Strict per-team ledger deduplication:
+    // A team sees ONLY 1 row per movement:
+    // - INWARD when that team is the destination receiving stock (INWARD / TRANSFER_IN)
+    // - OUTWARD when that team is the source issuing stock (OUTWARD / TEAM_RETURN)
     if (isWip) {
-      query.$or = [{ sourceTeam: role }, { destinationTeam: role }];
-    } else if (role === 'FLA') {
-      if (sourceTeam && sourceTeam !== 'ALL') {
-        query.sourceTeam = sourceTeam;
+      if (type === 'INWARD' || type === 'TRANSFER_IN') {
+        query.type = { $in: INWARD_TYPES };
+        query.destinationTeam = role;
+      } else if (type === 'OUTWARD' || type === 'TEAM_RETURN') {
+        query.type = { $in: OUTWARD_TYPES };
+        query.sourceTeam = role;
       } else {
         query.$or = [
-          { sourceTeam: 'FLA' },
-          { destinationTeam: 'FLA' },
-          { sourceTeam: '' },
-          { sourceTeam: { $exists: false } },
+          { type: { $in: INWARD_TYPES }, destinationTeam: role },
+          { type: { $in: OUTWARD_TYPES }, sourceTeam: role },
         ];
       }
-    } else if (sourceTeam && sourceTeam !== 'ALL') {
-      query.sourceTeam = sourceTeam;
+    } else if (role === 'FLA') {
+      const flaInwardCond = {
+        type: { $in: INWARD_TYPES },
+        $or: [
+          { destinationTeam: 'FLA' },
+          { destinationTeam: '' },
+          { destinationTeam: { $exists: false } },
+        ],
+      };
+      const flaOutwardCond = {
+        type: { $in: OUTWARD_TYPES },
+        $or: [
+          { sourceTeam: 'FLA' },
+          { sourceTeam: '' },
+          { sourceTeam: { $exists: false } },
+        ],
+      };
+
+      if (type === 'INWARD' || type === 'TRANSFER_IN') {
+        query.$and = [flaInwardCond];
+      } else if (type === 'OUTWARD' || type === 'TEAM_RETURN') {
+        query.$and = [flaOutwardCond];
+      } else {
+        query.$or = [flaInwardCond, flaOutwardCond];
+      }
+
+      if (sourceTeam && sourceTeam !== 'ALL') {
+        query.$and = query.$and || [];
+        query.$and.push({ sourceTeam });
+      }
+    } else {
+      // ADMIN view
+      if (type === 'INWARD' || type === 'TRANSFER_IN') {
+        query.type = { $in: INWARD_TYPES };
+      } else if (type === 'OUTWARD' || type === 'TEAM_RETURN') {
+        query.type = { $in: OUTWARD_TYPES };
+      }
+      if (sourceTeam && sourceTeam !== 'ALL') {
+        query.sourceTeam = sourceTeam;
+      }
     }
 
     if (destinationTeam && destinationTeam !== 'ALL') {
-      query.destinationTeam = destinationTeam;
+      query.$and = query.$and || [];
+      query.$and.push({ destinationTeam });
     }
 
     if (mine === 'true') {
       if (isWip) {
-        query.sourceTeam = role;
-        delete query.$or;
+        query.$and = query.$and || [];
+        query.$and.push({ sourceTeam: role });
       } else if (req.user?._id) {
         query.processedBy = req.user._id;
       }
-    }
-
-    if (type && type !== 'ALL') {
-      query.type = type;
     }
 
     if (program && program !== 'ALL') {
@@ -539,12 +579,8 @@ const getTransactions = async (req, res, next) => {
         { recipient: searchRegex },
         { referenceNumber: searchRegex },
       ];
-      if (query.$or) {
-        query.$and = [{ $or: query.$or }, { $or: searchOr }];
-        delete query.$or;
-      } else {
-        query.$or = searchOr;
-      }
+      query.$and = query.$and || [];
+      query.$and.push({ $or: searchOr });
     }
 
     if (startDate || endDate) {
@@ -567,14 +603,22 @@ const getTransactions = async (req, res, next) => {
     sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
     sortOptions._id = sortOrder === 'asc' ? 1 : -1;
 
-    const [transactions, totalItems] = await Promise.all([
+    const [rawTransactions, totalItems] = await Promise.all([
       StockTransaction.find(query)
         .sort(sortOptions)
         .skip(skip)
         .limit(limitNum)
-        .populate('processedBy', 'name email'),
+        .populate('processedBy', 'name email')
+        .lean(),
       StockTransaction.countDocuments(query),
     ]);
+
+    const transactions = rawTransactions.map((t) => ({
+      ...t,
+      rawType: t.type,
+      displayType: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+      type: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+    }));
 
     res.json({
       success: true,

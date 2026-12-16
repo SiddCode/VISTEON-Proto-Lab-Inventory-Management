@@ -52,7 +52,7 @@ export default function InwardPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
   const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
-  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortBy, setSortBy] = useState('lastInwardDate');
   const [sortOrder, setSortOrder] = useState('desc');
 
   useEffect(() => {

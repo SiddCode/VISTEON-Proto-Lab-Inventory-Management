@@ -132,7 +132,11 @@ const getTeamInventory = async (req, res, next) => {
 
     const [items, totalItems, teamAgg, distinctRacks, distinctPins] = await Promise.all([
       TeamInventory.find(query)
-        .sort({ locationStatus: 1, updatedAt: -1 })
+        .sort(
+          effectiveTeam === 'FLA'
+            ? { receivedDate: -1, createdAt: -1, _id: -1 }
+            : { locationStatus: 1, updatedAt: -1, _id: -1 }
+        )
         .skip(skip)
         .limit(limitNum)
         .populate(
@@ -365,35 +369,33 @@ const getTeamTransfers = async (req, res, next) => {
     const isWip = WIP_ROLES.includes(role);
     const { type = 'ALL', team = 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
+    const INWARD_TYPES = [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN];
+    const OUTWARD_TYPES = [TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN];
     const query = {};
 
     if (isWip) {
-      // Strictly show only this WIP team's receipts (TRANSFER_IN) & returns (TEAM_RETURN)
-      query.$or = [
-        { type: TRANSACTION_TYPES.TRANSFER_IN, destinationTeam: role },
-        { type: TRANSACTION_TYPES.TEAM_RETURN, sourceTeam: role },
-      ];
-      if (type === TRANSACTION_TYPES.TRANSFER_IN) {
-        delete query.$or;
-        query.type = TRANSACTION_TYPES.TRANSFER_IN;
+      if (type === 'INWARD' || type === TRANSACTION_TYPES.TRANSFER_IN) {
+        query.type = { $in: INWARD_TYPES };
         query.destinationTeam = role;
-      } else if (type === TRANSACTION_TYPES.TEAM_RETURN) {
-        delete query.$or;
-        query.type = TRANSACTION_TYPES.TEAM_RETURN;
+      } else if (type === 'OUTWARD' || type === TRANSACTION_TYPES.TEAM_RETURN) {
+        query.type = { $in: OUTWARD_TYPES };
         query.sourceTeam = role;
+      } else {
+        query.$or = [
+          { type: { $in: INWARD_TYPES }, destinationTeam: role },
+          { type: { $in: OUTWARD_TYPES }, sourceTeam: role },
+        ];
       }
     } else {
-      if (type !== 'ALL') {
+      if (type === 'INWARD' || type === TRANSACTION_TYPES.TRANSFER_IN) {
+        query.type = { $in: INWARD_TYPES };
+      } else if (type === 'OUTWARD' || type === TRANSACTION_TYPES.TEAM_RETURN) {
+        query.type = { $in: OUTWARD_TYPES };
+      } else if (type !== 'ALL') {
         query.type = type;
       } else {
-        // Focus on inter-team transfer/inward/outward audit entries
         query.type = {
-          $in: [
-            TRANSACTION_TYPES.INWARD,
-            TRANSACTION_TYPES.OUTWARD,
-            TRANSACTION_TYPES.TRANSFER_IN,
-            TRANSACTION_TYPES.TEAM_RETURN,
-          ],
+          $in: [...INWARD_TYPES, ...OUTWARD_TYPES],
         };
       }
 
@@ -425,15 +427,22 @@ const getTeamTransfers = async (req, res, next) => {
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
-    const [transactions, totalItems] = await Promise.all([
+    const [rawTransactions, totalItems] = await Promise.all([
       StockTransaction.find(query)
-        .sort({ transactionDate: -1 })
+        .sort({ transactionDate: -1, _id: -1 })
         .skip(skip)
         .limit(limitNum)
         .populate('processedBy', 'name team')
         .lean(),
       StockTransaction.countDocuments(query),
     ]);
+
+    const transactions = rawTransactions.map((t) => ({
+      ...t,
+      rawType: t.type,
+      displayType: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+      type: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
+    }));
 
     res.json({
       success: true,

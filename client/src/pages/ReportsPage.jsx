@@ -247,14 +247,14 @@ export default function ReportsPage() {
                 <span className="block text-[10px] text-gray-400">{transferData.categorySummary.flaTransfersToTeams.count} issues</span>
               </div>
               <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
-                <span className="text-[10px] uppercase font-bold text-blue-700 block">Team Receipts</span>
+                <span className="text-[10px] uppercase font-bold text-blue-700 block">Team Inward Transfers</span>
                 <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.teamReceipts.units}</span>
-                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.teamReceipts.count} receipts</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.teamReceipts.count} inward transfers</span>
               </div>
               <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
-                <span className="text-[10px] uppercase font-bold text-purple-700 block">Team Returns</span>
+                <span className="text-[10px] uppercase font-bold text-purple-700 block">Team Outward Returns</span>
                 <span className="text-xl font-black text-[#20252B]">{transferData.categorySummary.teamReturnsToFla.units}</span>
-                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.teamReturnsToFla.count} returns</span>
+                <span className="block text-[10px] text-gray-400">{transferData.categorySummary.teamReturnsToFla.count} outward returns</span>
               </div>
               <div className="p-3.5 bg-white border border-gray-200 rounded-xl">
                 <span className="text-[10px] uppercase font-bold text-gray-500 block">Direct Outward</span>
@@ -286,9 +286,9 @@ export default function ReportsPage() {
             >
               <option value="ALL">All Movement Categories</option>
               <option value="FLA_INWARD">FLA Inward Receipts</option>
-              <option value="FLA_ISSUES">FLA Issues / Transfers</option>
-              <option value="TEAM_RECEIPTS">Team Receipts (TRANSFER_IN)</option>
-              <option value="TEAM_RETURNS">Team Returns (TEAM_RETURN)</option>
+              <option value="FLA_ISSUES">FLA Outward Issues</option>
+              <option value="TEAM_RECEIPTS">Team Inward Transfers (INWARD)</option>
+              <option value="TEAM_RETURNS">Team Outward Returns (OUTWARD)</option>
             </select>
             <select
               value={transferTeam}

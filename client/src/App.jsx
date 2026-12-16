@@ -190,7 +190,7 @@ export default function App() {
               <Route
                 path="my-transactions"
                 element={
-                  <RoleRoute allowedRoles={['ADMIN', 'FLA']}>
+                  <RoleRoute allowedRoles={ALL_ROLES}>
                     <MyTransactionsPage />
                   </RoleRoute>
                 }

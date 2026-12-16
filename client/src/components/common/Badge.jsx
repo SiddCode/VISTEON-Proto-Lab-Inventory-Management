@@ -50,24 +50,10 @@ export function StockStatusBadge({ quantity, threshold = 10 }) {
 }
 
 export function TransactionTypeBadge({ type }) {
-  if (type === 'INWARD') {
+  if (type === 'INWARD' || type === 'TRANSFER_IN') {
     return (
       <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
         INWARD
-      </span>
-    );
-  }
-  if (type === 'TRANSFER_IN') {
-    return (
-      <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
-        TEAM RECEIPT
-      </span>
-    );
-  }
-  if (type === 'TEAM_RETURN') {
-    return (
-      <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold uppercase tracking-wider bg-purple-100 text-purple-800 border border-purple-200">
-        TEAM RETURN
       </span>
     );
   }
@@ -108,7 +94,7 @@ export function RequestStatusBadge({ status }) {
     PENDING: { cls: 'bg-amber-50 text-amber-800 border-amber-200', label: 'Pending' },
     ACCEPTED: { cls: 'bg-blue-50 text-blue-800 border-blue-200', label: 'Accepted' },
     REJECTED: { cls: 'bg-rose-50 text-rose-700 border-rose-200', label: 'Rejected' },
-    PARTIALLY_ISSUED: { cls: 'bg-indigo-50 text-indigo-800 border-indigo-200', label: 'Partially Issued' },
+    PARTIALLY_ISSUED: { cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', label: 'Issued' },
     ISSUED: { cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', label: 'Issued' },
     CANCELLED: { cls: 'bg-gray-100 text-gray-600 border-gray-300', label: 'Cancelled' },
   };

@@ -57,8 +57,8 @@ const getDashboardSummary = async (req, res, next) => {
           .lean(),
         StockTransaction.find({
           $or: [
-            { type: TRANSACTION_TYPES.TRANSFER_IN, destinationTeam: role },
-            { type: TRANSACTION_TYPES.TEAM_RETURN, sourceTeam: role },
+            { type: { $in: [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN] }, destinationTeam: role },
+            { type: { $in: [TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN] }, sourceTeam: role },
           ],
         })
           .sort({ transactionDate: -1 })

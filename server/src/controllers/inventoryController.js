@@ -67,7 +67,7 @@ const getInventory = async (req, res, next) => {
       bin,
       storageBox,
       stockStatus,
-      sortBy = 'createdAt',
+      sortBy = 'lastInwardDate',
       sortOrder = 'desc',
       page = 1,
       limit = 10,
@@ -134,9 +134,10 @@ const getInventory = async (req, res, next) => {
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
-    const sortOptions = {};
-    sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
-    sortOptions._id = sortOrder === 'asc' ? 1 : -1;
+    const dir = sortOrder === 'asc' ? 1 : -1;
+    const sortOptions = { [sortBy]: dir };
+    if (sortBy !== 'createdAt') sortOptions.createdAt = -1;
+    sortOptions._id = dir;
 
     const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc] = await Promise.all([
       InventoryRecord.find(query)

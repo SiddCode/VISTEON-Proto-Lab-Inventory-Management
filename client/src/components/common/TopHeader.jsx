@@ -151,7 +151,7 @@ export default function TopHeader({ onToggleSidebar }) {
                 <path d="M206 0 L294 0 L206 147 Z" />
               </svg>
             </span>
-            VISTEON Proto Lab - Inventory Control
+            VISTEON - Inventory Management System
           </p>
         </div>
       </div>

@@ -524,7 +524,7 @@ const createDemoRequestRouter = () => {
   // -------------------------------------------------------------------------
   router.get('/', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
     const store = ensureDemoInitialized();
-    const { status = 'ALL', requestingTeam = 'ALL', q = '', page = 1, limit = 15 } = req.query;
+    const { status = 'ALL', requestingTeam = 'ALL', q = '', page = 1, limit = 10 } = req.query;
     const isWip = WIP_ROLES.includes(req.user.role);
     const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
 
@@ -538,9 +538,10 @@ const createDemoRequestRouter = () => {
     const statusCounts = {
       ALL: scoped.length,
       PENDING: scoped.filter((r) => r.status === REQUEST_STATUSES.PENDING).length,
-      ACCEPTED: scoped.filter((r) => r.status === REQUEST_STATUSES.ACCEPTED).length,
+      ACCEPTED: scoped.filter((r) =>
+        [REQUEST_STATUSES.ACCEPTED, REQUEST_STATUSES.PARTIALLY_ISSUED].includes(r.status)
+      ).length,
       REJECTED: scoped.filter((r) => r.status === REQUEST_STATUSES.REJECTED).length,
-      PARTIALLY_ISSUED: scoped.filter((r) => r.status === REQUEST_STATUSES.PARTIALLY_ISSUED).length,
       ISSUED: scoped.filter((r) => r.status === REQUEST_STATUSES.ISSUED).length,
       CANCELLED: scoped.filter((r) => r.status === REQUEST_STATUSES.CANCELLED).length,
     };
@@ -679,7 +680,7 @@ const createDemoRequestRouter = () => {
             });
           }
           target.acceptedQuantity = qty;
-          target.status = target.issuedQuantity > 0 ? REQUEST_STATUSES.PARTIALLY_ISSUED : REQUEST_STATUSES.ACCEPTED;
+          target.status = target.issuedQuantity >= qty ? REQUEST_STATUSES.ISSUED : REQUEST_STATUSES.ACCEPTED;
         }
         target.reviewedBy = req.user._id;
         target.reviewedByName = req.user.name;
@@ -743,7 +744,7 @@ const createDemoRequestRouter = () => {
         return res.status(400).json({ success: false, message: `Accepted qty must be 1..${item.requestedQuantity}.` });
       }
       item.acceptedQuantity = qty;
-      item.status = item.issuedQuantity > 0 ? REQUEST_STATUSES.PARTIALLY_ISSUED : REQUEST_STATUSES.ACCEPTED;
+      item.status = item.issuedQuantity >= qty ? REQUEST_STATUSES.ISSUED : REQUEST_STATUSES.ACCEPTED;
       if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
     }
 
@@ -905,7 +906,7 @@ const createDemoRequestRouter = () => {
         targetItem.status =
           targetItem.issuedQuantity >= targetItem.acceptedQuantity
             ? REQUEST_STATUSES.ISSUED
-            : REQUEST_STATUSES.PARTIALLY_ISSUED;
+            : REQUEST_STATUSES.ACCEPTED;
         targetItem.issuedBy = req.user._id;
         targetItem.issuedByName = req.user.name;
         targetItem.issuedAt = issuedNow;

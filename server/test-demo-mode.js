@@ -642,7 +642,116 @@ const runSuite = async () => {
 
     console.log('[PASS] 12. 4-team Outward transfers, threshold warnings, optional PO, idempotency, newest-first sorting & notifications verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (12/12 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 13. My Transactions (INWARD/OUTWARD deduped), NO PARTIALLY_ISSUED, lastInwardDate sort
+    // -------------------------------------------------------------------------
+    for (const [roleKey, expectedMin] of [
+      ['FLA', 3],
+      ['WIP_PROTO', 2],
+      ['WIP_VIPRA', 2],
+      ['WIP_WARRANTY', 2],
+    ]) {
+      const txRes = await apiCall('GET', '/api/stock/transactions?q=TRK-4T-999&limit=50', null, tokens[roleKey]);
+      assert(txRes.status === 200, `${roleKey} /api/stock/transactions failed: ${txRes.status}`);
+      const rows = txRes.data.transactions || [];
+      assert(rows.length >= expectedMin, `Expected >=${expectedMin} rows for ${roleKey}, got ${rows.length}`);
+      const seenTransfers = new Set();
+      for (const r of rows) {
+        assert(
+          r.type === 'INWARD' || r.type === 'OUTWARD',
+          `${roleKey} transaction exposed disallowed type ${r.type} (expected ONLY INWARD or OUTWARD)`
+        );
+        if (r.transferId) {
+          assert(!seenTransfers.has(r.transferId), `Duplicate transfer row ${r.transferId} for ${roleKey}`);
+          seenTransfers.add(r.transferId);
+        }
+      }
+      if (roleKey !== 'FLA') {
+        const teamTxRes = await apiCall('GET', '/api/team-inventory/transfers?q=TRK-4T-999&limit=50', null, tokens[roleKey]);
+        assert(teamTxRes.status === 200, `${roleKey} /api/team-inventory/transfers failed`);
+        const tRows = teamTxRes.data.transactions || [];
+        assert(tRows.length >= 2, `Expected >=2 deduped team transfers for ${roleKey}, got ${tRows.length}`);
+        const seenTeamTf = new Set();
+        for (const tr of tRows) {
+          assert(tr.type === 'INWARD' || tr.type === 'OUTWARD', `${roleKey} transfer exposed type ${tr.type}`);
+          if (tr.transferId) {
+            assert(!seenTeamTf.has(tr.transferId), `Duplicate transferId ${tr.transferId} in /transfers for ${roleKey}`);
+            seenTeamTf.add(tr.transferId);
+          }
+        }
+      }
+    }
+
+    // Verify request workflow never produces PARTIALLY_ISSUED on partial bulk issue
+    const olderPart = flaListPage1.data.items.find((it) => it._id !== part4Id);
+    assert(olderPart, 'Expected an older inventory item on FLA page 1');
+    const twoItemBulkRes = await apiCall(
+      'POST',
+      '/api/requests/bulk',
+      {
+        items: [
+          { inventoryRecordId: part4Id, requestedQuantity: 2, purpose: 'Bulk Item 1' },
+          { inventoryRecordId: olderPart._id, requestedQuantity: 2, purpose: 'Bulk Item 2' },
+        ],
+      },
+      tokens.WIP_PROTO
+    );
+    assert(twoItemBulkRes.status === 201, 'Two-item bulk request failed');
+    const twoBulkId = twoItemBulkRes.data.request._id;
+    await apiCall('PATCH', `/api/requests/${twoBulkId}/accept`, {}, tokens.FLA);
+
+    // Issue only item 1 -> completed item becomes ISSUED, unissued stays ACCEPTED, parent stays ACCEPTED (never PARTIALLY_ISSUED)
+    const item1IssueRes = await apiCall(
+      'POST',
+      `/api/requests/${twoBulkId}/issue`,
+      { items: [{ itemId: twoItemBulkRes.data.request.items[0]._id, issueQuantity: 2 }] },
+      tokens.FLA
+    );
+    assert(item1IssueRes.status === 200, `Partial bulk item issue failed: ${JSON.stringify(item1IssueRes.data)}`);
+    assert(
+      item1IssueRes.data.request.status === 'ACCEPTED',
+      `Expected parent status ACCEPTED (never PARTIALLY_ISSUED), got ${item1IssueRes.data.request.status}`
+    );
+    assert(
+      item1IssueRes.data.request.items[0].status === 'ISSUED',
+      `Expected issued item status ISSUED, got ${item1IssueRes.data.request.items[0].status}`
+    );
+    assert(
+      item1IssueRes.data.request.items[1].status === 'ACCEPTED',
+      `Expected unissued item status ACCEPTED, got ${item1IssueRes.data.request.items[1].status}`
+    );
+
+    const reqListCheck = await apiCall('GET', '/api/requests?limit=10', null, tokens.FLA);
+    assert(
+      reqListCheck.status === 200 && reqListCheck.data.statusCounts.PARTIALLY_ISSUED === undefined,
+      'statusCounts must not contain PARTIALLY_ISSUED'
+    );
+
+    // Verify additional inward stock on an older item moves it to the top of FLA page 1
+    await new Promise((r) => setTimeout(r, 20));
+    const addInwardRes = await apiCall(
+      'POST',
+      '/api/stock/inward',
+      { inventoryRecordId: olderPart._id, quantity: 3, remarks: 'Re-inward sort verification' },
+      tokens.FLA
+    );
+    assert(addInwardRes.status === 200 || addInwardRes.status === 201, `Additional inward failed: ${addInwardRes.status}`);
+    const flaSortedAfterInward = await apiCall('GET', '/api/inventory?limit=5&page=1', null, tokens.FLA);
+    assert(
+      flaSortedAfterInward.data.items[0]._id === olderPart._id,
+      `Expected recently inwarded item ${olderPart.partNumber} first on page 1, got ${flaSortedAfterInward.data.items[0]?.partNumber}`
+    );
+    const flaSortedPage2 = await apiCall('GET', '/api/inventory?limit=5&page=2', null, tokens.FLA);
+    assert(
+      flaSortedPage2.status === 200 &&
+        flaSortedPage2.data.items.length > 0 &&
+        !flaSortedPage2.data.items.some((p2) => p2._id === olderPart._id),
+      'Page 2 must remain properly sorted and disjoint from newly inwarded page 1 top item'
+    );
+
+    console.log('[PASS] 13. INWARD/OUTWARD transaction dedup, no PARTIALLY_ISSUED status, and lastInwardDate sorting verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (13/13 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

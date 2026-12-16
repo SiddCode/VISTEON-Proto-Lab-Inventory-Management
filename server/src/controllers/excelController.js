@@ -524,13 +524,13 @@ const executeImport = async (req, res, next) => {
                     rack: cleanRack,
                     bin: cleanBin,
                     assignedLocation: combinedLoc,
+                    receivedDate: new Date(),
                     lastTransferredBy: req.user?._id,
                     active: true,
                   },
                   $setOnInsert: {
                     inventoryRecord: updated._id,
                     owningTeam: 'FLA',
-                    receivedDate: new Date(),
                   },
                 },
                 { upsert: true }

@@ -136,7 +136,7 @@ export default function Sidebar({ isOpen, onClose }) {
         {/* Team Context Badge */}
         <div className="px-5 py-3 border-b border-gray-800/80 bg-[#171B20]/30">
           <div className="flex items-center justify-between text-[11px] text-gray-400 font-semibold tracking-wider uppercase">
-            <span>{user?.team || role || 'Proto Lab'}</span>
+            <span>{user?.team || role || 'Inventory'}</span>
             <span className="flex items-center text-emerald-400 font-normal">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1 animate-pulse"></span>
               Live Sync
@@ -207,7 +207,7 @@ export default function Sidebar({ isOpen, onClose }) {
         <div className="p-4 border-t border-gray-800 bg-[#171B20]/40 text-xs text-gray-400">
           <div className="flex items-center gap-2 mb-1">
             <Layers className="w-4 h-4 text-[#F58220]" />
-            <span className="font-semibold text-gray-300">VISTEON Proto lab</span>
+            <span className="font-semibold text-gray-300">VISTEON Data Intelligence</span>
           </div>
           <p className="text-[11px] text-gray-500 leading-tight">
             Team Inventory &amp; Request Platform

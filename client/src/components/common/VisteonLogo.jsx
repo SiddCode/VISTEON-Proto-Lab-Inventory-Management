@@ -4,7 +4,7 @@ export default function VisteonLogo({
   variant = 'default',
   className = 'h-8',
   showText = true,
-  subtitle = 'Proto Lab - Inventory Management System',
+  subtitle = 'Inventory Management System',
   useImage = false,
 }) {
   // Brand colors: Primary Orange #F58220, Charcoal #20252B, White #FFFFFF

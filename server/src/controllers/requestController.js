@@ -112,14 +112,12 @@ const recomputeParentFromItems = (requestDoc) => {
   requestDoc.acceptedQuantity = accSum;
   requestDoc.issuedQuantity = issSum;
 
-  if (hasPartial || (hasIssued && (hasPending || hasAccepted))) {
-    requestDoc.status = REQUEST_STATUSES.PARTIALLY_ISSUED;
+  if (hasAccepted || hasPartial || hasPending) {
+    requestDoc.status = (hasAccepted || hasPartial)
+      ? REQUEST_STATUSES.ACCEPTED
+      : REQUEST_STATUSES.PENDING;
   } else if (hasIssued) {
     requestDoc.status = REQUEST_STATUSES.ISSUED;
-  } else if (hasAccepted) {
-    requestDoc.status = REQUEST_STATUSES.ACCEPTED;
-  } else if (hasPending) {
-    requestDoc.status = REQUEST_STATUSES.PENDING;
   } else if (hasRejected) {
     requestDoc.status = REQUEST_STATUSES.REJECTED;
   } else if (hasCancelled) {
@@ -524,12 +522,13 @@ const getRequests = async (req, res, next) => {
       PENDING: 0,
       ACCEPTED: 0,
       REJECTED: 0,
-      PARTIALLY_ISSUED: 0,
       ISSUED: 0,
       CANCELLED: 0,
     };
     statusCountsAgg.forEach((entry) => {
-      if (statusCounts[entry._id] !== undefined) {
+      if (entry._id === REQUEST_STATUSES.PARTIALLY_ISSUED) {
+        statusCounts.ACCEPTED += entry.count;
+      } else if (statusCounts[entry._id] !== undefined) {
         statusCounts[entry._id] = entry.count;
       }
       statusCounts.ALL += entry.count;
@@ -937,7 +936,7 @@ const issueRequestComponents = async (req, res, next) => {
         message:
           requestDoc.status === REQUEST_STATUSES.ISSUED
             ? `Request ${requestDoc.requestId} has already been fully issued.`
-            : `No ACCEPTED or PARTIALLY_ISSUED items awaiting issue in ${requestDoc.requestId} (current status: ${requestDoc.status}).`,
+            : `No ACCEPTED items awaiting issue in ${requestDoc.requestId} (current status: ${requestDoc.status}).`,
       });
     }
 
@@ -1146,7 +1145,7 @@ const issueRequestComponents = async (req, res, next) => {
 
       updatedItem.status = isItemFull
         ? REQUEST_STATUSES.ISSUED
-        : REQUEST_STATUSES.PARTIALLY_ISSUED;
+        : REQUEST_STATUSES.ACCEPTED;
       updatedItem.issuedBy = req.user._id;
       updatedItem.issuedByName = req.user.name;
       updatedItem.issuedAt = now;
