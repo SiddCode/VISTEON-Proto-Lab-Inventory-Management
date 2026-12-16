@@ -13,6 +13,7 @@ import {
   History,
   FileCheck2,
   X,
+  Layers,
   Bell,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
