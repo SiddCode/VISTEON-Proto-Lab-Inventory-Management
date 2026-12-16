@@ -500,6 +500,7 @@ const executeImport = async (req, res, next) => {
           } else if (effectiveMode === 'IMPORT_AS_INWARD_RECEIPT') {
             // Record genuine inward receipt transaction if qty > 0 — preserve existing barcode
             if (parsedQty > 0) {
+              const receiptTimestamp = new Date();
               const updated = await InventoryRecord.findOneAndUpdate(
                 { _id: existing._id },
                 {
@@ -508,7 +509,7 @@ const executeImport = async (req, res, next) => {
                     rack: cleanRack,
                     bin: cleanBin,
                     storageBox: combinedLoc,
-                    lastInwardDate: new Date(),
+                    lastInwardDate: receiptTimestamp,
                     updatedBy: req.user?._id,
                   },
                 },
@@ -524,7 +525,7 @@ const executeImport = async (req, res, next) => {
                     rack: cleanRack,
                     bin: cleanBin,
                     assignedLocation: combinedLoc,
-                    receivedDate: new Date(),
+                    receivedDate: receiptTimestamp,
                     lastTransferredBy: req.user?._id,
                     active: true,
                   },
@@ -549,7 +550,7 @@ const executeImport = async (req, res, next) => {
                 bin: cleanBin,
                 storageBox: combinedLoc,
                 quantity: parsedQty,
-                transactionDate: new Date(),
+                transactionDate: receiptTimestamp,
                 destinationTeam: 'FLA',
                 referenceNumber: 'EXCEL-IMPORT-RECEIPT',
                 remarks: `Stock Receipt imported via Excel: ${row.remarks || 'Batch inward'}`,
@@ -584,6 +585,8 @@ const executeImport = async (req, res, next) => {
 
         const cleanPoNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
 
+        const importTimestamp = new Date();
+
         // Create new record
         const newRecord = await InventoryRecord.create({
           partNumber: cleanPartNumber,
@@ -601,7 +604,7 @@ const executeImport = async (req, res, next) => {
           bin: cleanBin,
           storageBox: combinedLoc,
           remarks: row.remarks ? row.remarks.trim() : 'Imported via Excel Batch',
-          lastInwardDate: new Date(),
+          lastInwardDate: importTimestamp,
           createdBy: req.user?._id,
           updatedBy: req.user?._id,
         });
@@ -628,7 +631,7 @@ const executeImport = async (req, res, next) => {
           assignedLocation: combinedLoc,
           rack: cleanRack,
           bin: cleanBin,
-          receivedDate: new Date(),
+          receivedDate: importTimestamp,
           lastTransferredBy: req.user?._id,
           active: true,
         });
@@ -648,7 +651,7 @@ const executeImport = async (req, res, next) => {
             bin: cleanBin,
             storageBox: combinedLoc,
             quantity: parsedQty,
-            transactionDate: new Date(),
+            transactionDate: importTimestamp,
             destinationTeam: 'FLA',
             referenceNumber: 'EXCEL-INITIAL-IMPORT',
             remarks: 'Initial stock from Excel upload',

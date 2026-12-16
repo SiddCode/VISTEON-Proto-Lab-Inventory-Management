@@ -13,6 +13,7 @@ const {
   mergeKnownPrograms,
   resolveProgramSelection,
   resolveWipDestination,
+  resolveInwardTimestamp,
 } = require('../utils/programHelper');
 const { createTeamNotification } = require('./notificationController');
 
@@ -134,10 +135,23 @@ const getInventory = async (req, res, next) => {
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
+    const allowedSortFields = [
+      'lastInwardDate',
+      'partNumber',
+      'mpn',
+      'trackingId',
+      'barcode',
+      'program',
+      'availableQuantity',
+      'minStockThreshold',
+      'rack',
+      'bin',
+      'createdAt',
+      'updatedAt',
+    ];
+    const safeSortBy = allowedSortFields.includes(sortBy) ? sortBy : 'lastInwardDate';
     const dir = sortOrder === 'asc' ? 1 : -1;
-    const sortOptions = { [sortBy]: dir };
-    if (sortBy !== 'createdAt') sortOptions.createdAt = -1;
-    sortOptions._id = dir;
+    const sortOptions = { [safeSortBy]: dir, _id: -1 };
 
     const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc] = await Promise.all([
       InventoryRecord.find(query)
@@ -372,7 +386,7 @@ const createPart = async (req, res, next) => {
       });
     }
 
-    const effectiveDate = inwardDate ? new Date(inwardDate) : new Date();
+    const effectiveDate = resolveInwardTimestamp(inwardDate);
 
     // Create the inventory record (stock enters FLA Central Inventory; WIP team receives only after physical issue)
     const newRecord = await InventoryRecord.create({

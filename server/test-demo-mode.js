@@ -749,7 +749,110 @@ const runSuite = async () => {
       'Page 2 must remain properly sorted and disjoint from newly inwarded page 1 top item'
     );
 
-    console.log('[PASS] 13. INWARD/OUTWARD transaction dedup, no PARTIALLY_ISSUED status, and lastInwardDate sorting verified.');
+    // Verify Master Inventory Catalog (/api/team-inventory/consolidated & /api/team-inventory?team=FLA)
+    // ALWAYS places newly inwarded component (VIN 23) first even when UI sends date-only inwardDate ("YYYY-MM-DD")
+    const todayDateOnly = new Date().toISOString().split('T')[0];
+    await new Promise((r) => setTimeout(r, 20));
+    const vin23Res = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'VIN 23',
+        mpn: 'MPN-VIN-23',
+        trackingId: 'TRK-VIN-23',
+        program: 'Tata',
+        destination: 'WIP PROTO',
+        quantity: 25,
+        minStockThreshold: 5,
+        rack: 'Rack A',
+        bin: 'BIN-23',
+        inwardDate: todayDateOnly,
+      },
+      tokens.FLA
+    );
+    assert(vin23Res.status === 201, `Creating VIN 23 failed: ${JSON.stringify(vin23Res.data)}`);
+    const vin23Id = vin23Res.data.item._id;
+
+    for (const ep of [
+      '/api/inventory?limit=5&page=1',
+      '/api/team-inventory/consolidated?limit=5&page=1',
+      '/api/team-inventory?team=FLA&includeZero=true&limit=5&page=1',
+    ]) {
+      const r = await apiCall('GET', ep, null, tokens.FLA);
+      assert(r.status === 200 && r.data.items?.length > 0, `${ep} failed`);
+      const firstPart = ep.includes('consolidated') || ep.startsWith('/api/inventory')
+        ? r.data.items[0].partNumber
+        : r.data.items[0].inventoryRecord?.partNumber;
+      assert(firstPart === 'VIN 23', `Expected VIN 23 first on ${ep}, got ${firstPart}`);
+    }
+
+    // Inward another component alphabetically BEFORE VIN 23 -> still must appear ABOVE VIN 23!
+    await new Promise((r) => setTimeout(r, 20));
+    const aaaAfterRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'AAA-SORT-CHECK',
+        mpn: 'MPN-AAA-SORT',
+        trackingId: 'TRK-AAA-SORT',
+        program: 'Tata',
+        destination: 'WIP VIPRA',
+        quantity: 12,
+        minStockThreshold: 3,
+        rack: 'Rack B',
+        bin: 'BIN-02',
+        inwardDate: todayDateOnly,
+      },
+      tokens.FLA
+    );
+    assert(aaaAfterRes.status === 201, 'Creating AAA-SORT-CHECK failed');
+
+    for (const ep of [
+      '/api/inventory?limit=5&page=1',
+      '/api/team-inventory/consolidated?limit=5&page=1',
+      '/api/team-inventory?team=FLA&includeZero=true&limit=5&page=1',
+    ]) {
+      const r = await apiCall('GET', ep, null, tokens.FLA);
+      const p0 = ep.includes('team-inventory?team=FLA') ? r.data.items[0].inventoryRecord?.partNumber : r.data.items[0].partNumber;
+      const p1 = ep.includes('team-inventory?team=FLA') ? r.data.items[1].inventoryRecord?.partNumber : r.data.items[1].partNumber;
+      assert(p0 === 'AAA-SORT-CHECK' && p1 === 'VIN 23', `Expected [AAA-SORT-CHECK, VIN 23] on ${ep}, got [${p0}, ${p1}]`);
+    }
+
+    // Re-inward VIN 23 -> VIN 23 jumps back to row 0 above AAA-SORT-CHECK on all 3 endpoints!
+    await new Promise((r) => setTimeout(r, 20));
+    const reInwardVin = await apiCall(
+      'POST',
+      '/api/stock/inward',
+      { inventoryRecordId: vin23Id, quantity: 5, remarks: 'Re-inward VIN 23 to top', inwardDate: todayDateOnly },
+      tokens.FLA
+    );
+    assert(reInwardVin.status === 201, 'Re-inward VIN 23 failed');
+
+    for (const ep of [
+      '/api/inventory?limit=5&page=1',
+      '/api/team-inventory/consolidated?limit=5&page=1',
+      '/api/team-inventory?team=FLA&includeZero=true&limit=5&page=1',
+    ]) {
+      const r = await apiCall('GET', ep, null, tokens.FLA);
+      const p0 = ep.includes('team-inventory?team=FLA') ? r.data.items[0].inventoryRecord?.partNumber : r.data.items[0].partNumber;
+      const p1 = ep.includes('team-inventory?team=FLA') ? r.data.items[1].inventoryRecord?.partNumber : r.data.items[1].partNumber;
+      assert(p0 === 'VIN 23' && p1 === 'AAA-SORT-CHECK', `Expected [VIN 23, AAA-SORT-CHECK] after re-inward on ${ep}, got [${p0}, ${p1}]`);
+    }
+
+    // Check consolidated Page 2 ordering by lastInwardDate desc and search preservation
+    const consP1 = await apiCall('GET', '/api/team-inventory/consolidated?limit=5&page=1', null, tokens.FLA);
+    const consP2 = await apiCall('GET', '/api/team-inventory/consolidated?limit=5&page=2', null, tokens.FLA);
+    assert(consP2.status === 200 && consP2.data.items.length > 0, 'Consolidated page 2 must return remaining items');
+    const lastP1Date = new Date(consP1.data.items[consP1.data.items.length - 1].lastInwardDate).getTime();
+    const firstP2Date = new Date(consP2.data.items[0].lastInwardDate).getTime();
+    assert(lastP1Date >= firstP2Date, `Consolidated page 2 newest (${firstP2Date}) exceeded page 1 oldest (${lastP1Date})`);
+    const filteredCons = await apiCall('GET', '/api/team-inventory/consolidated?program=Tata&limit=10&page=1', null, tokens.FLA);
+    assert(
+      filteredCons.data.items[0].partNumber === 'VIN 23' && filteredCons.data.items[1].partNumber === 'AAA-SORT-CHECK',
+      'Filtered consolidated results must preserve newest-first lastInwardDate order'
+    );
+
+    console.log('[PASS] 13. INWARD/OUTWARD dedup, no PARTIALLY_ISSUED, and VIN 23 newest-first sorting across all FLA APIs verified.');
 
     console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (13/13 Groups, All 5 Roles).');
   } finally {

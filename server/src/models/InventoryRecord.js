@@ -162,5 +162,6 @@ inventoryRecordSchema.index({ program: 1, availableQuantity: 1 });
 inventoryRecordSchema.index({ partNumber: 1, mpn: 1 });
 inventoryRecordSchema.index({ rack: 1, bin: 1 });
 inventoryRecordSchema.index({ active: 1, availableQuantity: 1, minStockThreshold: 1 });
+inventoryRecordSchema.index({ lastInwardDate: -1, _id: -1 });
 
 module.exports = mongoose.model('InventoryRecord', inventoryRecordSchema);

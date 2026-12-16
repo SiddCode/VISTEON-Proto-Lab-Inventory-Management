@@ -9,7 +9,7 @@ const {
 } = require('../config/constants');
 const { generateTxnId } = require('./inventoryController');
 const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
-const { resolveOutwardDestination } = require('../utils/programHelper');
+const { resolveOutwardDestination, resolveInwardTimestamp } = require('../utils/programHelper');
 const { createTeamNotification } = require('./notificationController');
 
 // @desc    Receive additional stock for an existing part (Inward Receipt)
@@ -43,11 +43,13 @@ const receiveStock = async (req, res, next) => {
       });
     }
 
+    const effectiveDate = resolveInwardTimestamp(inwardDate);
+
     // Atomic update to prevent race conditions
     const updateFields = {
       $inc: { availableQuantity: parsedQty },
       $set: {
-        lastInwardDate: inwardDate ? new Date(inwardDate) : new Date(),
+        lastInwardDate: effectiveDate,
         updatedBy: req.user?._id,
       },
     };
@@ -86,8 +88,6 @@ const receiveStock = async (req, res, next) => {
       updateFields,
       { new: true }
     );
-
-    const effectiveDate = inwardDate ? new Date(inwardDate) : new Date();
 
     // Sync FLA Central Inventory balance in TeamInventory
     await TeamInventory.findOneAndUpdate(

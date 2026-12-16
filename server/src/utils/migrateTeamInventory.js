@@ -1,6 +1,8 @@
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const TeamStorageLocation = require('../models/TeamStorageLocation');
+const StockTransaction = require('../models/StockTransaction');
+const { TRANSACTION_TYPES } = require('../config/constants');
 
 const DEFAULT_TEAM_STORAGE_CONFIG = {
   FLA: [
@@ -136,6 +138,84 @@ const migrateTeamInventoryBalances = async () => {
       },
     }
   );
+
+  // 6. Sync InventoryRecord.lastInwardDate & FLA TeamInventory.receivedDate from actual INWARD transactions
+  const inwardTxs = await StockTransaction.find(
+    { type: TRANSACTION_TYPES.INWARD, inventoryRecord: { $ne: null } },
+    'inventoryRecord transactionDate createdAt'
+  ).lean();
+
+  const latestMap = new Map();
+  for (const tx of inwardTxs) {
+    const key = String(tx.inventoryRecord);
+    const txDate = tx.transactionDate ? new Date(tx.transactionDate) : null;
+    const created = tx.createdAt ? new Date(tx.createdAt) : null;
+    // Recover real submission time if a date-only input ("YYYY-MM-DD") collapsed transactionDate to 00:00:00.000Z
+    let effective = txDate || created;
+    if (
+      txDate &&
+      created &&
+      txDate.getUTCHours() === 0 &&
+      txDate.getUTCMinutes() === 0 &&
+      txDate.getUTCSeconds() === 0 &&
+      txDate.getUTCMilliseconds() === 0 &&
+      Math.abs(created.getTime() - txDate.getTime()) < 86400000 * 2
+    ) {
+      effective = created;
+    }
+    if (effective) {
+      const prev = latestMap.get(key);
+      if (!prev || effective.getTime() > prev.getTime()) {
+        latestMap.set(key, effective);
+      }
+    }
+  }
+
+  if (activeRecords.length > 0) {
+    const flaBalances = await TeamInventory.find({ owningTeam: 'FLA', active: true }, 'inventoryRecord receivedDate').lean();
+    const flaDateMap = new Map(flaBalances.map((b) => [String(b.inventoryRecord), b.receivedDate]));
+
+    const invOps = [];
+    const flaOps = [];
+    for (const rec of activeRecords) {
+      const txMax = latestMap.get(String(rec._id));
+      const txMs = txMax ? txMax.getTime() : 0;
+      const cur = rec.lastInwardDate ? new Date(rec.lastInwardDate) : null;
+      const curMs = cur ? cur.getTime() : 0;
+      const createdMs = rec.createdAt ? new Date(rec.createdAt).getTime() : Date.now();
+      const curIsMidnight =
+        cur &&
+        cur.getUTCHours() === 0 &&
+        cur.getUTCMinutes() === 0 &&
+        cur.getUTCSeconds() === 0 &&
+        cur.getUTCMilliseconds() === 0;
+      const targetMs = txMs ? (curIsMidnight ? Math.max(txMs, createdMs) : Math.max(txMs, curMs)) : curMs || createdMs;
+      const targetDate = new Date(targetMs);
+
+      if (!cur || Math.abs(targetMs - curMs) > 0) {
+        invOps.push({
+          updateOne: {
+            filter: { _id: rec._id },
+            update: { $set: { lastInwardDate: targetDate } },
+          },
+        });
+      }
+
+      const curFlaDate = flaDateMap.get(String(rec._id));
+      const curFlaMs = curFlaDate ? new Date(curFlaDate).getTime() : 0;
+      if (!curFlaDate || Math.abs(targetMs - curFlaMs) > 0) {
+        flaOps.push({
+          updateOne: {
+            filter: { inventoryRecord: rec._id, owningTeam: 'FLA' },
+            update: { $set: { receivedDate: targetDate } },
+          },
+        });
+      }
+    }
+
+    if (invOps.length > 0) await InventoryRecord.bulkWrite(invOps);
+    if (flaOps.length > 0) await TeamInventory.bulkWrite(flaOps);
+  }
 };
 
 module.exports = migrateTeamInventoryBalances;

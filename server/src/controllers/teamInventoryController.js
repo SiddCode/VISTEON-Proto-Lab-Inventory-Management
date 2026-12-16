@@ -134,7 +134,7 @@ const getTeamInventory = async (req, res, next) => {
       TeamInventory.find(query)
         .sort(
           effectiveTeam === 'FLA'
-            ? { receivedDate: -1, createdAt: -1, _id: -1 }
+            ? { receivedDate: -1, _id: -1 }
             : { locationStatus: 1, updatedAt: -1, _id: -1 }
         )
         .skip(skip)
@@ -239,9 +239,9 @@ const getConsolidatedInventory = async (req, res, next) => {
     const [records, totalItems, { totals, consolidatedTotalUnits }] = await Promise.all([
       InventoryRecord.find(
         masterQuery,
-        '_id partNumber mpn trackingId barcode program trackingMode availableQuantity minStockThreshold rack bin storageBox'
+        '_id partNumber mpn trackingId barcode program trackingMode availableQuantity minStockThreshold rack bin storageBox lastInwardDate'
       )
-        .sort({ partNumber: 1 })
+        .sort({ lastInwardDate: -1, _id: -1 })
         .skip(skip)
         .limit(limitNum)
         .lean(),

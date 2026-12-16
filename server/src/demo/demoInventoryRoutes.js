@@ -31,6 +31,7 @@ const {
   resolveProgramSelection,
   resolveWipDestination,
   resolveOutwardDestination,
+  resolveInwardTimestamp,
 } = require('../utils/programHelper');
 
 const upload = multer({
@@ -660,15 +661,23 @@ const createDemoInventoryRouters = () => {
 
     const dir = sortOrder === 'asc' ? 1 : -1;
     list.sort((a, b) => {
+      if (sortBy === 'lastInwardDate' || sortBy === 'createdAt' || sortBy === 'updatedAt') {
+        const ta = new Date(a[sortBy] || a.createdAt || 0).getTime();
+        const tb = new Date(b[sortBy] || b.createdAt || 0).getTime();
+        const diff = (ta - tb) * dir;
+        if (diff !== 0) return diff;
+        return String(b._id).localeCompare(String(a._id));
+      }
       const av = a[sortBy];
       const bv = b[sortBy];
-      if (av instanceof Date || bv instanceof Date || sortBy === 'lastInwardDate' || sortBy === 'createdAt' || sortBy === 'updatedAt') {
-        const diff = (new Date(av || 0).getTime() - new Date(bv || 0).getTime()) * dir;
+      if (typeof av === 'number' && typeof bv === 'number') {
+        const diff = (av - bv) * dir;
         if (diff !== 0) return diff;
-        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        return String(b._id).localeCompare(String(a._id));
       }
-      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-      return String(av || '').localeCompare(String(bv || '')) * dir;
+      const cmp = String(av || '').localeCompare(String(bv || '')) * dir;
+      if (cmp !== 0) return cmp;
+      return String(b._id).localeCompare(String(a._id));
     });
 
     const { slice, pagination } = paginateArray(list, page, limit);
@@ -792,7 +801,7 @@ const createDemoInventoryRouters = () => {
     }
 
     const now = new Date();
-    const effectiveDate = inwardDate ? new Date(inwardDate) : now;
+    const effectiveDate = resolveInwardTimestamp(inwardDate);
     const binUpper = String(bin).trim().toUpperCase();
     const barcode = generateDemoBarcode(store);
 
@@ -1003,7 +1012,7 @@ const createDemoInventoryRouters = () => {
     record.storageBox = `${record.rack} / ${record.bin}`;
 
     const now = new Date();
-    const effectiveDate = inwardDate ? new Date(inwardDate) : now;
+    const effectiveDate = resolveInwardTimestamp(inwardDate);
     record.availableQuantity += parsedQty;
     record.lastInwardDate = effectiveDate;
     record.updatedBy = req.user._id;
@@ -1087,7 +1096,12 @@ const createDemoInventoryRouters = () => {
             .some((f) => String(f).toLowerCase().includes(needle))
         );
       }
-      list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      list.sort((a, b) => {
+        const tb = new Date(b.lastInwardDate || b.createdAt || 0).getTime();
+        const ta = new Date(a.lastInwardDate || a.createdAt || 0).getTime();
+        if (tb !== ta) return tb - ta;
+        return String(b._id).localeCompare(String(a._id));
+      });
       const { slice, pagination } = paginateArray(list, page, limit);
       const items = slice.map((r) => ({
         ...r,

@@ -117,9 +117,12 @@ const createDemoTeamRouters = () => {
 
     list.sort((a, b) => {
       if (effectiveTeam === 'FLA') {
-        const diff = new Date(b.receivedDate || b.createdAt || 0) - new Date(a.receivedDate || a.createdAt || 0);
-        if (diff !== 0) return diff;
-        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+        const ma = masterMap.get(String(a.inventoryRecord));
+        const mb = masterMap.get(String(b.inventoryRecord));
+        const ta = new Date(ma?.lastInwardDate || a.receivedDate || a.createdAt || 0).getTime();
+        const tb = new Date(mb?.lastInwardDate || b.receivedDate || b.createdAt || 0).getTime();
+        if (tb !== ta) return tb - ta;
+        return String(b._id).localeCompare(String(a._id));
       }
       if (a.locationStatus !== b.locationStatus) {
         return String(a.locationStatus).localeCompare(String(b.locationStatus));
@@ -235,7 +238,12 @@ const createDemoTeamRouters = () => {
         [r.partNumber, r.mpn, r.trackingId, r.barcode].filter(Boolean).some((f) => String(f).toLowerCase().includes(needle))
       );
     }
-    parts.sort((a, b) => a.partNumber.localeCompare(b.partNumber));
+    parts.sort((a, b) => {
+      const ta = new Date(a.lastInwardDate || a.createdAt || 0).getTime();
+      const tb = new Date(b.lastInwardDate || b.createdAt || 0).getTime();
+      if (tb !== ta) return tb - ta;
+      return String(b._id).localeCompare(String(a._id));
+    });
     const { slice, pagination } = paginateArray(parts, page, limit);
 
     const items = slice.map((r) => {

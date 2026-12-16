@@ -7,7 +7,15 @@ const {
   INVENTORY_TEAM_LABELS,
 } = require('../config/constants');
 
-const newObjectId = () => crypto.randomBytes(12).toString('hex');
+let demoObjectIdSeq = Math.floor(Math.random() * 0xffffff);
+const newObjectId = () => {
+  const ts = Math.floor(Date.now() / 1000)
+    .toString(16)
+    .padStart(8, '0');
+  const rand = crypto.randomBytes(5).toString('hex');
+  demoObjectIdSeq = (demoObjectIdSeq + 1) & 0xffffff;
+  return `${ts}${rand}${demoObjectIdSeq.toString(16).padStart(6, '0')}`;
+};
 
 const DEMO_ACCOUNT_DEFINITIONS = [
   {

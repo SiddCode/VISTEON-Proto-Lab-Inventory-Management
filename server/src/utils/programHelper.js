@@ -154,9 +154,35 @@ const resolveOutwardDestination = (rawDestination, excludedSourceTeam = '') => {
   };
 };
 
+/**
+ * Resolves an inward timestamp cleanly:
+ * - Date-only inputs ("YYYY-MM-DD") from HTML <input type="date"> never collapse to 00:00:00Z.
+ *   If matching today's UTC/local calendar date, uses exact current server timestamp;
+ *   if a historical date, combines that calendar date with the current UTC time-of-day.
+ */
+const resolveInwardTimestamp = (rawDate) => {
+  const now = new Date();
+  if (!rawDate) return now;
+  const str = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const todayUtc = now.toISOString().split('T')[0];
+    const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (str === todayUtc || str === todayLocal) {
+      return now;
+    }
+    const [y, m, d] = str.split('-').map(Number);
+    return new Date(
+      Date.UTC(y, m - 1, d, now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds(), now.getUTCMilliseconds())
+    );
+  }
+  const parsed = new Date(rawDate);
+  return Number.isNaN(parsed.getTime()) ? now : parsed;
+};
+
 module.exports = {
   mergeKnownPrograms,
   resolveProgramSelection,
   resolveWipDestination,
   resolveOutwardDestination,
+  resolveInwardTimestamp,
 };
