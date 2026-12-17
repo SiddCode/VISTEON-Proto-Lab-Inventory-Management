@@ -18,7 +18,9 @@ const {
   populateUserStub,
   recomputeDemoParentFromItems,
   executeDemoTeamTransfer,
+  createDemoTeamNotification,
 } = require('./demoHelpers');
+const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -950,27 +952,118 @@ const createDemoRequestRouter = () => {
   });
 
   router.patch('/:id/cancel', protectDemo, authorizeDemo('ADMIN', ...WIP_ROLES), (req, res) => {
+    if (req.user.role === 'FLA' || (req.user.role !== 'ADMIN' && !WIP_ROLES.includes(req.user.role))) {
+      return res.status(403).json({
+        success: false,
+        message: 'FLA or unauthorized roles cannot cancel another team\'s request.',
+      });
+    }
+
     const store = ensureDemoInitialized();
-    const requestDoc = store.requests.find((r) => String(r._id) === String(req.params.id));
-    if (!requestDoc) return res.status(404).json({ success: false, message: 'Component request not found.' });
-
-    const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
-    if (WIP_ROLES.includes(req.user.role) && requestDoc.requestingTeam !== userTeam) {
-      return res.status(403).json({ success: false, message: 'Cannot cancel another team request.' });
-    }
-    if ([REQUEST_STATUSES.ISSUED, REQUEST_STATUSES.PARTIALLY_ISSUED].includes(requestDoc.status)) {
-      return res.status(400).json({ success: false, message: 'Cannot cancel request after items were issued.' });
+    const requestIdKey = String(req.params.id);
+    if (store.activeIssueLocks.has(requestIdKey)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Cannot cancel while a stock issue operation is in progress for this request.',
+      });
     }
 
-    const now = new Date();
-    requestDoc.items.forEach((it) => {
-      if (it.status === REQUEST_STATUSES.PENDING || it.status === REQUEST_STATUSES.ACCEPTED) {
-        it.status = REQUEST_STATUSES.CANCELLED;
+    store.activeIssueLocks.add(requestIdKey);
+    try {
+      const requestDoc = store.requests.find((r) => String(r._id) === requestIdKey);
+      if (!requestDoc) return res.status(404).json({ success: false, message: 'Component request not found.' });
+
+      const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
+      if (req.user.role !== 'ADMIN' && requestDoc.requestingTeam !== userTeam) {
+        return res.status(403).json({ success: false, message: 'You are not authorized to cancel another team\'s request.' });
       }
-    });
-    requestDoc.updatedAt = now;
-    recomputeDemoParentFromItems(requestDoc);
-    res.json({ success: true, message: `Request ${requestDoc.requestId} cancelled.`, request: requestDoc });
+
+      if (requestDoc.status === REQUEST_STATUSES.CANCELLED) {
+        return res.status(400).json({
+          success: false,
+          message: `Request ${requestDoc.requestId} has already been cancelled.`,
+        });
+      }
+
+      if (requestDoc.status === REQUEST_STATUSES.REJECTED) {
+        return res.status(400).json({
+          success: false,
+          message: `Rejected request ${requestDoc.requestId} cannot be cancelled.`,
+        });
+      }
+
+      const hasIssuedQty =
+        (requestDoc.issuedQuantity || 0) > 0 ||
+        (requestDoc.items || []).some((it) => (it.issuedQuantity || 0) > 0) ||
+        [REQUEST_STATUSES.ISSUED, REQUEST_STATUSES.PARTIALLY_ISSUED].includes(requestDoc.status);
+
+      if (hasIssuedQty) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot cancel request ${requestDoc.requestId} because stock has already been issued.`,
+        });
+      }
+
+      if (![REQUEST_STATUSES.PENDING, REQUEST_STATUSES.ACCEPTED].includes(requestDoc.status)) {
+        return res.status(400).json({
+          success: false,
+          message: `Only PENDING or unissued ACCEPTED requests can be cancelled. Current status is ${requestDoc.status}.`,
+        });
+      }
+
+      const rawReason = req.body?.cancellationReason ?? req.body?.reason ?? '';
+      const cleanReason = String(rawReason).trim().slice(0, 500);
+      const now = new Date();
+
+      requestDoc.items.forEach((it) => {
+        if ((it.status === REQUEST_STATUSES.PENDING || it.status === REQUEST_STATUSES.ACCEPTED) && (it.issuedQuantity || 0) === 0) {
+          it.status = REQUEST_STATUSES.CANCELLED;
+          it.acceptedQuantity = 0;
+        }
+      });
+
+      requestDoc.status = REQUEST_STATUSES.CANCELLED;
+      requestDoc.acceptedQuantity = 0;
+      requestDoc.cancellationReason = cleanReason;
+      requestDoc.cancelledAt = now;
+      requestDoc.cancelledBy = req.user._id;
+      requestDoc.cancelledByName = req.user.name;
+      requestDoc.cancelledByTeam = userTeam;
+      requestDoc.updatedAt = now;
+      recomputeDemoParentFromItems(requestDoc);
+
+      const notifInfo = buildCancellationNotificationData({
+        requestDoc,
+        actorUser: req.user,
+        userTeam,
+        cancellationReason: cleanReason,
+        cancelledAt: now,
+      });
+
+      createDemoTeamNotification({
+        inventoryRecord: notifInfo.inventoryRecordSummary,
+        actorUser: req.user,
+        sourceTeam: notifInfo.sourceTeamKey,
+        destinationTeam: 'FLA',
+        destinationTeamLabel: 'FLA Central Inventory',
+        quantity: notifInfo.totalCancelledQty,
+        requestId: requestDoc.requestId,
+        cancellationReason: notifInfo.cleanReason,
+        transactionDate: now,
+        type: 'REQUEST_CANCELLED',
+        title: notifInfo.title,
+        dedupeKey: notifInfo.dedupeKey,
+        customMessage: notifInfo.message,
+      });
+
+      res.json({
+        success: true,
+        message: `Request ${requestDoc.requestId} cancelled successfully.`,
+        request: requestDoc,
+      });
+    } finally {
+      store.activeIssueLocks.delete(requestIdKey);
+    }
   });
 
   return router;

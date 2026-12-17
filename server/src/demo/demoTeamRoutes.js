@@ -974,7 +974,7 @@ const createDemoTeamRouters = () => {
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       scoped = scoped.filter((n) =>
-        [n.title, n.message, n.itemName, n.partNumber, n.mpn, n.barcode, n.poNumber, n.createdByTeamLabel, n.recipientTeamLabel]
+        [n.title, n.message, n.itemName, n.partNumber, n.mpn, n.barcode, n.poNumber, n.requestId, n.cancellationReason, n.createdByTeamLabel, n.recipientTeamLabel]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle))
       );

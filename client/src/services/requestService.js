@@ -41,8 +41,8 @@ export const requestService = {
     return response.data;
   },
 
-  async cancelRequest(id) {
-    const response = await api.patch(`/requests/${id}/cancel`);
+  async cancelRequest(id, data = {}) {
+    const response = await api.patch(`/requests/${id}/cancel`, data);
     return response.data;
   },
 

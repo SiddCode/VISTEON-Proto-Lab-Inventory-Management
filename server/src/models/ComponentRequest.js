@@ -371,6 +371,26 @@ const componentRequestSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    cancelledBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    cancelledByName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    cancelledByTeam: {
+      type: String,
+      trim: true,
+      default: '',
+    },
   },
   {
     timestamps: true,

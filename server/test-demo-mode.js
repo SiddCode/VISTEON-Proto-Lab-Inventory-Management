@@ -1002,7 +1002,64 @@ const runSuite = async () => {
 
     console.log('[PASS] 15. Read notifications auto-delete after 7 days while unread alerts stay intact.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (15/15 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 16. Request Cancellation Workflow, RBAC & FLA Notification Isolation
+    // -------------------------------------------------------------------------
+    const cxlPartRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'DEMO-CXL-PART',
+        mpn: 'MPN-CXL-01',
+        trackingId: 'TRK-DEMO-CXL-01',
+        destination: 'WIP PROTO',
+        program: 'Skoda',
+        quantity: 50,
+        minStockThreshold: 5,
+        rack: 'Rack A',
+        bin: 'BIN-11',
+      },
+      tokens.FLA
+    );
+    assert(cxlPartRes.status === 201, 'Created part for DEMO cancellation check');
+    const cxlPart = cxlPartRes.data.item;
+
+    const cxlReqRes = await apiCall(
+      'POST',
+      '/api/requests',
+      { inventoryRecordId: cxlPart._id, requestedQuantity: 7, requiredDate: '2026-12-30', purpose: 'Cancel verify' },
+      tokens.WIP_PROTO
+    );
+    assert(cxlReqRes.status === 201, 'WIP_PROTO created request for DEMO cancellation check');
+    const cxlReq = cxlReqRes.data.request;
+
+    const cxlAcceptRes = await apiCall('PATCH', `/api/requests/${cxlReq._id}/accept`, {}, tokens.FLA);
+    assert(cxlAcceptRes.status === 200 && cxlAcceptRes.data.request.status === 'ACCEPTED', 'FLA accepted request before cancel');
+
+    const flaTryCancel = await apiCall('PATCH', `/api/requests/${cxlReq._id}/cancel`, { cancellationReason: 'FLA attempt' }, tokens.FLA);
+    assert(flaTryCancel.status === 403, 'FLA cannot cancel WIP team request (403)');
+
+    const crossTryCancel = await apiCall('PATCH', `/api/requests/${cxlReq._id}/cancel`, { cancellationReason: 'Vipra attempt' }, tokens.WIP_VIPRA);
+    assert(crossTryCancel.status === 403, 'Cross-team cancellation blocked (403)');
+
+    const okCancel = await apiCall('PATCH', `/api/requests/${cxlReq._id}/cancel`, { cancellationReason: 'Prototype design updated' }, tokens.WIP_PROTO);
+    assert(okCancel.status === 200 && okCancel.data.request.status === 'CANCELLED' && okCancel.data.request.cancellationReason === 'Prototype design updated', 'WIP_PROTO cancelled unissued ACCEPTED request');
+
+    const dupCancel = await apiCall('PATCH', `/api/requests/${cxlReq._id}/cancel`, {}, tokens.WIP_PROTO);
+    assert(dupCancel.status === 400, 'Duplicate cancellation rejected (400)');
+
+    const stockAfterCxl = await apiCall('GET', `/api/availability?q=${cxlPart.trackingId}`, null, tokens.FLA);
+    assert(stockAfterCxl.data.items[0].availableQuantity === 50, 'FLA stock remained unchanged (50) after cancellation');
+
+    const flaCxlNotif = await apiCall('GET', `/api/notifications?q=${encodeURIComponent(cxlReq.requestId)}&limit=10`, null, tokens.FLA);
+    assert(
+      (flaCxlNotif.data.notifications || []).some((n) => n.type === 'REQUEST_CANCELLED' && n.message.includes(cxlReq.requestId)),
+      'FLA received cancellation notification'
+    );
+
+    console.log('[PASS] 16. Request cancellation RBAC, stock preservation, and FLA notifications verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (16/16 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

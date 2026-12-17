@@ -1,7 +1,7 @@
 import React from 'react';
 import Modal from '../common/Modal';
 import { RequestStatusBadge, TeamBadge, ProgramBadge } from '../common/Badge';
-import { FileText, Clock, CheckCircle2, XCircle, ArrowUpFromLine, AlertTriangle, FileSpreadsheet } from 'lucide-react';
+import { FileText, Clock, CheckCircle2, XCircle, ArrowUpFromLine, AlertTriangle, FileSpreadsheet, Ban } from 'lucide-react';
 
 export default function RequestDetailsModal({ isOpen, onClose, request }) {
   if (!request) return null;
@@ -162,6 +162,20 @@ export default function RequestDetailsModal({ isOpen, onClose, request }) {
                 <XCircle className="w-3.5 h-3.5" /> Rejection Reason
               </span>
               <p className="text-rose-900 font-medium mt-0.5">{request.rejectionReason}</p>
+            </div>
+          )}
+          {request.status === 'CANCELLED' && (
+            <div className="pt-2 border-t border-gray-200 bg-gray-100/80 p-2.5 rounded-lg">
+              <span className="font-bold text-gray-700 uppercase text-[10px] flex items-center gap-1">
+                <Ban className="w-3.5 h-3.5 text-rose-600" /> Cancellation Details
+              </span>
+              <p className="text-gray-800 font-medium mt-0.5">
+                {request.cancellationReason || 'Cancelled by requesting team (no reason provided).'}
+              </p>
+              <div className="text-[10px] text-gray-500 mt-1">
+                Cancelled by {request.cancelledByName || request.requestingTeam}
+                {request.cancelledAt ? ` · ${formatDT(request.cancelledAt)}` : ''}
+              </div>
             </div>
           )}
         </div>

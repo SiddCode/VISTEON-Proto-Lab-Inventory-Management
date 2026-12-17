@@ -9,6 +9,7 @@ import {
   ChevronDown,
   CheckCheck,
   PackagePlus,
+  Ban,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { notificationService } from '../../services/notificationService';
@@ -215,8 +216,20 @@ export default function TopHeader({ onToggleSidebar }) {
                         !n.read ? 'bg-[#FFF3E8]/40' : ''
                       }`}
                     >
-                      <div className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${!n.read ? 'bg-[#FFF3E8] text-[#F58220]' : 'bg-gray-100 text-gray-500'}`}>
-                        <PackagePlus className="w-4 h-4" />
+                      <div
+                        className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
+                          n.type === 'REQUEST_CANCELLED'
+                            ? 'bg-rose-50 text-rose-600'
+                            : !n.read
+                              ? 'bg-[#FFF3E8] text-[#F58220]'
+                              : 'bg-gray-100 text-gray-500'
+                        }`}
+                      >
+                        {n.type === 'REQUEST_CANCELLED' ? (
+                          <Ban className="w-4 h-4" />
+                        ) : (
+                          <PackagePlus className="w-4 h-4" />
+                        )}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">

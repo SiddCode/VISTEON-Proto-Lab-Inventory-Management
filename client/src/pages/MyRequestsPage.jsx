@@ -8,6 +8,7 @@ import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
 import RequestDetailsModal from '../components/requests/RequestDetailsModal';
+import CancelRequestModal from '../components/requests/CancelRequestModal';
 import {
   FileCheck2,
   RefreshCw,
@@ -33,6 +34,9 @@ export default function MyRequestsPage() {
 
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const fetchMyRequests = async () => {
     setLoading(true);
@@ -67,15 +71,43 @@ export default function MyRequestsPage() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  const handleCancelPending = async (reqItem) => {
+  const isRequestCancellable = (reqItem) => {
+    if (!reqItem || user?.role === 'FLA') return false;
+    const isOwnerOrAdmin =
+      user?.role === 'ADMIN' ||
+      user?.team === reqItem.requestingTeam ||
+      user?.role === reqItem.requestingTeam;
+    if (!isOwnerOrAdmin) return false;
+    const statusOk = reqItem.status === 'PENDING' || reqItem.status === 'ACCEPTED';
+    const noIssuedQty =
+      (reqItem.issuedQuantity || 0) === 0 &&
+      !(reqItem.items || []).some((it) => (it.issuedQuantity || 0) > 0);
+    return statusOk && noIssuedQty;
+  };
+
+  const handleOpenCancelModal = (reqItem) => {
+    setCancelTarget(reqItem);
+    setCancelModalOpen(true);
+  };
+
+  const handleConfirmCancel = async (cancellationReason) => {
+    if (!cancelTarget || cancelling) return;
+    setCancelling(true);
     try {
-      const res = await requestService.cancelRequest(reqItem._id);
+      const res = await requestService.cancelRequest(cancelTarget._id, {
+        cancellationReason,
+      });
       if (res.success) {
         notifySuccess(res.message);
+        setCancelModalOpen(false);
+        setCancelTarget(null);
         fetchMyRequests();
+        window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
       }
     } catch (err) {
       notifyError(err.response?.data?.message || 'Unable to cancel request.');
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -155,7 +187,7 @@ export default function MyRequestsPage() {
                 <th className="py-3 px-3 text-right">Approved Qty</th>
                 <th className="py-3 px-3 text-right">Issued Qty</th>
                 <th className="py-3 px-3 text-center">Overall Status</th>
-                <th className="py-3 px-3">Rejected Items / Reason</th>
+                <th className="py-3 px-3">Reason / Remarks</th>
                 <th className="py-3 px-3 text-center">Action</th>
               </tr>
             </thead>
@@ -220,8 +252,12 @@ export default function MyRequestsPage() {
                       <td className="py-3 px-3 text-center">
                         <RequestStatusBadge status={r.status} />
                       </td>
-                      <td className="py-3 px-3 max-w-[220px] truncate text-rose-700 font-medium" title={rejectionSummary || r.flaRemarks}>
-                        {rejectionSummary ? (
+                      <td className="py-3 px-3 max-w-[220px] truncate text-rose-700 font-medium" title={r.status === 'CANCELLED' ? (r.cancellationReason || 'Cancelled by team') : (rejectionSummary || r.flaRemarks)}>
+                        {r.status === 'CANCELLED' ? (
+                          <span className="text-gray-600 font-medium">
+                            {r.cancellationReason ? `Cancelled: ${r.cancellationReason}` : 'Cancelled (No reason provided)'}
+                          </span>
+                        ) : rejectionSummary ? (
                           rejectionSummary
                         ) : r.flaRemarks ? (
                           <span className="text-gray-600 font-normal">{r.flaRemarks}</span>
@@ -243,14 +279,15 @@ export default function MyRequestsPage() {
                             <Eye className="w-3.5 h-3.5" />
                             Details
                           </button>
-                          {r.status === 'PENDING' && (
+                          {isRequestCancellable(r) && (
                             <button
                               type="button"
-                              onClick={() => handleCancelPending(r)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-700 hover:bg-rose-50 hover:text-rose-700 border border-gray-200"
+                              onClick={() => handleOpenCancelModal(r)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
+                              title="Cancel this request"
                             >
                               <Ban className="w-3 h-3" />
-                              Cancel
+                              Cancel Request
                             </button>
                           )}
                         </div>
@@ -283,6 +320,17 @@ export default function MyRequestsPage() {
           setSelectedRequest(null);
         }}
         request={selectedRequest}
+      />
+
+      <CancelRequestModal
+        isOpen={cancelModalOpen}
+        onClose={() => {
+          setCancelModalOpen(false);
+          setCancelTarget(null);
+        }}
+        request={cancelTarget}
+        onConfirm={handleConfirmCancel}
+        loading={cancelling}
       />
     </div>
   );

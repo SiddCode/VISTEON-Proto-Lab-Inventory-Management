@@ -291,7 +291,17 @@ export default function NotificationsPage() {
                           <div>
                             <div className="font-bold text-[#20252B] text-xs">{n.title || 'Inventory Update'}</div>
                             <p className="text-gray-700 mt-0.5 leading-snug">{n.message}</p>
-                            {n.itemName && n.itemName !== n.partNumber && (
+                            {n.requestId && (
+                              <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold">
+                                Request: {n.requestId}
+                              </span>
+                            )}
+                            {n.cancellationReason && (
+                              <span className="text-[11px] text-rose-700 block mt-0.5 font-medium">
+                                Reason: {n.cancellationReason}
+                              </span>
+                            )}
+                            {n.itemName && n.itemName !== n.partNumber && n.type !== 'REQUEST_CANCELLED' && (
                               <span className="text-[11px] text-gray-500 block mt-0.5">
                                 Item: {n.itemName}
                               </span>
@@ -375,10 +385,18 @@ export default function NotificationsPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() => navigate(isWip ? '/my-inventory' : '/inventory')}
+                            onClick={() =>
+                              navigate(
+                                n.type === 'REQUEST_CANCELLED'
+                                  ? '/requests'
+                                  : isWip
+                                    ? '/my-inventory'
+                                    : '/inventory'
+                              )
+                            }
                             className="text-[10px] font-semibold text-gray-500 hover:text-[#F58220] underline"
                           >
-                            Open Inventory
+                            {n.type === 'REQUEST_CANCELLED' ? 'Open Request Window' : 'Open Inventory'}
                           </button>
                         </div>
                       </td>

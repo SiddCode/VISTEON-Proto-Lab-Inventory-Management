@@ -103,6 +103,17 @@ const notificationSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    requestId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     transactionId: {
       type: String,
       trim: true,

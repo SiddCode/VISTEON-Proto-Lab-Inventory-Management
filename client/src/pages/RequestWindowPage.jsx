@@ -11,6 +11,7 @@ import { SkeletonRow } from '../components/common/LoadingSpinner';
 import RequestDetailsModal from '../components/requests/RequestDetailsModal';
 import IssueRequestModal from '../components/requests/IssueRequestModal';
 import BulkRequestManageModal from '../components/requests/BulkRequestManageModal';
+import CancelRequestModal from '../components/requests/CancelRequestModal';
 import {
   ClipboardList,
   Search,
@@ -61,6 +62,11 @@ export default function RequestWindowPage() {
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
+
+  // Cancel Modal
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const fetchRequests = async () => {
     setLoading(true);
@@ -156,15 +162,38 @@ export default function RequestWindowPage() {
     }
   };
 
-  const handleCancelPending = async (reqItem) => {
+  const isRequestCancellable = (reqItem) => {
+    if (!reqItem || user?.role === 'FLA') return false;
+    const isOwnerOrAdmin =
+      user?.role === 'ADMIN' ||
+      user?.team === reqItem.requestingTeam ||
+      user?.role === reqItem.requestingTeam;
+    if (!isOwnerOrAdmin) return false;
+    const statusOk = reqItem.status === 'PENDING' || reqItem.status === 'ACCEPTED';
+    const noIssuedQty =
+      (reqItem.issuedQuantity || 0) === 0 &&
+      !(reqItem.items || []).some((it) => (it.issuedQuantity || 0) > 0);
+    return statusOk && noIssuedQty;
+  };
+
+  const handleConfirmCancel = async (cancellationReason) => {
+    if (!cancelTarget || cancelling) return;
+    setCancelling(true);
     try {
-      const res = await requestService.cancelRequest(reqItem._id);
+      const res = await requestService.cancelRequest(cancelTarget._id, {
+        cancellationReason,
+      });
       if (res.success) {
         notifySuccess(res.message);
+        setCancelModalOpen(false);
+        setCancelTarget(null);
         fetchRequests();
+        window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
       }
     } catch (err) {
       notifyError(err.response?.data?.message || 'Cannot cancel request.');
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -368,7 +397,17 @@ export default function RequestWindowPage() {
                       {new Date(r.requiredDate).toLocaleDateString()}
                     </td>
                     <td className="py-3 px-4 text-center">
-                      <RequestStatusBadge status={r.status} />
+                      <div className="flex flex-col items-center gap-0.5">
+                        <RequestStatusBadge status={r.status} />
+                        {r.status === 'CANCELLED' && r.cancellationReason && (
+                          <span
+                            className="text-[10px] text-gray-500 max-w-[140px] truncate"
+                            title={r.cancellationReason}
+                          >
+                            {r.cancellationReason}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-center">
                       <div className="inline-flex items-center gap-1.5">
@@ -474,14 +513,17 @@ export default function RequestWindowPage() {
                           </button>
                         )}
 
-                        {isWip && r.status === 'PENDING' && (
+                        {isRequestCancellable(r) && (
                           <button
                             type="button"
-                            onClick={() => handleCancelPending(r)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-700 hover:bg-rose-50 hover:text-rose-700 border border-gray-200"
+                            onClick={() => {
+                              setCancelTarget(r);
+                              setCancelModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
                           >
                             <Ban className="w-3 h-3" />
-                            Cancel
+                            Cancel Request
                           </button>
                         )}
                       </div>
@@ -622,6 +664,18 @@ export default function RequestWindowPage() {
         }}
         request={selectedRequest}
         onUpdated={() => fetchRequests()}
+      />
+
+      {/* Cancel Request Modal */}
+      <CancelRequestModal
+        isOpen={cancelModalOpen}
+        onClose={() => {
+          setCancelModalOpen(false);
+          setCancelTarget(null);
+        }}
+        request={cancelTarget}
+        onConfirm={handleConfirmCancel}
+        loading={cancelling}
       />
     </div>
   );

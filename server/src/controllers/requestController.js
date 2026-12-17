@@ -7,6 +7,8 @@ const {
   REQUEST_STATUSES,
 } = require('../config/constants');
 const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
+const { createTeamNotification } = require('./notificationController');
+const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
 
 const generateRequestId = () => {
   const now = new Date();
@@ -118,7 +120,7 @@ const recomputeParentFromItems = (requestDoc) => {
       : REQUEST_STATUSES.PENDING;
   } else if (hasIssued) {
     requestDoc.status = REQUEST_STATUSES.ISSUED;
-  } else if (hasRejected) {
+  } else if (hasRejected && !hasCancelled) {
     requestDoc.status = REQUEST_STATUSES.REJECTED;
   } else if (hasCancelled) {
     requestDoc.status = REQUEST_STATUSES.CANCELLED;
@@ -1235,11 +1237,18 @@ const issueRequestComponents = async (req, res, next) => {
   }
 };
 
-// @desc    Cancel a pending request (Owning WIP team or ADMIN only)
+// @desc    Cancel a pending or unissued accepted request (Owning WIP team or ADMIN only)
 // @route   PATCH /api/requests/:id/cancel
-// @access  Private
+// @access  Private (ADMIN, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY)
 const cancelRequest = async (req, res, next) => {
   try {
+    if (req.user.role === 'FLA' || (req.user.role !== 'ADMIN' && !WIP_ROLES.includes(req.user.role))) {
+      return res.status(403).json({
+        success: false,
+        message: 'FLA or unauthorized roles cannot cancel another team\'s request.',
+      });
+    }
+
     const requestDoc = await ComponentRequest.findById(req.params.id);
     if (!requestDoc) {
       return res.status(404).json({
@@ -1256,30 +1265,116 @@ const cancelRequest = async (req, res, next) => {
       });
     }
 
-    await ensureItemsInitialized(requestDoc, false);
+    await ensureItemsInitialized(requestDoc, true);
 
-    if (requestDoc.status !== REQUEST_STATUSES.PENDING || (requestDoc.issuedQuantity || 0) > 0) {
+    if (requestDoc.status === REQUEST_STATUSES.CANCELLED) {
       return res.status(400).json({
         success: false,
-        message: `Only PENDING requests can be cancelled. Current status is ${requestDoc.status}.`,
+        message: `Request ${requestDoc.requestId} has already been cancelled.`,
       });
     }
 
-    for (const item of requestDoc.items) {
-      if (item.status === REQUEST_STATUSES.PENDING) {
-        item.status = REQUEST_STATUSES.CANCELLED;
-      }
+    if (requestDoc.status === REQUEST_STATUSES.REJECTED) {
+      return res.status(400).json({
+        success: false,
+        message: `Rejected request ${requestDoc.requestId} cannot be cancelled.`,
+      });
     }
 
-    requestDoc.status = REQUEST_STATUSES.CANCELLED;
-    requestDoc.cancelledAt = new Date();
-    recomputeParentFromItems(requestDoc);
-    await requestDoc.save();
+    const hasIssuedQty =
+      (requestDoc.issuedQuantity || 0) > 0 ||
+      (requestDoc.items || []).some((it) => (it.issuedQuantity || 0) > 0) ||
+      [REQUEST_STATUSES.ISSUED, REQUEST_STATUSES.PARTIALLY_ISSUED].includes(requestDoc.status);
+
+    if (hasIssuedQty) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot cancel request ${requestDoc.requestId} because stock has already been issued.`,
+      });
+    }
+
+    if (![REQUEST_STATUSES.PENDING, REQUEST_STATUSES.ACCEPTED].includes(requestDoc.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Only PENDING or unissued ACCEPTED requests can be cancelled. Current status is ${requestDoc.status}.`,
+      });
+    }
+
+    const rawReason = req.body?.cancellationReason ?? req.body?.reason ?? '';
+    const cleanReason = String(rawReason).trim().slice(0, 500);
+    const now = new Date();
+
+    // Atomic conditional update prevents concurrent cancellation + stock issue race conditions
+    // and guarantees duplicate cancellation calls cannot both succeed.
+    const updatedDoc = await ComponentRequest.findOneAndUpdate(
+      {
+        _id: requestDoc._id,
+        status: { $in: [REQUEST_STATUSES.PENDING, REQUEST_STATUSES.ACCEPTED] },
+        issuedQuantity: { $not: { $gt: 0 } },
+        items: { $not: { $elemMatch: { issuedQuantity: { $gt: 0 } } } },
+      },
+      {
+        $set: {
+          status: REQUEST_STATUSES.CANCELLED,
+          acceptedQuantity: 0,
+          cancellationReason: cleanReason,
+          cancelledAt: now,
+          cancelledBy: req.user._id,
+          cancelledByName: req.user.name,
+          cancelledByTeam: userTeam,
+          'items.$[cancellable].status': REQUEST_STATUSES.CANCELLED,
+          'items.$[cancellable].acceptedQuantity': 0,
+        },
+      },
+      {
+        arrayFilters: [
+          {
+            'cancellable.status': { $in: [REQUEST_STATUSES.PENDING, REQUEST_STATUSES.ACCEPTED] },
+            'cancellable.issuedQuantity': { $not: { $gt: 0 } },
+          },
+        ],
+        new: true,
+      }
+    );
+
+    if (!updatedDoc) {
+      return res.status(409).json({
+        success: false,
+        message: `Request ${requestDoc.requestId} could not be cancelled because its status or issued quantity changed concurrently.`,
+      });
+    }
+
+    // Notify FLA whenever a WIP request is cancelled (no stock mutation or transaction created)
+    const notifInfo = buildCancellationNotificationData({
+      requestDoc: updatedDoc,
+      actorUser: req.user,
+      userTeam,
+      cancellationReason: cleanReason,
+      cancelledAt: now,
+    });
+
+    await createTeamNotification({
+      inventoryRecord: notifInfo.inventoryRecordSummary,
+      actorUser: req.user,
+      sourceTeam: notifInfo.sourceTeamKey,
+      destinationTeam: 'FLA',
+      destinationTeamLabel: 'FLA Central Inventory',
+      quantity: notifInfo.totalCancelledQty,
+      requestId: updatedDoc.requestId,
+      cancellationReason: notifInfo.cleanReason,
+      transactionDate: now,
+      type: 'REQUEST_CANCELLED',
+      title: notifInfo.title,
+      dedupeKey: notifInfo.dedupeKey,
+      customMessage: notifInfo.message,
+    });
+
+    const populated = await populateRequestQuery(ComponentRequest.findById(updatedDoc._id));
 
     res.json({
       success: true,
-      message: `Request ${requestDoc.requestId} cancelled successfully.`,
-      request: requestDoc,
+      message: `Request ${updatedDoc.requestId} cancelled successfully.`,
+      request: populated || updatedDoc,
     });
   } catch (err) {
     next(err);
