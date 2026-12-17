@@ -941,7 +941,68 @@ const runSuite = async () => {
 
     console.log('[PASS] 14. Outward UTC/IST timestamps & FLA Stock by Program aggregation verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (14/14 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 15. Read-Notification 7-Day Auto-Deletion (Unread Preserved Forever)
+    // -------------------------------------------------------------------------
+    const { ensureDemoInitialized, newObjectId: makeDemoId } = require('./src/demo/demoStore');
+    const demoStoreRef = ensureDemoInitialized();
+    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+
+    const expiredReadId = makeDemoId();
+    const recentReadId = makeDemoId();
+    const oldUnreadId = makeDemoId();
+
+    demoStoreRef.notifications.push(
+      {
+        _id: expiredReadId,
+        recipientTeam: 'WIP_PROTO',
+        recipientTeamLabel: 'WIP PROTO',
+        title: 'Expired Read Notif',
+        message: 'Read 8 days ago - must auto delete',
+        partNumber: 'NOTIF-EXP-8D',
+        read: true,
+        readAt: eightDaysAgo,
+        createdAt: fifteenDaysAgo,
+        updatedAt: eightDaysAgo,
+      },
+      {
+        _id: recentReadId,
+        recipientTeam: 'WIP_PROTO',
+        recipientTeamLabel: 'WIP PROTO',
+        title: 'Recent Read Notif',
+        message: 'Read 2 days ago - must stay',
+        partNumber: 'NOTIF-KEEP-2D',
+        read: true,
+        readAt: twoDaysAgo,
+        createdAt: fifteenDaysAgo,
+        updatedAt: twoDaysAgo,
+      },
+      {
+        _id: oldUnreadId,
+        recipientTeam: 'WIP_PROTO',
+        recipientTeamLabel: 'WIP PROTO',
+        title: 'Old Unread Notif',
+        message: 'Unread 15 days ago - must stay until read',
+        partNumber: 'NOTIF-UNREAD-15D',
+        read: false,
+        readAt: null,
+        createdAt: fifteenDaysAgo,
+        updatedAt: fifteenDaysAgo,
+      }
+    );
+
+    const notifCheckRes = await apiCall('GET', '/api/notifications?limit=100', null, tokens.WIP_PROTO);
+    assert(notifCheckRes.status === 200 && notifCheckRes.data.readRetentionDays === 7, 'Expected readRetentionDays === 7');
+    const returnedNotifIds = new Set((notifCheckRes.data.notifications || []).map((n) => String(n._id)));
+    assert(!returnedNotifIds.has(String(expiredReadId)), 'Notification read >7 days ago must be automatically deleted');
+    assert(returnedNotifIds.has(String(recentReadId)), 'Notification read 2 days ago must be retained');
+    assert(returnedNotifIds.has(String(oldUnreadId)), 'Unread notification must never be auto-deleted regardless of age');
+
+    console.log('[PASS] 15. Read notifications auto-delete after 7 days while unread alerts stay intact.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (15/15 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

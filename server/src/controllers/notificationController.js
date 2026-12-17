@@ -6,7 +6,21 @@ const {
   TEAM_DISPLAY_TO_KEY,
   ROLE_TO_TEAM,
   USER_ROLES,
+  READ_NOTIFICATION_TTL_DAYS,
+  READ_NOTIFICATION_TTL_MS,
 } = require('../config/constants');
+
+/**
+ * Deletes read notifications older than 7 days deterministically (complementing MongoDB TTL index).
+ * Unread notifications are never deleted.
+ */
+const pruneExpiredReadNotifications = async () => {
+  const cutoff = new Date(Date.now() - READ_NOTIFICATION_TTL_MS);
+  await Notification.deleteMany({
+    read: true,
+    readAt: { $lte: cutoff },
+  });
+};
 
 /**
  * Helper to persistently create an idempotent notification targeted at a specific team
@@ -84,6 +98,7 @@ const createTeamNotification = async ({
 // @access  Private (All 5 roles)
 const getNotifications = async (req, res, next) => {
   try {
+    await pruneExpiredReadNotifications();
     const role = req.user.role;
     const isAdmin = role === 'ADMIN';
     const isWip = WIP_ROLES.includes(role);
@@ -138,6 +153,7 @@ const getNotifications = async (req, res, next) => {
       success: true,
       notifications,
       unreadCount,
+      readRetentionDays: READ_NOTIFICATION_TTL_DAYS,
       pagination: {
         totalItems,
         totalPages: Math.ceil(totalItems / limitNum) || 1,
@@ -155,6 +171,7 @@ const getNotifications = async (req, res, next) => {
 // @access  Private (Owning team or ADMIN)
 const markNotificationRead = async (req, res, next) => {
   try {
+    await pruneExpiredReadNotifications();
     const notif = await Notification.findById(req.params.id);
     if (!notif) {
       return res.status(404).json({ success: false, message: 'Notification not found' });
@@ -193,6 +210,7 @@ const markNotificationRead = async (req, res, next) => {
 // @access  Private
 const markAllNotificationsRead = async (req, res, next) => {
   try {
+    await pruneExpiredReadNotifications();
     const role = req.user.role;
     const filter = role === 'ADMIN' ? { read: false } : { recipientTeam: role, read: false };
 

@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { notificationService } from '../services/notificationService';
+import { availabilityService } from '../services/availabilityService';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { TeamBadge, ProgramBadge } from '../components/common/Badge';
 import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
+import SubmitRequestModal from '../components/requests/SubmitRequestModal';
 import { formatDateTimeIST } from '../utils/dateTime';
 import {
   Bell,
@@ -18,6 +20,7 @@ import {
   Barcode,
   Clock,
   FileText,
+  Send,
 } from 'lucide-react';
 
 export default function NotificationsPage() {
@@ -37,6 +40,9 @@ export default function NotificationsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
   const [pagination, setPagination] = useState({ totalItems: 0, totalPages: 1, currentPage: 1, limit: 10 });
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
+  const [requestComponent, setRequestComponent] = useState(null);
+  const [loadingRequestId, setLoadingRequestId] = useState(null);
 
   const broadcastUpdate = () => {
     window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
@@ -110,6 +116,40 @@ export default function NotificationsPage() {
     }
   };
 
+  const handleOpenRequestModal = async (notif) => {
+    const queryTerm = notif.trackingId || notif.partNumber;
+    if (!queryTerm) return;
+    setLoadingRequestId(notif._id);
+    try {
+      const res = await availabilityService.checkAvailability({ q: queryTerm, limit: 10 });
+      const candidates = res?.items || [];
+      const matched =
+        candidates.find((c) => notif.inventoryRecord && String(c._id) === String(notif.inventoryRecord)) ||
+        candidates.find((c) => notif.trackingId && c.trackingId === notif.trackingId) ||
+        candidates.find((c) => notif.partNumber && c.partNumber === notif.partNumber) ||
+        candidates[0];
+
+      if (!matched) {
+        notifyError(`Component ${queryTerm} was not found in FLA Central Inventory.`);
+        navigate(`/availability?q=${encodeURIComponent(queryTerm)}`);
+        return;
+      }
+
+      if ((matched.availableQuantity ?? 0) <= 0) {
+        notifyError(`${matched.partNumber} is currently out of stock in FLA Central Inventory.`);
+        navigate(`/availability?q=${encodeURIComponent(queryTerm)}`);
+        return;
+      }
+
+      setRequestComponent(matched);
+      setRequestModalOpen(true);
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to check live component availability.');
+    } finally {
+      setLoadingRequestId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -128,7 +168,7 @@ export default function NotificationsPage() {
             )}
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            Persistent, team-isolated alerts for FLA incoming assignments and inter-team outward transfers.
+            Persistent, team-isolated alerts for FLA incoming assignments and inter-team outward transfers. Read alerts are automatically deleted after 7 days.
           </p>
         </div>
 
@@ -306,19 +346,33 @@ export default function NotificationsPage() {
 
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex flex-col items-center gap-1.5">
-                          {n.read ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                              <CheckCircle2 className="w-3 h-3" /> Read
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleMarkAsRead(n)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F58220] hover:bg-[#DF7215] text-white text-[11px] font-bold shadow-2xs transition-colors"
-                            >
-                              Mark Read
-                            </button>
-                          )}
+                          <div className="flex flex-wrap items-center justify-center gap-1.5">
+                            {n.read ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                <CheckCircle2 className="w-3 h-3" /> Read
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkAsRead(n)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F58220] hover:bg-[#DF7215] text-white text-[11px] font-bold shadow-2xs transition-colors"
+                              >
+                                Mark Read
+                              </button>
+                            )}
+                            {isWip && (n.partNumber || n.trackingId || n.inventoryRecord) && (
+                              <button
+                                type="button"
+                                disabled={loadingRequestId === n._id}
+                                onClick={() => handleOpenRequestModal(n)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#20252B] hover:bg-gray-800 text-white text-[11px] font-bold shadow-2xs transition-colors disabled:opacity-60"
+                                title={`Request ${n.partNumber || n.trackingId} from FLA`}
+                              >
+                                <Send className="w-3 h-3 text-[#F58220]" />
+                                {loadingRequestId === n._id ? 'Checking...' : 'Request'}
+                              </button>
+                            )}
+                          </div>
                           <button
                             type="button"
                             onClick={() => navigate(isWip ? '/my-inventory' : '/inventory')}
@@ -348,6 +402,19 @@ export default function NotificationsPage() {
           </>
         )}
       </div>
+
+      {/* Request Component Modal from Notification Item */}
+      <SubmitRequestModal
+        isOpen={requestModalOpen}
+        onClose={() => {
+          setRequestModalOpen(false);
+          setRequestComponent(null);
+        }}
+        component={requestComponent}
+        onSuccess={() => {
+          fetchNotifications();
+        }}
+      />
     </div>
   );
 }

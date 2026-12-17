@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { USER_ROLES } = require('../config/constants');
+const { USER_ROLES, READ_NOTIFICATION_TTL_SECONDS } = require('../config/constants');
 
 const notificationSchema = new mongoose.Schema(
   {
@@ -139,5 +139,12 @@ const notificationSchema = new mongoose.Schema(
 );
 
 notificationSchema.index({ recipientTeam: 1, read: 1, createdAt: -1 });
+notificationSchema.index(
+  { readAt: 1 },
+  {
+    expireAfterSeconds: READ_NOTIFICATION_TTL_SECONDS,
+    partialFilterExpression: { read: true, readAt: { $type: 'date' } },
+  }
+);
 
 module.exports = mongoose.model('Notification', notificationSchema);

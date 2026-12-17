@@ -937,8 +937,18 @@ const createDemoTeamRouters = () => {
   // =========================================================================
   const notificationsRouter = express.Router();
 
+  const READ_RETENTION_DAYS = 7;
+  const READ_RETENTION_MS = READ_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const pruneExpiredDemoNotifications = (store) => {
+    const cutoffMs = Date.now() - READ_RETENTION_MS;
+    store.notifications = (store.notifications || []).filter(
+      (n) => !(n.read && n.readAt && new Date(n.readAt).getTime() <= cutoffMs)
+    );
+  };
+
   notificationsRouter.get('/', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
     const store = ensureDemoInitialized();
+    pruneExpiredDemoNotifications(store);
     const role = req.user.role;
     const isAdmin = role === 'ADMIN';
     const isWip = WIP_ROLES.includes(role);
@@ -976,12 +986,14 @@ const createDemoTeamRouters = () => {
       success: true,
       notifications: slice,
       unreadCount,
+      readRetentionDays: READ_RETENTION_DAYS,
       pagination,
     });
   });
 
   notificationsRouter.patch('/read-all', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
     const store = ensureDemoInitialized();
+    pruneExpiredDemoNotifications(store);
     const role = req.user.role;
     const now = new Date();
     (store.notifications || []).forEach((n) => {
@@ -996,6 +1008,7 @@ const createDemoTeamRouters = () => {
 
   notificationsRouter.patch('/:id/read', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
     const store = ensureDemoInitialized();
+    pruneExpiredDemoNotifications(store);
     const notif = (store.notifications || []).find((n) => String(n._id) === String(req.params.id));
     if (!notif) {
       return res.status(404).json({ success: false, message: 'Notification not found' });
