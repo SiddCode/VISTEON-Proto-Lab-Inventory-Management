@@ -333,7 +333,10 @@ const executeDemoTeamTransfer = ({
   }
 
   const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
-  const now = transferDate ? new Date(transferDate) : new Date();
+  const now =
+    transferDate instanceof Date && !Number.isNaN(transferDate.getTime())
+      ? transferDate
+      : new Date();
   const transferId = generateDemoTransferId();
   const outwardTxnId = generateDemoTxnId('TXN-OUT');
   const receiptTxnId = generateDemoTxnId('TXN-TRF');

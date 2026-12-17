@@ -7,6 +7,7 @@ import { TeamBadge, ProgramBadge } from '../components/common/Badge';
 import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
+import { formatDateTimeIST } from '../utils/dateTime';
 import {
   Bell,
   Search,
@@ -18,22 +19,6 @@ import {
   Clock,
   FileText,
 } from 'lucide-react';
-
-const formatIst = (val) => {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d.getTime())) return '—';
-  return `${d.toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  })} IST`;
-};
 
 export default function NotificationsPage() {
   const { user } = useAuth();
@@ -315,7 +300,7 @@ export default function NotificationsPage() {
                       <td className="py-3.5 px-4 text-gray-600 whitespace-nowrap">
                         <div className="inline-flex items-center gap-1 text-[11px] font-medium">
                           <Clock className="w-3.5 h-3.5 text-gray-400" />
-                          {formatIst(n.transactionDate || n.createdAt)}
+                          {formatDateTimeIST(n.transactionDate || n.createdAt)}
                         </div>
                       </td>
 

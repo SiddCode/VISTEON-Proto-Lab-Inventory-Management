@@ -2,13 +2,17 @@ const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
 const ComponentRequest = require('../models/ComponentRequest');
+const Settings = require('../models/Settings');
 const {
   TRANSACTION_TYPES,
   WIP_ROLES,
   ROLE_TO_TEAM,
   REQUEST_STATUSES,
+  DEFAULT_PROGRAM,
+  PREDEFINED_PROGRAMS,
 } = require('../config/constants');
 const { getTeamInventoryTotals } = require('./teamInventoryController');
+const { mergeKnownPrograms } = require('../utils/programHelper');
 
 // @desc    Get team-scoped live dashboard summary KPIs & telemetry
 // @route   GET /api/dashboard/summary
@@ -172,19 +176,11 @@ const getDashboardSummary = async (req, res, next) => {
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
     sevenDaysAgo.setHours(0, 0, 0, 0);
 
-    const [stockByProgram, transactionTrends, recentInward, recentOutward, lowStockItems] =
+    const [activeMasterParts, flaBalances, settingsDoc, transactionTrends, recentInward, recentOutward, lowStockItems] =
       await Promise.all([
-        InventoryRecord.aggregate([
-          { $match: { active: true } },
-          {
-            $group: {
-              _id: '$program',
-              totalQuantity: { $sum: '$availableQuantity' },
-              partCount: { $sum: 1 },
-            },
-          },
-          { $sort: { totalQuantity: -1 } },
-        ]),
+        InventoryRecord.find({ active: true }, '_id program availableQuantity').lean(),
+        TeamInventory.find({ owningTeam: 'FLA', active: true }, 'inventoryRecord availableQuantity').lean(),
+        Settings.findOne().select('allowedPrograms').lean(),
         StockTransaction.aggregate([
           {
             $match: {
@@ -218,6 +214,36 @@ const getDashboardSummary = async (req, res, next) => {
           .sort({ availableQuantity: 1 })
           .limit(8),
       ]);
+
+    // Aggregate FLA Central physical stock per program cleanly (never mixing WIP balances or transfer transactions)
+    const flaBalanceMap = new Map(
+      flaBalances.map((b) => [String(b.inventoryRecord), b.availableQuantity || 0])
+    );
+    const knownPrograms = [
+      DEFAULT_PROGRAM,
+      ...mergeKnownPrograms(
+        PREDEFINED_PROGRAMS,
+        settingsDoc?.allowedPrograms || [],
+        activeMasterParts.map((r) => r.program || DEFAULT_PROGRAM)
+      ),
+    ];
+    const programMap = {};
+    for (const prog of knownPrograms) {
+      programMap[prog] = { _id: prog, totalQuantity: 0, partCount: 0 };
+    }
+    for (const rec of activeMasterParts) {
+      const prog = rec.program || DEFAULT_PROGRAM;
+      if (!programMap[prog]) programMap[prog] = { _id: prog, totalQuantity: 0, partCount: 0 };
+      const flaQty = flaBalanceMap.has(String(rec._id))
+        ? flaBalanceMap.get(String(rec._id))
+        : (rec.availableQuantity || 0);
+      programMap[prog].partCount += 1;
+      programMap[prog].totalQuantity += flaQty;
+    }
+    const stockByProgram = Object.values(programMap).sort((a, b) => {
+      if (b.totalQuantity !== a.totalQuantity) return b.totalQuantity - a.totalQuantity;
+      return String(a._id).localeCompare(String(b._id));
+    });
 
     const chartMap = {};
     for (let i = 6; i >= 0; i--) {

@@ -45,7 +45,6 @@ const createIdempotencyKey = () =>
 export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride = '', onSuccess }) {
   const { user } = useAuth();
   const { notifySuccess, notifyError } = useNotification();
-  const getTodayDate = () => new Date().toISOString().split('T')[0];
 
   const effectiveSourceTeam =
     user?.role === 'ADMIN'
@@ -61,7 +60,6 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
   const [destination, setDestination] = useState('');
   const [poNumber, setPoNumber] = useState('');
   const [remarks, setRemarks] = useState('');
-  const [outwardDate, setOutwardDate] = useState(getTodayDate());
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -72,7 +70,6 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
       setDestination('');
       setPoNumber(part.poNumber || '');
       setRemarks('');
-      setOutwardDate(getTodayDate());
       setIdempotencyKey(createIdempotencyKey());
       setError('');
     }
@@ -130,7 +127,6 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
         ...(user?.role === 'ADMIN' ? { sourceTeam: effectiveSourceTeam } : {}),
         ...(poNumber.trim() ? { poNumber: poNumber.trim().toUpperCase() } : {}),
         remarks: remarks.trim(),
-        outwardDate,
         idempotencyKey,
       };
 
@@ -321,17 +317,15 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
             />
           </div>
 
-          {/* Outward Date */}
+          {/* Outward Timestamp (Server-Recorded IST) */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Outward Date
+              Outward Date &amp; Time
             </label>
-            <input
-              type="date"
-              value={outwardDate}
-              onChange={(e) => setOutwardDate(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-            />
+            <div className="w-full px-3 py-2 text-xs font-semibold text-gray-700 bg-gray-50 rounded-lg border border-gray-200 flex items-center justify-between">
+              <span>Auto-recorded on confirm</span>
+              <span className="text-[10px] font-bold text-[#F58220] uppercase">IST (Asia/Kolkata)</span>
+            </div>
           </div>
         </div>
 

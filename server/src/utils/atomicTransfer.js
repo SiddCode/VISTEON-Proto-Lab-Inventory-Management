@@ -102,7 +102,10 @@ const executeAtomicTeamTransfer = async ({
   const isReturnToFla =
     transferMode === 'RETURN' || (transferMode !== 'OUTWARD' && dstKey === 'FLA');
   const isDirectOutward = transferMode === 'OUTWARD';
-  const now = transferDate ? new Date(transferDate) : new Date();
+  const now =
+    transferDate instanceof Date && !Number.isNaN(transferDate.getTime())
+      ? transferDate
+      : new Date();
 
   const runCoreTransfer = async (session = null) => {
     const undoActions = [];

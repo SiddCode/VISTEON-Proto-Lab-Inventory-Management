@@ -6,6 +6,7 @@ import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
 import TransactionDetailsModal from '../components/reports/TransactionDetailsModal';
+import { formatDateTimeIST } from '../utils/dateTime';
 import { History, Search, RefreshCw, Eye } from 'lucide-react';
 
 export default function MyTransactionsPage() {
@@ -149,7 +150,7 @@ export default function MyTransactionsPage() {
                   <tr key={t._id} className="hover:bg-gray-50/70">
                     <td className="py-3 px-4 font-mono font-bold text-[#20252B]">{t.transactionId}</td>
                     <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
-                    <td className="py-3 px-4 text-gray-600">{new Date(t.transactionDate).toLocaleString()}</td>
+                    <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(t.transactionDate)}</td>
                     <td className="py-3 px-4 font-bold">{t.partNumber}</td>
                     <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>
                     <td className="py-3 px-4"><ProgramBadge program={t.program} /></td>

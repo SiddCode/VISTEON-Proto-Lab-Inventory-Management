@@ -1,6 +1,7 @@
 import React from 'react';
 import Modal from '../common/Modal';
 import { ProgramBadge, TransactionTypeBadge } from '../common/Badge';
+import { formatDateTimeIST } from '../../utils/dateTime';
 import { FileText, Calendar, Hash, MapPin, Package, User, Building, QrCode } from 'lucide-react';
 
 export default function TransactionDetailsModal({ isOpen, onClose, transaction }) {
@@ -23,10 +24,7 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
           </div>
           <p className="text-gray-500 flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5 text-gray-400" />
-            {new Date(transaction.transactionDate).toLocaleString('en-US', {
-              dateStyle: 'full',
-              timeStyle: 'medium',
-            })}
+            {formatDateTimeIST(transaction.transactionDate)}
           </p>
         </div>
 

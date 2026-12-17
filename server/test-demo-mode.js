@@ -347,6 +347,14 @@ const runSuite = async () => {
     }
     console.log('[PASS] 10. DEMO startup fail-fast verified for all 5 required DEMO_*_PASSWORD environment variables.');
 
+    // Verify Not Assigned appears with 0 units in Stock by Program even before any Not Assigned part exists
+    const dashStarterCheck = await apiCall('GET', '/api/dashboard/summary', null, tokens.FLA);
+    assert(
+      dashStarterCheck.status === 200 &&
+        dashStarterCheck.data.stockByProgram.some((p) => p._id === 'Not Assigned' && p.totalQuantity === 0),
+      'Stock by Program must include Not Assigned with 0 units cleanly'
+    );
+
     // 11. Destination Routing, Default 'Not Assigned' & Custom Program Reuse, Mixed Bulk Import & Isolated Notifications
     const ExcelJS = require('exceljs');
 
@@ -854,7 +862,86 @@ const runSuite = async () => {
 
     console.log('[PASS] 13. INWARD/OUTWARD dedup, no PARTIALLY_ISSUED, and VIN 23 newest-first sorting across all FLA APIs verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (13/13 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 14. Outward Timestamp Accuracy (UTC->IST, no 5:30AM midnight) & Stock by Program
+    // -------------------------------------------------------------------------
+    const dashBefore = await apiCall('GET', '/api/dashboard/summary', null, tokens.FLA);
+    assert(dashBefore.status === 200 && Array.isArray(dashBefore.data.stockByProgram), 'FLA dashboard must return stockByProgram');
+    const progMapBefore = new Map(dashBefore.data.stockByProgram.map((p) => [p._id, p.totalQuantity]));
+    assert(progMapBefore.has('Not Assigned'), 'Stock by Program must include Not Assigned');
+    assert(progMapBefore.get('Royal Enfield') === 0, `Expected zero-stock Royal Enfield = 0, got ${progMapBefore.get('Royal Enfield')}`);
+    for (const p of dashBefore.data.stockByProgram) {
+      assert(typeof p.totalQuantity === 'number' && !Number.isNaN(p.totalQuantity), `Program ${p._id} missing numeric totalQuantity`);
+    }
+
+    // Create item with a custom program ("Bajaj Custom EV") + qty 40, verify dashboard updates
+    const dashCustomProgPart = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-DASH-CUSTOM',
+        mpn: 'MPN-DASH-C1',
+        trackingId: 'TRK-DASH-C1',
+        program: 'Custom',
+        customProgram: 'Bajaj Custom EV',
+        destination: 'WIP PROTO',
+        quantity: 40,
+        minStockThreshold: 5,
+        rack: 'Rack A',
+        bin: 'BIN-01',
+      },
+      tokens.FLA
+    );
+    assert(dashCustomProgPart.status === 201, 'Creating custom program part failed');
+    const dashAfterIn = await apiCall('GET', '/api/dashboard/summary', null, tokens.FLA);
+    const customEntryAfterIn = dashAfterIn.data.stockByProgram.find((p) => p._id === 'Bajaj Custom EV');
+    assert(customEntryAfterIn && customEntryAfterIn.totalQuantity === 40, `Expected Bajaj Custom EV = 40, got ${customEntryAfterIn?.totalQuantity}`);
+
+    // Snapshot historical txn TXN-INW-DEMO01 timestamp before outward
+    const histTxBefore = await apiCall('GET', '/api/stock/transactions?q=TXN-INW-DEMO01&limit=5', null, tokens.ADMIN);
+    const histDateBefore = histTxBefore.data.transactions[0]?.transactionDate;
+
+    // Outward 12 units WITH spoofed date-only outwardDate -> backend must store actual current UTC time (NOT 00:00:00Z / 5:30AM IST)
+    const callStartedMs = Date.now();
+    const outTimeRes = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      {
+        inventoryRecordId: dashCustomProgPart.data.item._id,
+        quantity: 12,
+        destination: 'WIP_PROTO',
+        outwardDate: '2025-01-01',
+        remarks: 'Timestamp & program bar check',
+      },
+      tokens.FLA
+    );
+    assert(outTimeRes.status === 200, `Outward failed: ${JSON.stringify(outTimeRes.data)}`);
+    const srcTxDate = new Date(outTimeRes.data.transaction.transactionDate);
+    const dstTxDate = new Date(outTimeRes.data.transferInTransaction.transactionDate);
+    assert(
+      srcTxDate.getTime() === dstTxDate.getTime(),
+      `Outward (${srcTxDate.toISOString()}) and Transfer-In (${dstTxDate.toISOString()}) timestamps must match identically`
+    );
+    assert(
+      Math.abs(srcTxDate.getTime() - callStartedMs) < 15000,
+      `Outward timestamp (${srcTxDate.toISOString()}) did not use current server UTC time`
+    );
+
+    // Dashboard Stock by Program decreases strictly by 12 -> 28 FLA units (not mixing WIP PROTO's 12 units!)
+    const dashAfterOut = await apiCall('GET', '/api/dashboard/summary', null, tokens.FLA);
+    const customEntryAfterOut = dashAfterOut.data.stockByProgram.find((p) => p._id === 'Bajaj Custom EV');
+    assert(
+      customEntryAfterOut && customEntryAfterOut.totalQuantity === 28,
+      `Expected FLA Bajaj Custom EV = 28 after 12 outward (no WIP mixing), got ${customEntryAfterOut?.totalQuantity}`
+    );
+
+    // Verify historical txn untouched
+    const histTxAfter = await apiCall('GET', '/api/stock/transactions?q=TXN-INW-DEMO01&limit=5', null, tokens.ADMIN);
+    assert(histTxAfter.data.transactions[0]?.transactionDate === histDateBefore, 'Historical transaction timestamp must remain unchanged');
+
+    console.log('[PASS] 14. Outward UTC/IST timestamps & FLA Stock by Program aggregation verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (14/14 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -379,7 +379,8 @@ const issueStock = async (req, res, next) => {
       });
     }
 
-    // Execute atomic team-to-team transfer
+    // Execute atomic team-to-team transfer using authoritative current server UTC timestamp
+    const actualTransactionTimestamp = new Date();
     const effectivePo = poNumber !== undefined ? poNumber : (referenceNumber || existingRecord.poNumber || '');
     let transferResult;
     try {
@@ -392,7 +393,7 @@ const issueStock = async (req, res, next) => {
         remarks: remarks ? String(remarks).trim() : '',
         poNumber: effectivePo,
         recipient: `${destInfo.destinationTeamLabel} Inventory`,
-        transferDate: outwardDate ? new Date(outwardDate) : new Date(),
+        transferDate: actualTransactionTimestamp,
         transferMode: 'OUTWARD',
         idempotencyKey: idempotencyKey || '',
       });

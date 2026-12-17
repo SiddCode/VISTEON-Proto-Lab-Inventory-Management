@@ -17,6 +17,7 @@ import BarcodeModal from '../components/inward/BarcodeModal';
 import AssignTeamLocationModal from '../components/inventory/AssignTeamLocationModal';
 import TeamStorageConfigPanel from '../components/inventory/TeamStorageConfigPanel';
 import RecentlyIssuedSection from '../components/inventory/RecentlyIssuedSection';
+import { formatDateTimeIST, formatDateIST } from '../utils/dateTime';
 import {
   Boxes,
   Search,
@@ -576,7 +577,7 @@ export default function MyInventoryPage() {
                           )}
                         </td>
                         <td className="py-3 px-3 text-gray-600">
-                          {new Date(bal.receivedDate || bal.createdAt).toLocaleDateString()}
+                          {formatDateIST(bal.receivedDate || bal.createdAt)}
                         </td>
                         <td className="py-3 px-3 text-center">
                           <div className="inline-flex items-center gap-1.5">
@@ -683,7 +684,7 @@ export default function MyInventoryPage() {
                         )}
                       </td>
                       <td className="py-3 px-4 text-gray-700">{t.processedByName}</td>
-                      <td className="py-3 px-4 text-gray-600">{new Date(t.transactionDate).toLocaleString()}</td>
+                      <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(t.transactionDate)}</td>
                       <td className="py-3 px-4 text-gray-500 max-w-[220px] truncate" title={t.remarks}>{t.remarks}</td>
                     </tr>
                   ))

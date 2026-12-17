@@ -13,6 +13,7 @@ import LoadingSpinner from '../components/common/LoadingSpinner';
 import CreatePartModal from '../components/inward/CreatePartModal';
 import ReceiveStockModal from '../components/inward/ReceiveStockModal';
 import PartDetailsModal from '../components/inward/PartDetailsModal';
+import { formatDateTimeIST, formatDateIST } from '../utils/dateTime';
 import {
   Layers,
   Package,
@@ -245,7 +246,7 @@ export default function DashboardPage() {
                     <div className="text-right">
                       <span className="font-black text-emerald-700">+{rc.quantity}</span>
                       <div className="text-[10px] text-gray-400">
-                        {new Date(rc.transactionDate).toLocaleDateString()}
+                        {formatDateTimeIST(rc.transactionDate, { includeSeconds: false })}
                       </div>
                     </div>
                   </div>
@@ -491,7 +492,7 @@ export default function DashboardPage() {
                     <td className="py-2 px-3 font-bold">{tr.partNumber}</td>
                     <td className="py-2 px-3 font-mono text-gray-600">{tr.sourceTeam} &rarr; {tr.destinationTeam}</td>
                     <td className="py-2 px-3 text-right font-mono font-black">{tr.quantity}</td>
-                    <td className="py-2 px-3 text-gray-500">{new Date(tr.transactionDate).toLocaleString()}</td>
+                    <td className="py-2 px-3 text-gray-500">{formatDateTimeIST(tr.transactionDate, { includeSeconds: false })}</td>
                   </tr>
                 ))}
               </tbody>
@@ -578,20 +579,24 @@ export default function DashboardPage() {
               <div className="text-xs text-gray-400 text-center py-8">No program stock registered yet.</div>
             ) : (
               stockByProgram.map((item) => {
+                const qty = Number(item.totalQuantity ?? item.totalQty ?? 0);
                 const totalStock = kpis.totalQuantity || 1;
-                const percentage = Math.round((item.totalQuantity / totalStock) * 100) || 0;
+                const percentage = qty > 0 ? Math.round((qty / totalStock) * 100) : 0;
+                const barWidth = qty <= 0 ? 0 : Math.min(Math.max(percentage, 2), 100);
                 return (
                   <div key={item._id} className="text-xs">
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-semibold text-gray-800">{item._id}</span>
                       <span className="font-mono font-bold text-gray-900">
-                        {item.totalQuantity} <span className="text-gray-400 font-normal">units</span>
+                        {qty.toLocaleString()} <span className="text-gray-400 font-normal">units</span>
                       </span>
                     </div>
                     <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
                       <div
-                        className="bg-[#F58220] h-2 rounded-full transition-all duration-500"
-                        style={{ width: `${Math.min(percentage, 100)}%` }}
+                        className={`h-2 rounded-full transition-all duration-500 ${
+                          qty > 0 ? 'bg-[#F58220]' : 'bg-gray-200'
+                        }`}
+                        style={{ width: `${barWidth}%` }}
                       />
                     </div>
                   </div>
@@ -685,7 +690,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="text-right">
                     <span className="font-extrabold text-sm text-emerald-600">+{item.quantity}</span>
-                    <p className="text-[10px] text-gray-400">{new Date(item.transactionDate).toLocaleDateString()}</p>
+                    <p className="text-[10px] text-gray-400">{formatDateIST(item.transactionDate)}</p>
                   </div>
                 </div>
               ))}
@@ -725,7 +730,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="text-right">
                     <span className="font-extrabold text-sm text-[#F58220]">-{item.quantity}</span>
-                    <p className="text-[10px] text-gray-400">{new Date(item.transactionDate).toLocaleDateString()}</p>
+                    <p className="text-[10px] text-gray-400">{formatDateTimeIST(item.transactionDate, { includeSeconds: false })}</p>
                   </div>
                 </div>
               ))}

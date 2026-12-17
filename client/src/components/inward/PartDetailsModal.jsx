@@ -4,6 +4,7 @@ import { inventoryService } from '../../services/inventoryService';
 import { ProgramBadge, StockStatusBadge, TransactionTypeBadge } from '../common/Badge';
 import LoadingSpinner from '../common/LoadingSpinner';
 import BarcodeRenderer from '../common/BarcodeRenderer';
+import { formatDateTimeIST } from '../../utils/dateTime';
 import { Package, MapPin, Hash, QrCode, Calendar, Clock, ArrowDownToLine, Barcode, Printer } from 'lucide-react';
 
 export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveStock, onOpenBarcodeModal }) {
@@ -176,13 +177,7 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                           <TransactionTypeBadge type={tx.type} />
                         </td>
                         <td className="py-2.5 px-3 text-gray-600">
-                          {new Date(tx.transactionDate).toLocaleDateString()}{' '}
-                          <span className="text-[10px] text-gray-400">
-                            {new Date(tx.transactionDate).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
+                          {formatDateTimeIST(tx.transactionDate, { includeSeconds: false })}
                         </td>
                         <td className="py-2.5 px-3 text-right font-bold text-gray-900">
                           {tx.type === 'OUTWARD' ? `-${tx.quantity}` : `+${tx.quantity}`}

@@ -8,6 +8,7 @@ import EmptyState from '../components/common/EmptyState';
 import { stockService } from '../services/stockService';
 import { useAuth } from '../context/AuthContext';
 import { ProgramBadge, TeamBadge } from '../components/common/Badge';
+import { formatDateTimeIST } from '../utils/dateTime';
 import {
   ArrowUpFromLine,
   ScanBarcode,
@@ -319,12 +320,7 @@ export default function OutwardPage() {
                         <div className="text-[10px] text-gray-400">{tx.transactionId}</div>
                       </td>
                       <td className="py-2.5 px-3 text-gray-500 whitespace-nowrap">
-                        {new Date(tx.transactionDate).toLocaleString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatDateTimeIST(tx.transactionDate)}
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="font-bold text-[#20252B]">{tx.partNumber}</div>

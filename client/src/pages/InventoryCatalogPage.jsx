@@ -17,6 +17,7 @@ import PartDetailsModal from '../components/inward/PartDetailsModal';
 import AssignTeamLocationModal from '../components/inventory/AssignTeamLocationModal';
 import TeamStorageConfigPanel from '../components/inventory/TeamStorageConfigPanel';
 import RecentlyIssuedSection from '../components/inventory/RecentlyIssuedSection';
+import { formatDateTimeIST, formatDateIST } from '../utils/dateTime';
 import {
   Boxes,
   Search,
@@ -423,7 +424,7 @@ export default function InventoryCatalogPage() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-gray-500">{new Date(bal.updatedAt || bal.receivedDate).toLocaleDateString()}</td>
+                        <td className="py-3 px-3 text-gray-500">{formatDateIST(bal.updatedAt || bal.receivedDate)}</td>
                         <td className="py-3 px-3 text-center">
                           <div className="inline-flex items-center gap-1">
                             {canAssignHere && (
@@ -496,7 +497,7 @@ export default function InventoryCatalogPage() {
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-black">{t.quantity}</td>
                       <td className="py-3 px-4 text-gray-600">{t.processedByName}</td>
-                      <td className="py-3 px-4 text-gray-600">{new Date(t.transactionDate).toLocaleString()}</td>
+                      <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(t.transactionDate)}</td>
                     </tr>
                   ))
                 )}

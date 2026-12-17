@@ -6,6 +6,7 @@ import EmptyState from '../components/common/EmptyState';
 import LoadingSpinner, { SkeletonRow } from '../components/common/LoadingSpinner';
 import TransactionDetailsModal from '../components/reports/TransactionDetailsModal';
 import { useNotification } from '../context/NotificationContext';
+import { formatDateTimeIST, formatDateIST, formatTimeIST } from '../utils/dateTime';
 import {
   FileSpreadsheet,
   Download,
@@ -343,7 +344,7 @@ export default function ReportsPage() {
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-black">{tx.quantity}</td>
                         <td className="py-3 px-4 text-gray-600">{tx.processedByName}</td>
-                        <td className="py-3 px-4 text-gray-600">{new Date(tx.transactionDate).toLocaleString()}</td>
+                        <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(tx.transactionDate)}</td>
                       </tr>
                     ))
                   )}
@@ -552,12 +553,9 @@ export default function ReportsPage() {
 
                     {/* Date and Time */}
                     <td className="py-3.5 px-4 text-gray-600 text-xs whitespace-nowrap">
-                      {new Date(tx.transactionDate).toLocaleDateString()}{' '}
+                      {formatDateIST(tx.transactionDate)}{' '}
                       <span className="text-[10px] text-gray-400">
-                        {new Date(tx.transactionDate).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatTimeIST(tx.transactionDate, { includeSeconds: false })}
                       </span>
                     </td>
 

@@ -1217,6 +1217,8 @@ const createDemoInventoryRouters = () => {
       return res.status(404).json({ success: false, message: 'Inventory record not found.' });
     }
 
+    // Always record actual server UTC timestamp for outward transactions (never date-only midnight fallback)
+    const actualTransactionTimestamp = new Date();
     const effectivePo = poNumber !== undefined ? poNumber : (referenceNumber || record.poNumber || '');
     let transferResult;
     try {
@@ -1229,7 +1231,7 @@ const createDemoInventoryRouters = () => {
         remarks: remarks ? String(remarks).trim() : '',
         poNumber: effectivePo,
         idempotencyKey,
-        transferDate: outwardDate ? new Date(outwardDate) : new Date(),
+        transferDate: actualTransactionTimestamp,
       });
     } catch (transferErr) {
       return res.status(transferErr.statusCode || 400).json({
@@ -1437,12 +1439,35 @@ const createDemoInventoryRouters = () => {
     const todaysInwardTxns = todayTxns.filter((t) => t.type === TRANSACTION_TYPES.INWARD);
     const todaysOutwardTxns = todayTxns.filter((t) => t.type === TRANSACTION_TYPES.OUTWARD);
 
+    // Aggregate FLA Central physical stock by program (never mixing WIP balances or transfer transactions)
+    const flaBalMap = new Map(
+      store.teamInventories
+        .filter((b) => b.owningTeam === 'FLA' && b.active)
+        .map((b) => [String(b.inventoryRecord), b.availableQuantity || 0])
+    );
+    const knownPrograms = [
+      DEFAULT_PROGRAM,
+      ...mergeKnownPrograms(
+        PREDEFINED_PROGRAMS,
+        store.settings?.allowedPrograms || [],
+        activeParts.map((r) => r.program || DEFAULT_PROGRAM)
+      ),
+    ];
     const byProgMap = {};
-    for (const r of activeParts) {
-      if (!byProgMap[r.program]) byProgMap[r.program] = { _id: r.program, count: 0, totalQty: 0 };
-      byProgMap[r.program].count += 1;
-      byProgMap[r.program].totalQty += r.availableQuantity || 0;
+    for (const prog of knownPrograms) {
+      byProgMap[prog] = { _id: prog, partCount: 0, totalQuantity: 0 };
     }
+    for (const r of activeParts) {
+      const prog = r.program || DEFAULT_PROGRAM;
+      if (!byProgMap[prog]) byProgMap[prog] = { _id: prog, partCount: 0, totalQuantity: 0 };
+      const flaQty = flaBalMap.has(String(r._id)) ? flaBalMap.get(String(r._id)) : (r.availableQuantity || 0);
+      byProgMap[prog].partCount += 1;
+      byProgMap[prog].totalQuantity += flaQty;
+    }
+    const stockByProgram = Object.values(byProgMap).sort((a, b) => {
+      if (b.totalQuantity !== a.totalQuantity) return b.totalQuantity - a.totalQuantity;
+      return String(a._id).localeCompare(String(b._id));
+    });
 
     const chartMap = {};
     for (let i = 6; i >= 0; i--) {
@@ -1486,7 +1511,7 @@ const createDemoInventoryRouters = () => {
         todaysOutwardCount: todaysOutwardTxns.length,
       },
       teamTotals,
-      stockByProgram: Object.values(byProgMap).sort((a, b) => b.totalQty - a.totalQty),
+      stockByProgram,
       movementChartData: Object.values(chartMap),
       recentInward: store.transactions
         .filter((t) => t.type === TRANSACTION_TYPES.INWARD)
