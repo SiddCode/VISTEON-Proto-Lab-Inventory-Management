@@ -5,6 +5,34 @@ import { useNotification } from '../context/NotificationContext';
 import { getApiConfigInfo, setRuntimeBackendUrl } from '../services/api';
 import { Lock, Mail, ArrowRight, ShieldCheck, CheckCircle, AlertTriangle, Server, Check, RefreshCw } from 'lucide-react';
 
+const AUTHORIZED_PORTALS = [
+  {
+    label: 'ADMIN',
+    email: 'demo.admin@visteon-demo.local',
+    pillClass: 'bg-gray-100 border-gray-200 hover:bg-gray-200/80 hover:border-gray-300',
+  },
+  {
+    label: 'FLA',
+    email: 'demo.fla@visteon-demo.local',
+    pillClass: 'bg-[#FFF3E8] text-[#C96311] border-[#F58220]/30 hover:bg-orange-100/80 hover:border-[#F58220]/60',
+  },
+  {
+    label: 'WIP PROTO',
+    email: 'demo.proto@visteon-demo.local',
+    pillClass: 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100/80 hover:border-blue-300',
+  },
+  {
+    label: 'WIP VIPRA',
+    email: 'demo.vipra@visteon-demo.local',
+    pillClass: 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100/80 hover:border-purple-300',
+  },
+  {
+    label: 'WIP WARRANTY',
+    email: 'demo.warranty@visteon-demo.local',
+    pillClass: 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100/80 hover:border-teal-300',
+  },
+];
+
 export default function LoginPage() {
   const { login } = useAuth();
   const { notifySuccess, notifyError, notifyInfo } = useNotification();
@@ -224,11 +252,20 @@ export default function LoginPage() {
               Authorized VISTEON Team Portals
             </p>
             <div className="flex flex-wrap justify-center gap-1.5 text-[10px] font-semibold text-gray-600">
-              <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200">ADMIN</span>
-              <span className="px-2 py-0.5 rounded bg-[#FFF3E8] text-[#C96311] border border-[#F58220]/30">FLA</span>
-              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">WIP PROTO</span>
-              <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">WIP VIPRA</span>
-              <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200">WIP WARRANTY</span>
+              {AUTHORIZED_PORTALS.map((portal) => (
+                <button
+                  key={portal.label}
+                  type="button"
+                  onClick={() => {
+                    setEmail(portal.email);
+                    setPassword('');
+                  }}
+                  className={`px-2 py-0.5 rounded border cursor-pointer transition-colors ${portal.pillClass}`}
+                  title={`Select ${portal.label} portal email`}
+                >
+                  {portal.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
