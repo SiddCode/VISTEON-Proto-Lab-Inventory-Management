@@ -5,6 +5,7 @@ import OutwardModal from '../components/outward/OutwardModal';
 import TransactionDetailsModal from '../components/reports/TransactionDetailsModal';
 import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
+import Modal from '../components/common/Modal';
 import { stockService } from '../services/stockService';
 import { useAuth } from '../context/AuthContext';
 import { ProgramBadge, TeamBadge } from '../components/common/Badge';
@@ -18,6 +19,7 @@ import {
   Eye,
   RefreshCw,
   ArrowRight,
+  Info,
 } from 'lucide-react';
 
 export default function OutwardPage() {
@@ -41,6 +43,7 @@ export default function OutwardPage() {
 
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [selectedTxn, setSelectedTxn] = useState(null);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
 
   const effectiveSourceTeam = isAdmin ? adminSourceTeam : user?.role || 'FLA';
 
@@ -136,111 +139,98 @@ export default function OutwardPage() {
         </div>
       </div>
 
-      {/* Mode Switcher Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
-        <button
-          onClick={() => setActiveTab('manual')}
-          className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all ${
-            activeTab === 'manual'
-              ? 'bg-[#20252B] text-white shadow-xs'
-              : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
-          }`}
-        >
-          <Search className="w-4 h-4 text-[#F58220]" />
-          Team Stock Selection
-        </button>
+      {/* Mode Switcher Tabs & More Info Trigger */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setActiveTab('manual')}
+            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all ${
+              activeTab === 'manual'
+                ? 'bg-[#20252B] text-white shadow-xs'
+                : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
+            }`}
+          >
+            <Search className="w-4 h-4 text-[#F58220]" />
+            Team Stock Selection
+          </button>
+
+          <button
+            onClick={() => setActiveTab('scanner')}
+            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all ${
+              activeTab === 'scanner'
+                ? 'bg-[#20252B] text-white shadow-xs'
+                : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
+            }`}
+          >
+            <ScanBarcode className="w-4 h-4 text-[#F58220]" />
+            Barcode Scanning (USB / Bluetooth)
+          </button>
+        </div>
 
         <button
-          onClick={() => setActiveTab('scanner')}
-          className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all ${
-            activeTab === 'scanner'
-              ? 'bg-[#20252B] text-white shadow-xs'
-              : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
-          }`}
+          type="button"
+          onClick={() => setRulesModalOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#20252B] bg-white hover:bg-gray-50 border border-gray-200 hover:border-[#F58220]/60 rounded-xl shadow-2xs transition-colors"
         >
-          <ScanBarcode className="w-4 h-4 text-[#F58220]" />
-          Barcode Scanning (USB / Bluetooth)
+          <Info className="w-3.5 h-3.5 text-[#F58220]" />
+          More Info
         </button>
       </div>
 
-      {/* Main Action Area */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-4">
-          {activeTab === 'scanner' ? (
-            <BarcodeScannerInput
-              sourceTeam={isAdmin ? effectiveSourceTeam : ''}
-              onPartFound={(part) => handlePartSelected(part)}
-              onError={(msg) => console.warn(msg)}
-            />
-          ) : (
-            <ManualComponentSearch
-              sourceTeam={isAdmin ? effectiveSourceTeam : ''}
-              refreshTrigger={refreshTrigger}
-              onSelectPart={(part) => handlePartSelected(part)}
-              selectedPartId={selectedPart?._id}
-            />
-          )}
+      {/* Main Action Area (Full Width — no empty container gap) */}
+      <div className="space-y-4">
+        {activeTab === 'scanner' ? (
+          <BarcodeScannerInput
+            sourceTeam={isAdmin ? effectiveSourceTeam : ''}
+            onPartFound={(part) => handlePartSelected(part)}
+            onError={(msg) => console.warn(msg)}
+          />
+        ) : (
+          <ManualComponentSearch
+            sourceTeam={isAdmin ? effectiveSourceTeam : ''}
+            refreshTrigger={refreshTrigger}
+            onSelectPart={(part) => handlePartSelected(part)}
+            selectedPartId={selectedPart?._id}
+          />
+        )}
 
-          {selectedPart && (
-            <div className="bg-white rounded-xl border-2 border-[#F58220] p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#F58220]">
-                  Selected From {effectiveSourceTeam}
-                </span>
-                <h4 className="text-base font-extrabold text-[#20252B]">{selectedPart.partNumber}</h4>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 font-mono mt-0.5">
-                  <span>MPN: {selectedPart.mpn}</span>
-                  <span>•</span>
-                  <span>TRK: {selectedPart.trackingId}</span>
-                  {selectedPart.barcode && (
-                    <>
-                      <span>•</span>
-                      <span>BC: {selectedPart.barcode}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <span className="text-xs text-gray-500 block">Available:</span>
-                  <span className="font-extrabold text-base text-emerald-600">
-                    {selectedPart.availableQuantity} units
-                  </span>
-                </div>
-
-                <button
-                  onClick={() => setOutwardModalOpen(true)}
-                  className="px-4 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-xs transition-colors"
-                >
-                  Open Outward Form
-                </button>
+        {selectedPart && (
+          <div className="bg-white rounded-xl border-2 border-[#F58220] p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#F58220]">
+                Selected From {effectiveSourceTeam}
+              </span>
+              <h4 className="text-base font-extrabold text-[#20252B]">{selectedPart.partNumber}</h4>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 font-mono mt-0.5">
+                <span>MPN: {selectedPart.mpn}</span>
+                <span>•</span>
+                <span>TRK: {selectedPart.trackingId}</span>
+                {selectedPart.barcode && (
+                  <>
+                    <span>•</span>
+                    <span>BC: {selectedPart.barcode}</span>
+                  </>
+                )}
               </div>
             </div>
-          )}
-        </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4 text-xs h-fit">
-          <h3 className="font-bold text-[#20252B] uppercase tracking-wider text-[11px] flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            Outward &amp; Transfer Rules
-          </h3>
+            <div className="flex items-center gap-4">
+              <div className="text-right">
+                <span className="text-xs text-gray-500 block">Available:</span>
+                <span className="font-extrabold text-base text-emerald-600">
+                  {selectedPart.availableQuantity} units
+                </span>
+              </div>
 
-          <ol className="list-decimal list-inside space-y-2 text-gray-600 leading-relaxed">
-            <li>
-              <strong className="text-gray-800">Team-Scoped Stock:</strong> Only components currently available in your own team&apos;s balance can be issued.
-            </li>
-            <li>
-              <strong className="text-gray-800">Dynamic Destinations:</strong> Select any of the other 3 teams (your own team is excluded automatically).
-            </li>
-            <li>
-              <strong className="text-gray-800">Threshold Alert:</strong> Remaining stock &le; component threshold shows an inline warning prior to confirmation.
-            </li>
-            <li>
-              <strong className="text-gray-800">Location &amp; Notification:</strong> Receiving team starts as <em>Location Pending</em> and is notified immediately.
-            </li>
-          </ol>
-        </div>
+              <button
+                onClick={() => setOutwardModalOpen(true)}
+                className="px-4 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-xs transition-colors"
+              >
+                Open Outward Form
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Outward History Audit Table (Paginated) */}
@@ -399,6 +389,35 @@ export default function OutwardPage() {
         }}
         transaction={selectedTxn}
       />
+
+      <Modal
+        isOpen={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        title="OUTWARD & TRANSFER RULES"
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="flex items-center gap-2 text-emerald-700 font-semibold">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Operational Guidelines for Stock Transfers</span>
+          </div>
+
+          <ol className="list-decimal list-inside space-y-2.5 text-gray-600 leading-relaxed">
+            <li>
+              <strong className="text-gray-800">Team-Scoped Stock:</strong> Only components currently available in your own team&apos;s balance can be issued.
+            </li>
+            <li>
+              <strong className="text-gray-800">Dynamic Destinations:</strong> Select any of the other 3 teams (your own team is excluded automatically).
+            </li>
+            <li>
+              <strong className="text-gray-800">Threshold Alert:</strong> Remaining stock &le; component threshold shows an inline warning prior to confirmation.
+            </li>
+            <li>
+              <strong className="text-gray-800">Location &amp; Notification:</strong> Receiving team starts as <em>Location Pending</em> and is notified immediately.
+            </li>
+          </ol>
+        </div>
+      </Modal>
     </div>
   );
 }

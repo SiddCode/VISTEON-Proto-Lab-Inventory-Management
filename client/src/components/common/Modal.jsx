@@ -29,7 +29,10 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
       />
 
       {/* Modal Dialog */}
-      <div className="flex min-h-full items-center justify-center p-4 text-center sm:p-0">
+      <div
+        className="relative flex min-h-full items-center justify-center p-4 text-center sm:p-0"
+        onClick={onClose}
+      >
         <div
           className={`relative transform overflow-hidden rounded-xl bg-white text-left shadow-2xl transition-all sm:my-8 w-full ${maxWidth} border border-gray-100`}
           onClick={(e) => e.stopPropagation()}
