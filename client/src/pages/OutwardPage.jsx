@@ -289,43 +289,42 @@ export default function OutwardPage() {
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs whitespace-nowrap">
                 <thead className="bg-gray-50 text-gray-500 font-bold uppercase tracking-wider text-[10px] border-b border-gray-100">
                   <tr>
-                    <th className="py-2.5 px-3">Outward / Transfer ID</th>
-                    <th className="py-2.5 px-3">Date &amp; Time</th>
-                    <th className="py-2.5 px-3">Part / MPN / PO</th>
-                    <th className="py-2.5 px-3">Program</th>
+                    <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Actions</th>
+                    <th className="py-2.5 px-3">Part Number</th>
                     <th className="py-2.5 px-3 text-right">Qty</th>
+                    <th className="py-2.5 px-3">Program</th>
                     <th className="py-2.5 px-3">Source → Destination</th>
+                    <th className="py-2.5 px-3">Date &amp; Time</th>
+                    <th className="py-2.5 px-3">Outward / Transfer ID</th>
+                    <th className="py-2.5 px-3">MPN / Barcode / PO</th>
                     <th className="py-2.5 px-3">Issued By</th>
-                    <th className="py-2.5 px-3 text-center">Audit</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {recentTransactions.map((tx) => (
-                    <tr key={tx._id} className="hover:bg-gray-50/80 transition-colors">
-                      <td className="py-2.5 px-3 font-mono">
-                        <div className="font-bold text-gray-800">{tx.transferId || tx.transactionId}</div>
-                        <div className="text-[10px] text-gray-400">{tx.transactionId}</div>
+                    <tr key={tx._id} className="group hover:bg-gray-50/80 transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
+                        <button
+                          onClick={() => {
+                            setSelectedTxn(tx);
+                            setDetailsModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-gray-600 hover:text-[#20252B] bg-gray-100 hover:bg-gray-200 rounded-md text-[11px] font-semibold"
+                          title="View Full Audit Snapshot"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View
+                        </button>
                       </td>
-                      <td className="py-2.5 px-3 text-gray-500 whitespace-nowrap">
-                        {formatDateTimeIST(tx.transactionDate)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-[#20252B]">{tx.partNumber}</div>
-                        <div className="text-[10px] font-mono text-gray-500">
-                          {tx.mpn} {tx.barcode ? `· ${tx.barcode}` : ''}
-                        </div>
-                        {tx.poNumber && (
-                          <span className="text-[10px] font-mono font-bold text-blue-700">PO: {tx.poNumber}</span>
-                        )}
+                      <td className="py-2.5 px-3 font-bold text-[#20252B]">{tx.partNumber}</td>
+                      <td className="py-2.5 px-3 text-right font-extrabold text-[#F58220]">
+                        -{tx.quantity}
                       </td>
                       <td className="py-2.5 px-3">
                         <ProgramBadge program={tx.program} />
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-extrabold text-[#F58220]">
-                        -{tx.quantity}
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="inline-flex items-center gap-1 flex-wrap">
@@ -334,19 +333,22 @@ export default function OutwardPage() {
                           <TeamBadge team={tx.destinationTeam || tx.recipient || 'N/A'} />
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-gray-500">{tx.processedByName || 'Operator'}</td>
-                      <td className="py-2.5 px-3 text-center">
-                        <button
-                          onClick={() => {
-                            setSelectedTxn(tx);
-                            setDetailsModalOpen(true);
-                          }}
-                          className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded"
-                          title="View Full Audit Snapshot"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-2.5 px-3 text-gray-500 whitespace-nowrap">
+                        {formatDateTimeIST(tx.transactionDate)}
                       </td>
+                      <td className="py-2.5 px-3 font-mono">
+                        <div className="font-bold text-gray-800">{tx.transferId || tx.transactionId}</div>
+                        <div className="text-[10px] text-gray-400">{tx.transactionId}</div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="text-[11px] font-mono text-gray-600">
+                          {tx.mpn} {tx.barcode ? `· ${tx.barcode}` : ''}
+                        </div>
+                        {tx.poNumber && (
+                          <span className="text-[10px] font-mono font-bold text-blue-700">PO: {tx.poNumber}</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-gray-500">{tx.processedByName || 'Operator'}</td>
                     </tr>
                   ))}
                 </tbody>

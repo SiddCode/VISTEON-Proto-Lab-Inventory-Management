@@ -132,37 +132,20 @@ export default function UserManagementPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">Actions</th>
                 <th className="py-3 px-4">Fixed Team</th>
-                <th className="py-3 px-4">Role Key</th>
                 <th className="py-3 px-4">Account Name</th>
-                <th className="py-3 px-4">Login Email</th>
                 <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-center">Actions</th>
+                <th className="py-3 px-4">Login Email</th>
+                <th className="py-3 px-4">Role Key</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {users
                 .slice((currentPage - 1) * pageLimit, currentPage * pageLimit)
                 .map((u) => (
-                <tr key={u._id} className="hover:bg-gray-50/70">
-                  <td className="py-3 px-4">
-                    <TeamBadge team={u.team} />
-                  </td>
-                  <td className="py-3 px-4 font-mono text-gray-600 font-semibold">{u.role}</td>
-                  <td className="py-3 px-4 font-bold text-[#20252B]">{u.name}</td>
-                  <td className="py-3 px-4 font-mono text-gray-700">{u.email}</td>
-                  <td className="py-3 px-4 text-center">
-                    {u.active ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3" /> Active
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                        <XCircle className="w-3 h-3" /> Inactive
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 text-center">
+                <tr key={u._id} className="group hover:bg-gray-50/70">
+                  <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">
                     <div className="inline-flex items-center gap-2">
                       <button
                         onClick={() => openEditModal(u)}
@@ -186,6 +169,23 @@ export default function UserManagementPage() {
                       )}
                     </div>
                   </td>
+                  <td className="py-3 px-4">
+                    <TeamBadge team={u.team} />
+                  </td>
+                  <td className="py-3 px-4 font-bold text-[#20252B]">{u.name}</td>
+                  <td className="py-3 px-4 text-center">
+                    {u.active ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3" /> Active
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                        <XCircle className="w-3 h-3" /> Inactive
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3 px-4 font-mono text-gray-700">{u.email}</td>
+                  <td className="py-3 px-4 font-mono text-gray-600 font-semibold">{u.role}</td>
                 </tr>
               ))}
             </tbody>

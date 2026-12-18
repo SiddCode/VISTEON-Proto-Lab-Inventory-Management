@@ -299,35 +299,20 @@ export default function MyInventoryPage() {
             <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
                 <tr>
+                  <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Action</th>
                   <th className="py-2.5 px-3">Part Number</th>
-                  <th className="py-2.5 px-3">MPN</th>
-                  <th className="py-2.5 px-3">Tracking ID</th>
-                  <th className="py-2.5 px-3">Barcode</th>
-                  <th className="py-2.5 px-3">Program</th>
                   <th className="py-2.5 px-3 text-right">FLA Available Qty</th>
                   <th className="py-2.5 px-3 text-center">Transfer Status</th>
-                  <th className="py-2.5 px-3 text-center">Action</th>
+                  <th className="py-2.5 px-3">Program</th>
+                  <th className="py-2.5 px-3">Tracking ID</th>
+                  <th className="py-2.5 px-3">MPN</th>
+                  <th className="py-2.5 px-3">Barcode</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {incomingItems.map((inc) => (
-                  <tr key={inc._id} className="hover:bg-orange-50/30">
-                    <td className="py-2.5 px-3 font-bold text-[#20252B]">{inc.partNumber}</td>
-                    <td className="py-2.5 px-3 font-mono text-gray-600">{inc.mpn}</td>
-                    <td className="py-2.5 px-3 font-mono font-bold text-gray-800">{inc.trackingId}</td>
-                    <td className="py-2.5 px-3 font-mono text-gray-700">{inc.barcode}</td>
-                    <td className="py-2.5 px-3">
-                      <ProgramBadge program={inc.program} />
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-black text-[#20252B]">
-                      {inc.availableQuantity} units
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                        Pending Physical Issue
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
+                  <tr key={inc._id} className="group hover:bg-orange-50/30">
+                    <td className="sticky left-0 z-10 bg-white group-hover:bg-[#FFF8F1] border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
                       <button
                         type="button"
                         onClick={() => navigate(`/availability?q=${encodeURIComponent(inc.partNumber)}`)}
@@ -336,6 +321,21 @@ export default function MyInventoryPage() {
                         Request Issue
                       </button>
                     </td>
+                    <td className="py-2.5 px-3 font-bold text-[#20252B]">{inc.partNumber}</td>
+                    <td className="py-2.5 px-3 text-right font-black text-[#20252B]">
+                      {inc.availableQuantity} units
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                        Pending Physical Issue
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <ProgramBadge program={inc.program} />
+                    </td>
+                    <td className="py-2.5 px-3 font-mono font-bold text-gray-800">{inc.trackingId}</td>
+                    <td className="py-2.5 px-3 font-mono text-gray-600">{inc.mpn}</td>
+                    <td className="py-2.5 px-3 font-mono text-gray-700">{inc.barcode}</td>
                   </tr>
                 ))}
               </tbody>
@@ -501,17 +501,17 @@ export default function MyInventoryPage() {
             <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
+                  <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
                   <th className="py-3 px-3">Part Number</th>
-                  <th className="py-3 px-3">MPN</th>
-                  <th className="py-3 px-3">Tracking ID</th>
-                  <th className="py-3 px-3">Barcode</th>
-                  <th className="py-3 px-3">Program</th>
                   <th className="py-3 px-3 text-right">Available Qty</th>
+                  <th className="py-3 px-3 text-center">Location Status</th>
+                  <th className="py-3 px-3">Program</th>
                   <th className="py-3 px-3">Rack</th>
                   <th className="py-3 px-3">Pin</th>
-                  <th className="py-3 px-3 text-center">Location Status</th>
                   <th className="py-3 px-3">Received Date</th>
-                  <th className="py-3 px-3 text-center">Actions</th>
+                  <th className="py-3 px-3">Tracking ID</th>
+                  <th className="py-3 px-3">MPN</th>
+                  <th className="py-3 px-3">Barcode</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -534,7 +534,55 @@ export default function MyInventoryPage() {
                       !bal.rack ||
                       bal.rack === 'Location Pending';
                     return (
-                      <tr key={bal._id} className="hover:bg-gray-50/70">
+                      <tr key={bal._id} className="group hover:bg-gray-50/70">
+                        <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLocationBalance(bal);
+                                setAssignModalOpen(true);
+                              }}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold shadow-2xs ${
+                                isPending
+                                  ? 'bg-[#F58220] hover:bg-[#DF7215] text-white'
+                                  : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200'
+                              }`}
+                              title={isPending ? 'Assign Rack & Pin' : 'Relocate / View Location History'}
+                            >
+                              <MapPin className="w-3 h-3" />
+                              {isPending ? (
+                                <>
+                                  <span className="hidden sm:inline">Assign Location</span>
+                                  <span className="sm:hidden">Assign</span>
+                                </>
+                              ) : (
+                                'Relocate'
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBarcodePart(master);
+                                setBarcodeModalOpen(true);
+                              }}
+                              className="p-1.5 text-gray-500 hover:text-[#F58220] hover:bg-orange-50 rounded-lg"
+                              title="View Barcode"
+                            >
+                              <Barcode className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openReturnModal(bal)}
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
+                              title="Return Unused Stock to FLA"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span className="hidden sm:inline">Return to FLA</span>
+                              <span className="sm:hidden">Return</span>
+                            </button>
+                          </div>
+                        </td>
                         <td className="py-3 px-3 font-bold text-[#20252B]">
                           <div>{master.partNumber}</div>
                           {(bal.lastRequestId || bal.lastTransferId) && (
@@ -552,18 +600,8 @@ export default function MyInventoryPage() {
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-3 font-mono text-gray-600">{master.mpn}</td>
-                        <td className="py-3 px-3 font-mono font-bold text-[#F58220]">{master.trackingId}</td>
-                        <td className="py-3 px-3 font-mono text-gray-700">{master.barcode}</td>
-                        <td className="py-3 px-3"><ProgramBadge program={master.program} /></td>
                         <td className="py-3 px-3 text-right font-mono font-black text-sm text-emerald-700">
                           {bal.availableQuantity}
-                        </td>
-                        <td className="py-3 px-3 font-mono font-semibold text-gray-700">
-                          {isPending ? <span className="text-amber-700">Location Pending</span> : bal.rack}
-                        </td>
-                        <td className="py-3 px-3 font-mono font-semibold text-gray-700">
-                          {isPending ? <span className="text-amber-700">Location Pending</span> : (bal.pin || bal.bin)}
                         </td>
                         <td className="py-3 px-3 text-center">
                           {isPending ? (
@@ -576,49 +614,19 @@ export default function MyInventoryPage() {
                             </span>
                           )}
                         </td>
+                        <td className="py-3 px-3"><ProgramBadge program={master.program} /></td>
+                        <td className="py-3 px-3 font-mono font-semibold text-gray-700">
+                          {isPending ? <span className="text-amber-700">Location Pending</span> : bal.rack}
+                        </td>
+                        <td className="py-3 px-3 font-mono font-semibold text-gray-700">
+                          {isPending ? <span className="text-amber-700">Location Pending</span> : (bal.pin || bal.bin)}
+                        </td>
                         <td className="py-3 px-3 text-gray-600">
                           {formatDateIST(bal.receivedDate || bal.createdAt)}
                         </td>
-                        <td className="py-3 px-3 text-center">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLocationBalance(bal);
-                                setAssignModalOpen(true);
-                              }}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold shadow-2xs ${
-                                isPending
-                                  ? 'bg-[#F58220] hover:bg-[#DF7215] text-white'
-                                  : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200'
-                              }`}
-                              title={isPending ? 'Assign Rack & Pin' : 'Relocate / View Location History'}
-                            >
-                              <MapPin className="w-3 h-3" />
-                              {isPending ? 'Assign Location' : 'Relocate'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBarcodePart(master);
-                                setBarcodeModalOpen(true);
-                              }}
-                              className="p-1.5 text-gray-500 hover:text-[#F58220] hover:bg-orange-50 rounded-lg"
-                              title="View Barcode"
-                            >
-                              <Barcode className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openReturnModal(bal)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
-                              title="Return Unused Stock to FLA"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              Return to FLA
-                            </button>
-                          </div>
-                        </td>
+                        <td className="py-3 px-3 font-mono font-bold text-[#F58220]">{master.trackingId}</td>
+                        <td className="py-3 px-3 font-mono text-gray-600">{master.mpn}</td>
+                        <td className="py-3 px-3 font-mono text-gray-700">{master.barcode}</td>
                       </tr>
                     );
                   })

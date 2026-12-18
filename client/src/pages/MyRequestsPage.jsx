@@ -180,15 +180,15 @@ export default function MyRequestsPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
                 <th className="py-3 px-3">Request ID</th>
-                <th className="py-3 px-3">Request Date</th>
                 <th className="py-3 px-3">Components / Part Numbers</th>
                 <th className="py-3 px-3 text-right">Req Qty</th>
+                <th className="py-3 px-3 text-center">Overall Status</th>
                 <th className="py-3 px-3 text-right">Approved Qty</th>
                 <th className="py-3 px-3 text-right">Issued Qty</th>
-                <th className="py-3 px-3 text-center">Overall Status</th>
+                <th className="py-3 px-3">Request Date</th>
                 <th className="py-3 px-3">Reason / Remarks</th>
-                <th className="py-3 px-3 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -215,57 +215,8 @@ export default function MyRequestsPage() {
                       : r.rejectionReason || '';
 
                   return (
-                    <tr key={r._id} className="hover:bg-gray-50/70 transition-colors">
-                      <td className="py-3 px-3">
-                        <div className="font-mono font-bold text-[#F58220]">{r.requestId}</div>
-                        {lineItems.length > 1 && (
-                          <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200 text-[10px] font-bold">
-                            <Layers className="w-2.5 h-2.5" />
-                            {lineItems.length} Components
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-gray-600">{new Date(r.requestedAt).toLocaleDateString()}</td>
-                      <td className="py-3 px-3 max-w-[260px]">
-                        {lineItems.length > 1 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {lineItems.map((it) => (
-                              <span
-                                key={it._id}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-[#20252B] font-semibold text-[10px] border border-gray-200"
-                              >
-                                {it.partNumber}
-                                <span className="text-gray-500 font-mono">×{it.requestedQuantity}</span>
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="font-bold text-[#20252B]">{r.partNumber}</div>
-                            <div className="font-mono text-[10px] text-gray-500">{r.mpn}</div>
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-[#20252B]">{r.requestedQuantity}</td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-blue-700">{r.acceptedQuantity || 0}</td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">{r.issuedQuantity || 0}</td>
-                      <td className="py-3 px-3 text-center">
-                        <RequestStatusBadge status={r.status} />
-                      </td>
-                      <td className="py-3 px-3 max-w-[220px] truncate text-rose-700 font-medium" title={r.status === 'CANCELLED' ? (r.cancellationReason || 'Cancelled by team') : (rejectionSummary || r.flaRemarks)}>
-                        {r.status === 'CANCELLED' ? (
-                          <span className="text-gray-600 font-medium">
-                            {r.cancellationReason ? `Cancelled: ${r.cancellationReason}` : 'Cancelled (No reason provided)'}
-                          </span>
-                        ) : rejectionSummary ? (
-                          rejectionSummary
-                        ) : r.flaRemarks ? (
-                          <span className="text-gray-600 font-normal">{r.flaRemarks}</span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-center">
+                    <tr key={r._id} className="group hover:bg-gray-50/70 transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -291,6 +242,55 @@ export default function MyRequestsPage() {
                             </button>
                           )}
                         </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="font-mono font-bold text-[#F58220]">{r.requestId}</div>
+                        {lineItems.length > 1 && (
+                          <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200 text-[10px] font-bold">
+                            <Layers className="w-2.5 h-2.5" />
+                            {lineItems.length} Components
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 max-w-[260px]">
+                        {lineItems.length > 1 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {lineItems.map((it) => (
+                              <span
+                                key={it._id}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-[#20252B] font-semibold text-[10px] border border-gray-200"
+                              >
+                                {it.partNumber}
+                                <span className="text-gray-500 font-mono">×{it.requestedQuantity}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="font-bold text-[#20252B]">{r.partNumber}</div>
+                            <div className="font-mono text-[10px] text-gray-500">{r.mpn}</div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-[#20252B]">{r.requestedQuantity}</td>
+                      <td className="py-3 px-3 text-center">
+                        <RequestStatusBadge status={r.status} />
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-blue-700">{r.acceptedQuantity || 0}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">{r.issuedQuantity || 0}</td>
+                      <td className="py-3 px-3 text-gray-600">{new Date(r.requestedAt).toLocaleDateString()}</td>
+                      <td className="py-3 px-3 max-w-[220px] truncate text-rose-700 font-medium" title={r.status === 'CANCELLED' ? (r.cancellationReason || 'Cancelled by team') : (rejectionSummary || r.flaRemarks)}>
+                        {r.status === 'CANCELLED' ? (
+                          <span className="text-gray-600 font-medium">
+                            {r.cancellationReason ? `Cancelled: ${r.cancellationReason}` : 'Cancelled (No reason provided)'}
+                          </span>
+                        ) : rejectionSummary ? (
+                          rejectionSummary
+                        ) : r.flaRemarks ? (
+                          <span className="text-gray-600 font-normal">{r.flaRemarks}</span>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                     </tr>
                   );

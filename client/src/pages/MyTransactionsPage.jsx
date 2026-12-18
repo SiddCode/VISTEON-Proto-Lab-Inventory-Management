@@ -124,16 +124,16 @@ export default function MyTransactionsPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-4">Transaction ID</th>
-                <th className="py-3 px-4">Type</th>
-                <th className="py-3 px-4">Date &amp; Time</th>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">Actions</th>
                 <th className="py-3 px-4">Part Number</th>
-                <th className="py-3 px-4">Tracking ID</th>
-                <th className="py-3 px-4">Program</th>
                 <th className="py-3 px-4 text-right">Qty</th>
+                <th className="py-3 px-4">Type</th>
+                <th className="py-3 px-4">Program</th>
+                <th className="py-3 px-4">Date &amp; Time</th>
                 <th className="py-3 px-4">Recipient / Ref</th>
+                <th className="py-3 px-4">Transaction ID</th>
+                <th className="py-3 px-4">Tracking ID</th>
                 <th className="py-3 px-4">Processed By</th>
-                <th className="py-3 px-4 text-center">View</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -147,14 +147,24 @@ export default function MyTransactionsPage() {
                 </tr>
               ) : (
                 transactions.map((t) => (
-                  <tr key={t._id} className="hover:bg-gray-50/70">
-                    <td className="py-3 px-4 font-mono font-bold text-[#20252B]">{t.transactionId}</td>
-                    <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
-                    <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(t.transactionDate)}</td>
+                  <tr key={t._id} className="group hover:bg-gray-50/70">
+                    <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">
+                      <button
+                        onClick={() => {
+                          setSelectedTxn(t);
+                          setDetailsOpen(true);
+                        }}
+                        className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
+                        title="View Transaction Details"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                    </td>
                     <td className="py-3 px-4 font-bold">{t.partNumber}</td>
-                    <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>
-                    <td className="py-3 px-4"><ProgramBadge program={t.program} /></td>
                     <td className="py-3 px-4 text-right font-mono font-black">{t.quantity}</td>
+                    <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
+                    <td className="py-3 px-4"><ProgramBadge program={t.program} /></td>
+                    <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(t.transactionDate)}</td>
                     <td className="py-3 px-4">
                       <span className="font-semibold text-gray-800">{t.recipient || '—'}</span>
                       {(t.requestId || t.referenceNumber) && (
@@ -163,18 +173,9 @@ export default function MyTransactionsPage() {
                         </span>
                       )}
                     </td>
+                    <td className="py-3 px-4 font-mono font-bold text-[#20252B]">{t.transactionId}</td>
+                    <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>
                     <td className="py-3 px-4 text-gray-600">{t.processedByName}</td>
-                    <td className="py-3 px-4 text-center">
-                      <button
-                        onClick={() => {
-                          setSelectedTxn(t);
-                          setDetailsOpen(true);
-                        }}
-                        className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                    </td>
                   </tr>
                 ))
               )}

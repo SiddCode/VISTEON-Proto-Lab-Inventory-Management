@@ -325,16 +325,16 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Item Review / Issue</th>
                 <th className="py-2.5 px-3 text-center">Sel</th>
                 <th className="py-2.5 px-3">Part Number</th>
-                <th className="py-2.5 px-3">MPN / Program</th>
                 <th className="py-2.5 px-3 text-right">Live FLA Stock</th>
-                <th className="py-2.5 px-3 text-right">Req Time Avail / Warn</th>
                 <th className="py-2.5 px-3 text-right">Requested Qty</th>
                 <th className="py-2.5 px-3 text-right">Approved Qty</th>
                 <th className="py-2.5 px-3 text-right">Issued Qty</th>
                 <th className="py-2.5 px-3 text-center">Status</th>
-                <th className="py-2.5 px-3 text-center">Item Review / Issue</th>
+                <th className="py-2.5 px-3">MPN / Program</th>
+                <th className="py-2.5 px-3 text-right">Req Time Avail / Warn</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -354,82 +354,8 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                   const insufficientForIssue = canIssue && liveStock < (desiredIss || 1);
 
                   return (
-                    <tr key={it._id} className="hover:bg-gray-50/70">
-                      <td className="py-2.5 px-3 text-center">
-                        {canIssue ? (
-                          <input
-                            type="checkbox"
-                            checked={Boolean(selectedIds[it._id])}
-                            onChange={(e) =>
-                              setSelectedIds((prev) => ({ ...prev, [it._id]: e.target.checked }))
-                            }
-                            className="w-4 h-4 accent-[#F58220] rounded"
-                          />
-                        ) : (
-                          <span className="text-gray-300">—</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-[#20252B]">{it.partNumber}</div>
-                        <div className="font-mono text-[10px] text-gray-500">{it.trackingId}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-mono text-gray-700">{it.mpn}</div>
-                        <div className="mt-0.5"><ProgramBadge program={it.program} /></div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold">
-                        <span className={liveStock <= 0 ? 'text-rose-600' : 'text-gray-800'}>
-                          {liveStock}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <div className="font-mono text-[11px] text-gray-700">
-                          {it.flaAvailableAtRequest !== null && it.flaAvailableAtRequest !== undefined
-                            ? `${it.flaAvailableAtRequest} (Rem ${it.remainingAfterRequest ?? '—'})`
-                            : '—'}
-                        </div>
-                        {it.thresholdWarning && (
-                          <div
-                            className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold"
-                            title={it.thresholdWarningMessage}
-                          >
-                            <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
-                            Low Threshold
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#20252B]">
-                        {it.requestedQuantity}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-700">
-                        {it.status === 'PENDING' ? (
-                          <input
-                            type="number"
-                            min={1}
-                            max={it.requestedQuantity}
-                            value={approveQtys[it._id] ?? it.requestedQuantity}
-                            onChange={(e) =>
-                              setApproveQtys((prev) => ({ ...prev, [it._id]: e.target.value }))
-                            }
-                            className="w-16 px-2 py-1 text-right font-mono font-bold border border-blue-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            title="Editable Approved Quantity"
-                          />
-                        ) : (
-                          it.acceptedQuantity || 0
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
-                        {it.issuedQuantity || 0}
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <RequestStatusBadge status={it.status} />
-                        {it.rejectionReason && (
-                          <div className="text-[10px] text-rose-700 max-w-[140px] truncate mt-0.5" title={it.rejectionReason}>
-                            {it.rejectionReason}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
+                    <tr key={it._id} className="group hover:bg-gray-50/70">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
                         {it.status === 'PENDING' && (
                           <div className="inline-flex items-center gap-1">
                             <button
@@ -491,6 +417,80 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                         )}
                         {(it.status === 'REJECTED' || it.status === 'CANCELLED') && (
                           <span className="text-[11px] text-gray-400">Closed</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        {canIssue ? (
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedIds[it._id])}
+                            onChange={(e) =>
+                              setSelectedIds((prev) => ({ ...prev, [it._id]: e.target.checked }))
+                            }
+                            className="w-4 h-4 accent-[#F58220] rounded"
+                          />
+                        ) : (
+                          <span className="text-gray-300">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-[#20252B]">{it.partNumber}</div>
+                        <div className="font-mono text-[10px] text-gray-500">{it.trackingId}</div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold">
+                        <span className={liveStock <= 0 ? 'text-rose-600' : 'text-gray-800'}>
+                          {liveStock}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#20252B]">
+                        {it.requestedQuantity}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-700">
+                        {it.status === 'PENDING' ? (
+                          <input
+                            type="number"
+                            min={1}
+                            max={it.requestedQuantity}
+                            value={approveQtys[it._id] ?? it.requestedQuantity}
+                            onChange={(e) =>
+                              setApproveQtys((prev) => ({ ...prev, [it._id]: e.target.value }))
+                            }
+                            className="w-16 px-2 py-1 text-right font-mono font-bold border border-blue-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            title="Editable Approved Quantity"
+                          />
+                        ) : (
+                          it.acceptedQuantity || 0
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
+                        {it.issuedQuantity || 0}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <RequestStatusBadge status={it.status} />
+                        {it.rejectionReason && (
+                          <div className="text-[10px] text-rose-700 max-w-[140px] truncate mt-0.5" title={it.rejectionReason}>
+                            {it.rejectionReason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-mono text-gray-700">{it.mpn}</div>
+                        <div className="mt-0.5"><ProgramBadge program={it.program} /></div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <div className="font-mono text-[11px] text-gray-700">
+                          {it.flaAvailableAtRequest !== null && it.flaAvailableAtRequest !== undefined
+                            ? `${it.flaAvailableAtRequest} (Rem ${it.remainingAfterRequest ?? '—'})`
+                            : '—'}
+                        </div>
+                        {it.thresholdWarning && (
+                          <div
+                            className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold"
+                            title={it.thresholdWarningMessage}
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
+                            Low Threshold
+                          </div>
                         )}
                       </td>
                     </tr>

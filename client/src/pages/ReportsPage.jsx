@@ -493,23 +493,11 @@ export default function ReportsPage() {
       {/* Outward Transactions Audit Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-sm">
+          <table className="w-full text-left text-xs sm:text-sm whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="py-3.5 px-4">Transaction ID</th>
-                <th
-                  onClick={() => handleSort('transactionDate')}
-                  className="py-3.5 px-4 cursor-pointer hover:bg-gray-100/70 transition-colors"
-                >
-                  <div className="flex items-center gap-1.5">
-                    Date & Time
-                    <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
-                  </div>
-                </th>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3.5 px-4 text-center">Actions</th>
                 <th className="py-3.5 px-4">Part Number</th>
-                <th className="py-3.5 px-4">MPN</th>
-                <th className="py-3.5 px-4">Tracking ID</th>
-                <th className="py-3.5 px-4">Program</th>
                 <th
                   onClick={() => handleSort('quantity')}
                   className="py-3.5 px-4 text-right cursor-pointer hover:bg-gray-100/70 transition-colors"
@@ -519,11 +507,23 @@ export default function ReportsPage() {
                     <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
                   </div>
                 </th>
-                <th className="py-3.5 px-4">Box at Issue</th>
+                <th className="py-3.5 px-4">Program</th>
                 <th className="py-3.5 px-4">Recipient / Destination</th>
+                <th
+                  onClick={() => handleSort('transactionDate')}
+                  className="py-3.5 px-4 cursor-pointer hover:bg-gray-100/70 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5">
+                    Date & Time
+                    <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
+                  </div>
+                </th>
+                <th className="py-3.5 px-4">Transaction ID</th>
+                <th className="py-3.5 px-4">MPN</th>
+                <th className="py-3.5 px-4">Tracking ID</th>
+                <th className="py-3.5 px-4">Box at Issue</th>
                 <th className="py-3.5 px-4">Reference</th>
                 <th className="py-3.5 px-4">Processed By</th>
-                <th className="py-3.5 px-4 text-center">Audit</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -545,10 +545,39 @@ export default function ReportsPage() {
                 </tr>
               ) : (
                 transactions.map((tx) => (
-                  <tr key={tx._id} className="hover:bg-gray-50/80 transition-colors">
-                    {/* Transaction ID */}
-                    <td className="py-3.5 px-4 font-mono font-bold text-gray-900 text-xs">
-                      {tx.transactionId}
+                  <tr key={tx._id} className="group hover:bg-gray-50/80 transition-colors">
+                    {/* Sticky Audit Details Trigger */}
+                    <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3.5 px-4 text-center">
+                      <button
+                        onClick={() => {
+                          setSelectedTxn(tx);
+                          setDetailsModalOpen(true);
+                        }}
+                        className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+                        title="View Full Transaction Audit"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                    </td>
+
+                    {/* Part Number */}
+                    <td className="py-3.5 px-4 font-bold text-[#20252B] whitespace-nowrap">
+                      {tx.partNumber}
+                    </td>
+
+                    {/* Outward Quantity */}
+                    <td className="py-3.5 px-4 text-right font-extrabold text-[#F58220] text-sm">
+                      -{tx.quantity}
+                    </td>
+
+                    {/* Program */}
+                    <td className="py-3.5 px-4">
+                      <ProgramBadge program={tx.program} />
+                    </td>
+
+                    {/* Recipient / Destination */}
+                    <td className="py-3.5 px-4 text-gray-700 font-medium text-xs max-w-[160px] truncate">
+                      {tx.recipient || 'General Dispatch'}
                     </td>
 
                     {/* Date and Time */}
@@ -559,9 +588,9 @@ export default function ReportsPage() {
                       </span>
                     </td>
 
-                    {/* Part Number */}
-                    <td className="py-3.5 px-4 font-bold text-[#20252B] whitespace-nowrap">
-                      {tx.partNumber}
+                    {/* Transaction ID */}
+                    <td className="py-3.5 px-4 font-mono font-bold text-gray-900 text-xs">
+                      {tx.transactionId}
                     </td>
 
                     {/* MPN */}
@@ -574,24 +603,9 @@ export default function ReportsPage() {
                       {tx.trackingId}
                     </td>
 
-                    {/* Program */}
-                    <td className="py-3.5 px-4">
-                      <ProgramBadge program={tx.program} />
-                    </td>
-
-                    {/* Outward Quantity */}
-                    <td className="py-3.5 px-4 text-right font-extrabold text-[#F58220] text-sm">
-                      -{tx.quantity}
-                    </td>
-
                     {/* Storage Box at time of issue */}
                     <td className="py-3.5 px-4 font-mono text-xs font-semibold text-gray-700">
                       {tx.storageBox}
-                    </td>
-
-                    {/* Recipient / Destination */}
-                    <td className="py-3.5 px-4 text-gray-700 font-medium text-xs max-w-[160px] truncate">
-                      {tx.recipient || 'General Dispatch'}
                     </td>
 
                     {/* Reference Number */}
@@ -602,20 +616,6 @@ export default function ReportsPage() {
                     {/* Processed By */}
                     <td className="py-3.5 px-4 text-gray-600 text-xs whitespace-nowrap">
                       {tx.processedByName || tx.processedBy?.name || 'System'}
-                    </td>
-
-                    {/* Audit Details Modal Trigger */}
-                    <td className="py-3.5 px-4 text-center">
-                      <button
-                        onClick={() => {
-                          setSelectedTxn(tx);
-                          setDetailsModalOpen(true);
-                        }}
-                        className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-                        title="View Full Transaction Audit"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
                     </td>
                   </tr>
                 ))

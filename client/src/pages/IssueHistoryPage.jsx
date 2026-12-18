@@ -203,20 +203,20 @@ export default function IssueHistoryPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-3">Issue ID</th>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
                 <th className="py-3 px-3">Component Part Number</th>
-                <th className="py-3 px-3">MPN</th>
-                <th className="py-3 px-3">Tracking ID</th>
-                <th className="py-3 px-3">Barcode</th>
                 <th className="py-3 px-3 text-right">Quantity Issued</th>
-                <th className="py-3 px-3">From</th>
                 <th className="py-3 px-3">Issued To</th>
-                <th className="py-3 px-3">Issued By</th>
                 <th className="py-3 px-3">Issue Date (IST)</th>
                 <th className="py-3 px-3">Issue Time (IST)</th>
-                <th className="py-3 px-3">Purpose / Remarks</th>
+                <th className="py-3 px-3">Issue ID</th>
+                <th className="py-3 px-3">From</th>
                 <th className="py-3 px-3">Rack / Pin</th>
-                <th className="py-3 px-3 text-center">Actions</th>
+                <th className="py-3 px-3">Issued By</th>
+                <th className="py-3 px-3">Purpose / Remarks</th>
+                <th className="py-3 px-3">Tracking ID</th>
+                <th className="py-3 px-3">MPN</th>
+                <th className="py-3 px-3">Barcode</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -238,30 +238,33 @@ export default function IssueHistoryPage() {
                     !iss.rack ||
                     iss.rack === 'Location Pending';
                   return (
-                    <tr key={iss._id} className="hover:bg-gray-50/70">
+                    <tr key={iss._id} className="group hover:bg-gray-50/70">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleViewDetails(iss)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Details
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 font-bold text-[#20252B]">{iss.partNumber}</td>
+                      <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#F58220]">
+                        {iss.quantityIssued}
+                      </td>
+                      <td className="py-3 px-3">
+                        <TeamBadge team={iss.issuedToLabel || iss.issuedTo?.replace('_', ' ')} />
+                      </td>
+                      <td className="py-3 px-3 font-semibold text-[#20252B]">{iss.issueDateIst}</td>
+                      <td className="py-3 px-3 font-mono text-gray-700">{iss.issueTimeIst}</td>
                       <td className="py-3 px-3 font-mono font-bold text-[#F58220]">
                         <div>{iss.issueId}</div>
                         {iss.requestId && (
                           <div className="text-[10px] text-gray-400">{iss.requestId}</div>
                         )}
                       </td>
-                      <td className="py-3 px-3 font-bold text-[#20252B]">{iss.partNumber}</td>
-                      <td className="py-3 px-3 font-mono text-gray-600">{iss.mpn}</td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{iss.trackingId}</td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{iss.barcode || '—'}</td>
-                      <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#F58220]">
-                        {iss.quantityIssued}
-                      </td>
                       <td className="py-3 px-3 text-gray-600">{iss.from}</td>
-                      <td className="py-3 px-3">
-                        <TeamBadge team={iss.issuedToLabel || iss.issuedTo?.replace('_', ' ')} />
-                      </td>
-                      <td className="py-3 px-3 text-gray-700">{iss.issuedByName}</td>
-                      <td className="py-3 px-3 font-semibold text-[#20252B]">{iss.issueDateIst}</td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{iss.issueTimeIst}</td>
-                      <td className="py-3 px-3 max-w-[200px] truncate text-gray-600" title={iss.purposeRemarks}>
-                        {iss.purposeRemarks || '—'}
-                      </td>
                       <td className="py-3 px-3 font-mono">
                         {isPendingLoc ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
@@ -273,16 +276,13 @@ export default function IssueHistoryPage() {
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleViewDetails(iss)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Details
-                        </button>
+                      <td className="py-3 px-3 text-gray-700">{iss.issuedByName}</td>
+                      <td className="py-3 px-3 max-w-[200px] truncate text-gray-600" title={iss.purposeRemarks}>
+                        {iss.purposeRemarks || '—'}
                       </td>
+                      <td className="py-3 px-3 font-mono text-gray-700">{iss.trackingId}</td>
+                      <td className="py-3 px-3 font-mono text-gray-600">{iss.mpn}</td>
+                      <td className="py-3 px-3 font-mono text-gray-700">{iss.barcode || '—'}</td>
                     </tr>
                   );
                 })

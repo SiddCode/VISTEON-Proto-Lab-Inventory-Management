@@ -410,22 +410,29 @@ export default function AvailabilityCheckerPage() {
                 <table className="w-full text-left text-xs whitespace-nowrap">
                   <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                     <tr>
+                      <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Action</th>
                       <th className="py-2.5 px-3">Part Number</th>
-                      <th className="py-2.5 px-3">MPN</th>
-                      <th className="py-2.5 px-3">Tracking ID</th>
-                      <th className="py-2.5 px-3">Program</th>
                       <th className="py-2.5 px-3 text-right">Available in FLA</th>
                       <th className="py-2.5 px-3 text-center">Requested Qty</th>
-                      <th className="py-2.5 px-3 text-center">Remove</th>
+                      <th className="py-2.5 px-3">Program</th>
+                      <th className="py-2.5 px-3">Tracking ID</th>
+                      <th className="py-2.5 px-3">MPN</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {cart.map(({ component, requestedQuantity }) => (
-                      <tr key={component._id} className="hover:bg-gray-50/60">
+                      <tr key={component._id} className="group hover:bg-gray-50/60">
+                        <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveFromCart(component._id)}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                            title="Remove from Request Cart"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
                         <td className="py-2.5 px-3 font-bold text-[#20252B]">{component.partNumber}</td>
-                        <td className="py-2.5 px-3 font-mono text-gray-600">{component.mpn}</td>
-                        <td className="py-2.5 px-3 font-mono text-[#F58220] font-semibold">{component.trackingId}</td>
-                        <td className="py-2.5 px-3"><ProgramBadge program={component.program} /></td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-800">
                           {component.availableQuantity}
                         </td>
@@ -440,16 +447,9 @@ export default function AvailabilityCheckerPage() {
                             className="w-24 px-2 py-1 text-center font-mono font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
                           />
                         </td>
-                        <td className="py-2.5 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFromCart(component._id)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
-                            title="Remove from Request Cart"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
+                        <td className="py-2.5 px-3"><ProgramBadge program={component.program} /></td>
+                        <td className="py-2.5 px-3 font-mono text-[#F58220] font-semibold">{component.trackingId}</td>
+                        <td className="py-2.5 px-3 font-mono text-gray-600">{component.mpn}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -588,11 +588,13 @@ export default function AvailabilityCheckerPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
                 <th className="py-3 px-3">Part Number</th>
-                <th className="py-3 px-3">MPN</th>
-                <th className="py-3 px-3">Tracking ID</th>
-                <th className="py-3 px-3">Program</th>
                 <th className="py-3 px-3 text-right">FLA Central</th>
+                <th className="py-3 px-3 text-center">Availability</th>
+                <th className="py-3 px-3">Program</th>
+                {isWip && <th className="py-3 px-3 text-center">Request Qty</th>}
+                {isWip && <th className="py-3 px-3 text-right text-emerald-700">My Stock</th>}
                 {!isWip && (
                   <>
                     <th className="py-3 px-3 text-right text-blue-700">PROTO Stock</th>
@@ -600,13 +602,11 @@ export default function AvailabilityCheckerPage() {
                     <th className="py-3 px-3 text-right text-teal-700">WARRANTY Stock</th>
                   </>
                 )}
-                {isWip && <th className="py-3 px-3 text-right text-emerald-700">My Stock</th>}
+                <th className="py-3 px-3">Tracking ID</th>
+                <th className="py-3 px-3">MPN</th>
                 <th className="py-3 px-3">Tracking Mode</th>
                 <th className="py-3 px-3">Rack</th>
                 <th className="py-3 px-3">Bin</th>
-                <th className="py-3 px-3 text-center">Availability</th>
-                {isWip && <th className="py-3 px-3 text-center">Request Qty</th>}
-                <th className="py-3 px-3 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -652,57 +652,15 @@ export default function AvailabilityCheckerPage() {
   return (
                     <tr
                       key={item._id}
-                      className={`transition-colors ${cartEntry ? 'bg-orange-50/40 hover:bg-orange-50/70' : 'hover:bg-gray-50/70'}`}
+                      className={`group transition-colors ${cartEntry ? 'bg-orange-50/40 hover:bg-orange-50/70' : 'hover:bg-gray-50/70'}`}
                     >
-                      <td className="py-3 px-3 font-bold text-[#20252B]">{item.partNumber}</td>
-                      <td className="py-3 px-3 font-mono text-gray-600">{item.mpn}</td>
-                      <td className="py-3 px-3 font-mono font-semibold text-gray-700">{item.trackingId}</td>
-                      <td className="py-3 px-3"><ProgramBadge program={item.program} /></td>
-                      <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#20252B]">
-                        {item.availableQuantity}
-                      </td>
-                      {!isWip && (
-                        <>
-                          <td className="py-3 px-3 text-right font-mono font-bold text-blue-800">{item.wipProtoStock || 0}</td>
-                          <td className="py-3 px-3 text-right font-mono font-bold text-purple-800">{item.wipVipraStock || 0}</td>
-                          <td className="py-3 px-3 text-right font-mono font-bold text-teal-800">{item.wipWarrantyStock || 0}</td>
-                        </>
-                      )}
-                      {isWip && (
-                        <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">
-                          {item.myTeamStock || 0}
-                        </td>
-                      )}
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
-                          {item.trackingMode || 'QUANTITY'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{item.rack}</td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{item.bin}</td>
-                      <td className="py-3 px-3 text-center">
-                        <AvailabilityBadge
-                          quantity={item.availableQuantity}
-                          threshold={item.minStockThreshold}
-                        />
-                      </td>
-                      {isWip && (
-                        <td className="py-3 px-3 text-center">
-                          <input
-                            type="number"
-                            min={1}
-                            max={item.availableQuantity}
-                            step={1}
-                            disabled={outOfStock}
-                            placeholder={outOfStock ? '0' : 'Qty'}
-                            aria-label={`Quantity for ${item.partNumber}`}
-                            value={inputVal}
-                            onChange={(e) => handleRowQtyChange(item._id, e.target.value)}
-                            className="w-20 px-2 py-1 text-center font-mono font-bold text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] disabled:bg-gray-100 disabled:text-gray-400"
-                          />
-                        </td>
-                      )}
-                      <td className="py-3 px-3 text-center">
+                      <td
+                        className={`sticky left-0 z-10 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center transition-colors ${
+                          cartEntry
+                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF0E0]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
                         {isWip ? (
                           outOfStock ? (
                             <button
@@ -752,6 +710,54 @@ export default function AvailabilityCheckerPage() {
                           </button>
                         )}
                       </td>
+                      <td className="py-3 px-3 font-bold text-[#20252B]">{item.partNumber}</td>
+                      <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#20252B]">
+                        {item.availableQuantity}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <AvailabilityBadge
+                          quantity={item.availableQuantity}
+                          threshold={item.minStockThreshold}
+                        />
+                      </td>
+                      <td className="py-3 px-3"><ProgramBadge program={item.program} /></td>
+                      {isWip && (
+                        <td className="py-3 px-3 text-center">
+                          <input
+                            type="number"
+                            min={1}
+                            max={item.availableQuantity}
+                            step={1}
+                            disabled={outOfStock}
+                            placeholder={outOfStock ? '0' : 'Qty'}
+                            aria-label={`Quantity for ${item.partNumber}`}
+                            value={inputVal}
+                            onChange={(e) => handleRowQtyChange(item._id, e.target.value)}
+                            className="w-20 px-2 py-1 text-center font-mono font-bold text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] disabled:bg-gray-100 disabled:text-gray-400"
+                          />
+                        </td>
+                      )}
+                      {isWip && (
+                        <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">
+                          {item.myTeamStock || 0}
+                        </td>
+                      )}
+                      {!isWip && (
+                        <>
+                          <td className="py-3 px-3 text-right font-mono font-bold text-blue-800">{item.wipProtoStock || 0}</td>
+                          <td className="py-3 px-3 text-right font-mono font-bold text-purple-800">{item.wipVipraStock || 0}</td>
+                          <td className="py-3 px-3 text-right font-mono font-bold text-teal-800">{item.wipWarrantyStock || 0}</td>
+                        </>
+                      )}
+                      <td className="py-3 px-3 font-mono font-semibold text-gray-700">{item.trackingId}</td>
+                      <td className="py-3 px-3 font-mono text-gray-600">{item.mpn}</td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
+                          {item.trackingMode || 'QUANTITY'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-gray-700">{item.rack}</td>
+                      <td className="py-3 px-3 font-mono text-gray-700">{item.bin}</td>
                     </tr>
                   );
                 })

@@ -409,6 +409,10 @@ export default function InwardPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
+                {/* Sticky Actions */}
+                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
+                  Actions
+                </th>
                 {/* Select All Checkbox */}
                 <th className="py-3 px-3 text-center w-8">
                   <button
@@ -432,10 +436,6 @@ export default function InwardPage() {
                     <ArrowUpDown className="w-3 h-3 text-gray-400" />
                   </div>
                 </th>
-                <th className="py-3 px-3">MPN</th>
-                <th className="py-3 px-3">Tracking ID</th>
-                <th className="py-3 px-3">Barcode (Code 128)</th>
-                <th className="py-3 px-3">Program</th>
                 <th
                   onClick={() => handleSort('availableQuantity')}
                   className="py-3 px-3 text-right cursor-pointer hover:bg-gray-100/70 transition-colors"
@@ -445,11 +445,14 @@ export default function InwardPage() {
                     <ArrowUpDown className="w-3 h-3 text-gray-400" />
                   </div>
                 </th>
+                <th className="py-3 px-3 text-center">Stock Status</th>
+                <th className="py-3 px-3">Program</th>
+                <th className="py-3 px-3">Tracking ID</th>
+                <th className="py-3 px-3">MPN</th>
+                <th className="py-3 px-3">Barcode (Code 128)</th>
                 <th className="py-3 px-3 text-center">Min Threshold</th>
                 <th className="py-3 px-3">Rack</th>
                 <th className="py-3 px-3">Bin</th>
-                <th className="py-3 px-3 text-center">Stock Status</th>
-                <th className="py-3 px-3 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -480,120 +483,18 @@ export default function InwardPage() {
                   return (
                     <tr
                       key={part._id}
-                      className={`hover:bg-gray-50/80 transition-colors ${
+                      className={`group hover:bg-gray-50/80 transition-colors ${
                         isSelected ? 'bg-[#FFF3E8]/30' : ''
                       }`}
                     >
-                      {/* Checkbox */}
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectRow(part._id)}
-                          className="rounded text-[#F58220] focus:ring-[#F58220] cursor-pointer"
-                        />
-                      </td>
-
-                      {/* Part Number & Optional PO Number */}
-                      <td className="py-3 px-3 font-bold text-[#20252B]">
-                        <button
-                          onClick={() => {
-                            setDetailsPartId(part._id);
-                            setDetailsModalOpen(true);
-                          }}
-                          className="hover:text-[#F58220] transition-colors text-left block"
-                        >
-                          {part.partNumber}
-                        </button>
-                        {part.poNumber && (
-                          <span className="inline-block mt-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                            PO: {part.poNumber}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* MPN */}
-                      <td className="py-3 px-3 font-mono text-gray-600 text-xs">
-                        {part.mpn}
-                      </td>
-
-                      {/* Tracking ID */}
-                      <td className="py-3 px-3 font-mono font-bold text-gray-800 text-xs">
-                        {part.trackingId}
-                      </td>
-
-                      {/* Barcode with Quick View */}
-                      <td className="py-3 px-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBarcodePart(part);
-                            setBarcodeModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-gray-700 hover:text-[#F58220] bg-gray-50 hover:bg-[#FFF3E8] px-2 py-0.5 rounded border border-gray-200 transition-colors"
-                          title="Click to view & print barcode label"
-                        >
-                          <Barcode className="w-3.5 h-3.5 text-[#F58220]" />
-                          {part.barcode || part.trackingId}
-                        </button>
-                      </td>
-
-                      {/* Program & Assigned Destination */}
-                      <td className="py-3 px-3">
-                        <div className="flex flex-col gap-1 items-start">
-                          <ProgramBadge program={part.program} />
-                          {part.destinationTeamLabel && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200">
-                              → {part.destinationTeamLabel}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Available Qty */}
-                      <td className="py-3 px-3 text-right">
-                        <span
-                          className={`font-black text-sm ${
-                            isOutOfStock
-                              ? 'text-rose-600'
-                              : isLowStock
-                              ? 'text-amber-600'
-                              : 'text-gray-900'
-                          }`}
-                        >
-                          {part.availableQuantity.toLocaleString()}
-                        </span>
-                      </td>
-
-                      {/* Individual Threshold */}
-                      <td className="py-3 px-3 text-center font-mono font-semibold text-gray-600">
-                        {part.minStockThreshold ?? 10}
-                      </td>
-
-                      {/* Rack */}
-                      <td className="py-3 px-3 font-semibold text-gray-700">
-                        <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-mono text-[11px]">
-                          {part.rack || 'RACK-01'}
-                        </span>
-                      </td>
-
-                      {/* Bin */}
-                      <td className="py-3 px-3 font-semibold text-gray-700">
-                        <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-mono text-[11px]">
-                          {part.bin || 'BIN-01'}
-                        </span>
-                      </td>
-
-                      {/* Stock Status Badge */}
-                      <td className="py-3 px-3 text-center">
-                        <StockStatusBadge
-                          quantity={part.availableQuantity}
-                          threshold={part.minStockThreshold}
-                        />
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3 px-3 text-center">
+                      {/* Sticky Actions */}
+                      <td
+                        className={`sticky left-0 z-10 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center transition-colors ${
+                          isSelected
+                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
                         <div className="inline-flex items-center gap-1">
                           {/* Receive Stock */}
                           <button
@@ -644,6 +545,114 @@ export default function InwardPage() {
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                         </div>
+                      </td>
+
+                      {/* Checkbox */}
+                      <td className="py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectRow(part._id)}
+                          className="rounded text-[#F58220] focus:ring-[#F58220] cursor-pointer"
+                        />
+                      </td>
+
+                      {/* Part Number & Optional PO Number */}
+                      <td className="py-3 px-3 font-bold text-[#20252B]">
+                        <button
+                          onClick={() => {
+                            setDetailsPartId(part._id);
+                            setDetailsModalOpen(true);
+                          }}
+                          className="hover:text-[#F58220] transition-colors text-left block"
+                        >
+                          {part.partNumber}
+                        </button>
+                        {part.poNumber && (
+                          <span className="inline-block mt-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            PO: {part.poNumber}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Available Qty */}
+                      <td className="py-3 px-3 text-right">
+                        <span
+                          className={`font-black text-sm ${
+                            isOutOfStock
+                              ? 'text-rose-600'
+                              : isLowStock
+                              ? 'text-amber-600'
+                              : 'text-gray-900'
+                          }`}
+                        >
+                          {part.availableQuantity.toLocaleString()}
+                        </span>
+                      </td>
+
+                      {/* Stock Status Badge */}
+                      <td className="py-3 px-3 text-center">
+                        <StockStatusBadge
+                          quantity={part.availableQuantity}
+                          threshold={part.minStockThreshold}
+                        />
+                      </td>
+
+                      {/* Program & Assigned Destination */}
+                      <td className="py-3 px-3">
+                        <div className="flex flex-col gap-1 items-start">
+                          <ProgramBadge program={part.program} />
+                          {part.destinationTeamLabel && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200">
+                              → {part.destinationTeamLabel}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Tracking ID */}
+                      <td className="py-3 px-3 font-mono font-bold text-gray-800 text-xs">
+                        {part.trackingId}
+                      </td>
+
+                      {/* MPN */}
+                      <td className="py-3 px-3 font-mono text-gray-600 text-xs">
+                        {part.mpn}
+                      </td>
+
+                      {/* Barcode with Quick View */}
+                      <td className="py-3 px-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBarcodePart(part);
+                            setBarcodeModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-gray-700 hover:text-[#F58220] bg-gray-50 hover:bg-[#FFF3E8] px-2 py-0.5 rounded border border-gray-200 transition-colors"
+                          title="Click to view & print barcode label"
+                        >
+                          <Barcode className="w-3.5 h-3.5 text-[#F58220]" />
+                          {part.barcode || part.trackingId}
+                        </button>
+                      </td>
+
+                      {/* Individual Threshold */}
+                      <td className="py-3 px-3 text-center font-mono font-semibold text-gray-600">
+                        {part.minStockThreshold ?? 10}
+                      </td>
+
+                      {/* Rack */}
+                      <td className="py-3 px-3 font-semibold text-gray-700">
+                        <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-mono text-[11px]">
+                          {part.rack || 'RACK-01'}
+                        </span>
+                      </td>
+
+                      {/* Bin */}
+                      <td className="py-3 px-3 font-semibold text-gray-700">
+                        <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-mono text-[11px]">
+                          {part.bin || 'BIN-01'}
+                        </span>
                       </td>
                     </tr>
                   );

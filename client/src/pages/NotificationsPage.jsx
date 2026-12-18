@@ -267,94 +267,27 @@ export default function NotificationsPage() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#20252B] text-white uppercase tracking-wider text-[10px]">
                   <tr>
+                    <th className="sticky left-0 z-20 bg-[#20252B] border-r border-gray-700 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.2)] py-3 px-4 text-center">Actions / Status</th>
                     <th className="py-3 px-4">Notification &amp; Message</th>
-                    <th className="py-3 px-4">Component / MPN / PO</th>
                     <th className="py-3 px-4 text-right">Qty</th>
+                    <th className="py-3 px-4">Component / MPN / PO</th>
                     <th className="py-3 px-4">Source → Destination</th>
                     <th className="py-3 px-4">Date &amp; Time (IST)</th>
-                    <th className="py-3 px-4 text-center">Status / Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {notifications.map((n) => (
                     <tr
                       key={n._id}
-                      className={`transition-colors ${!n.read ? 'bg-[#FFF3E8]/35 hover:bg-[#FFF3E8]/60' : 'hover:bg-gray-50/70'}`}
+                      className={`group transition-colors ${!n.read ? 'bg-[#FFF3E8]/35 hover:bg-[#FFF3E8]/60' : 'hover:bg-gray-50/70'}`}
                     >
-                      <td className="py-3.5 px-4 max-w-xs">
-                        <div className="flex items-start gap-2">
-                          <span
-                            className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
-                              !n.read ? 'bg-[#F58220]' : 'bg-gray-300'
-                            }`}
-                          />
-                          <div>
-                            <div className="font-bold text-[#20252B] text-xs">{n.title || 'Inventory Update'}</div>
-                            <p className="text-gray-700 mt-0.5 leading-snug">{n.message}</p>
-                            {n.requestId && (
-                              <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold">
-                                Request: {n.requestId}
-                              </span>
-                            )}
-                            {n.cancellationReason && (
-                              <span className="text-[11px] text-rose-700 block mt-0.5 font-medium">
-                                Reason: {n.cancellationReason}
-                              </span>
-                            )}
-                            {n.itemName && n.itemName !== n.partNumber && n.type !== 'REQUEST_CANCELLED' && (
-                              <span className="text-[11px] text-gray-500 block mt-0.5">
-                                Item: {n.itemName}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="font-mono font-bold text-[#20252B]">{n.partNumber || '—'}</div>
-                        <div className="text-[11px] text-gray-500 font-mono">
-                          MPN: {n.mpn || '—'}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          {n.barcode && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
-                              <Barcode className="w-3 h-3 text-[#F58220]" />
-                              {n.barcode}
-                            </span>
-                          )}
-                          {n.poNumber && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold">
-                              <FileText className="w-3 h-3" />
-                              PO: {n.poNumber}
-                            </span>
-                          )}
-                          {n.program && <ProgramBadge program={n.program} />}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right font-black text-sm text-[#20252B]">
-                        {n.quantity ?? 0}
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <TeamBadge team={n.createdByTeamLabel || n.createdByTeam || 'FLA'} />
-                          <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
-                          <TeamBadge team={n.recipientTeamLabel || n.recipientTeam} />
-                        </div>
-                        <div className="text-[10px] text-gray-500 mt-1">
-                          By {n.createdByName || 'System'}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-gray-600 whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1 text-[11px] font-medium">
-                          <Clock className="w-3.5 h-3.5 text-gray-400" />
-                          {formatDateTimeIST(n.transactionDate || n.createdAt)}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center">
+                      <td
+                        className={`sticky left-0 z-10 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3.5 px-4 text-center transition-colors ${
+                          !n.read
+                            ? 'bg-[#FFF8F1] group-hover:bg-[#FFF2E4]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
                         <div className="flex flex-col items-center gap-1.5">
                           <div className="flex flex-wrap items-center justify-center gap-1.5">
                             {n.read ? (
@@ -398,6 +331,79 @@ export default function NotificationsPage() {
                           >
                             {n.type === 'REQUEST_CANCELLED' ? 'Open Request Window' : 'Open Inventory'}
                           </button>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 max-w-xs">
+                        <div className="flex items-start gap-2">
+                          <span
+                            className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                              !n.read ? 'bg-[#F58220]' : 'bg-gray-300'
+                            }`}
+                          />
+                          <div>
+                            <div className="font-bold text-[#20252B] text-xs">{n.title || 'Inventory Update'}</div>
+                            <p className="text-gray-700 mt-0.5 leading-snug">{n.message}</p>
+                            {n.requestId && (
+                              <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold">
+                                Request: {n.requestId}
+                              </span>
+                            )}
+                            {n.cancellationReason && (
+                              <span className="text-[11px] text-rose-700 block mt-0.5 font-medium">
+                                Reason: {n.cancellationReason}
+                              </span>
+                            )}
+                            {n.itemName && n.itemName !== n.partNumber && n.type !== 'REQUEST_CANCELLED' && (
+                              <span className="text-[11px] text-gray-500 block mt-0.5">
+                                Item: {n.itemName}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right font-black text-sm text-[#20252B]">
+                        {n.quantity ?? 0}
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <div className="font-mono font-bold text-[#20252B]">{n.partNumber || '—'}</div>
+                        <div className="text-[11px] text-gray-500 font-mono">
+                          MPN: {n.mpn || '—'}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {n.barcode && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
+                              <Barcode className="w-3 h-3 text-[#F58220]" />
+                              {n.barcode}
+                            </span>
+                          )}
+                          {n.poNumber && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold">
+                              <FileText className="w-3 h-3" />
+                              PO: {n.poNumber}
+                            </span>
+                          )}
+                          {n.program && <ProgramBadge program={n.program} />}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <TeamBadge team={n.createdByTeamLabel || n.createdByTeam || 'FLA'} />
+                          <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
+                          <TeamBadge team={n.recipientTeamLabel || n.recipientTeam} />
+                        </div>
+                        <div className="text-[10px] text-gray-500 mt-1">
+                          By {n.createdByName || 'System'}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-gray-600 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1 text-[11px] font-medium">
+                          <Clock className="w-3.5 h-3.5 text-gray-400" />
+                          {formatDateTimeIST(n.transactionDate || n.createdAt)}
                         </div>
                       </td>
                     </tr>
