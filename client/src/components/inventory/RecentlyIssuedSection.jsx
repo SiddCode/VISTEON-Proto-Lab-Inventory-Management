@@ -6,6 +6,14 @@ import Pagination from '../common/Pagination';
 import { SkeletonRow } from '../common/LoadingSpinner';
 import IssueDetailsModal from './IssueDetailsModal';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../../utils/tableSticky';
+import {
   Sparkles,
   History,
   Eye,
@@ -183,19 +191,19 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
       </div>
 
       {/* Recently Issued Table */}
-      <div className="overflow-x-auto">
+      <div className={TABLE_SCROLL_CONTAINER}>
         <table className="w-full text-left text-xs whitespace-nowrap">
-          <thead className="bg-gray-50/80 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
+          <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
             <tr>
-              <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Actions</th>
-              <th className="py-2.5 px-3">Component</th>
-              <th className="py-2.5 px-3 text-right text-emerald-700">Total Stock</th>
-              <th className="py-2.5 px-3 text-right text-[#C96311]">Newly Issued</th>
-              <th className="py-2.5 px-3 text-right">Previously Existing Stock</th>
-              <th className="py-2.5 px-3">Rack / Pin</th>
-              <th className="py-2.5 px-3">Issue Date &amp; Time (IST)</th>
-              <th className="py-2.5 px-3">Issue ID</th>
-              <th className="py-2.5 px-3">Issued By</th>
+              <th className={`${TH_FROZEN_PART} py-2.5 px-3`}>Part Number</th>
+              <th className={`${TH_FROZEN_ACTIONS} py-2.5 px-3 text-center`}>Actions</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right text-emerald-700`}>Total Stock</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right text-[#C96311]`}>Newly Issued</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Previously Existing Stock</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Rack / Pin</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issue Date &amp; Time (IST)</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issue ID</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issued By</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -218,21 +226,22 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
                   iss.rack === 'Location Pending';
                 return (
                   <tr key={iss._id} className="group hover:bg-orange-50/30 transition-colors">
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-[#FFF8F1] border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
+                    <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-[#FFF8F1] py-2.5 px-3`}>
+                      <div className="font-bold text-[#20252B] truncate" title={iss.partNumber}>{iss.partNumber}</div>
+                      <div className="font-mono text-[10px] text-gray-500 truncate">
+                        {iss.mpn} · {iss.trackingId}
+                      </div>
+                    </td>
+                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-[#FFF8F1] py-2.5 px-3 text-center`}>
                       <button
                         type="button"
                         onClick={() => handleViewDetails(iss)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
+                        className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        View Details
+                        <span className="hidden sm:inline">View Details</span>
+                        <span className="sm:hidden">View</span>
                       </button>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-bold text-[#20252B]">{iss.partNumber}</div>
-                      <div className="font-mono text-[10px] text-gray-500">
-                        {iss.mpn} · {iss.trackingId}
-                      </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-black text-sm text-emerald-700">
                       {iss.totalStockAfterIssue}

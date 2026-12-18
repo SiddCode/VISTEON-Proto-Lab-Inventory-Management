@@ -10,6 +10,14 @@ import { SkeletonRow } from '../components/common/LoadingSpinner';
 import RequestDetailsModal from '../components/requests/RequestDetailsModal';
 import CancelRequestModal from '../components/requests/CancelRequestModal';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   FileCheck2,
   RefreshCw,
   Search,
@@ -176,19 +184,19 @@ export default function MyRequestsPage() {
 
       {/* My Requests Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
-                <th className="py-3 px-3">Request ID</th>
-                <th className="py-3 px-3">Components / Part Numbers</th>
-                <th className="py-3 px-3 text-right">Req Qty</th>
-                <th className="py-3 px-3 text-center">Overall Status</th>
-                <th className="py-3 px-3 text-right">Approved Qty</th>
-                <th className="py-3 px-3 text-right">Issued Qty</th>
-                <th className="py-3 px-3">Request Date</th>
-                <th className="py-3 px-3">Reason / Remarks</th>
+                <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Request ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Req Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Overall Status</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Approved Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Issued Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Request Date</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Reason / Remarks</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -216,29 +224,56 @@ export default function MyRequestsPage() {
 
                   return (
                     <tr key={r._id} className="group hover:bg-gray-50/70 transition-colors">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
-                        <div className="inline-flex items-center gap-1.5">
+                      <td
+                        className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3`}
+                        title={lineItems.length > 1 ? lineItems.map((it) => `${it.partNumber} x${it.requestedQuantity}`).join(', ') : r.partNumber}
+                      >
+                        {lineItems.length > 1 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {lineItems.slice(0, 2).map((it) => (
+                              <span
+                                key={it._id}
+                                className="inline-flex items-center gap-0.5 max-w-full truncate px-1.5 py-0.5 rounded bg-gray-100 text-[#20252B] font-semibold text-[10px] border border-gray-200"
+                              >
+                                <span className="truncate">{it.partNumber}</span>
+                                <span className="text-gray-500 font-mono shrink-0">×{it.requestedQuantity}</span>
+                              </span>
+                            ))}
+                            {lineItems.length > 2 && (
+                              <span className="text-[10px] font-bold text-[#C96311]">+{lineItems.length - 2} more</span>
+                            )}
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="font-bold text-[#20252B] truncate">{r.partNumber}</div>
+                            <div className="font-mono text-[10px] text-gray-500 truncate">{r.mpn}</div>
+                          </div>
+                        )}
+                      </td>
+                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-3 text-center`}>
+                        <div className="inline-flex items-center gap-1 sm:gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
                               setSelectedRequest(r);
                               setDetailsModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-gray-700 hover:text-[#20252B] bg-gray-100 hover:bg-gray-200 rounded-lg text-[11px] font-semibold"
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 text-gray-700 hover:text-[#20252B] bg-gray-100 hover:bg-gray-200 rounded-lg text-[11px] font-semibold"
                             title="View Line Items & Request Details"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            Details
+                            <span className="hidden sm:inline">Details</span>
                           </button>
                           {isRequestCancellable(r) && (
                             <button
                               type="button"
                               onClick={() => handleOpenCancelModal(r)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
                               title="Cancel this request"
                             >
                               <Ban className="w-3 h-3" />
-                              Cancel Request
+                              <span className="hidden sm:inline">Cancel Request</span>
+                              <span className="sm:hidden">Cancel</span>
                             </button>
                           )}
                         </div>
@@ -250,26 +285,6 @@ export default function MyRequestsPage() {
                             <Layers className="w-2.5 h-2.5" />
                             {lineItems.length} Components
                           </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 max-w-[260px]">
-                        {lineItems.length > 1 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {lineItems.map((it) => (
-                              <span
-                                key={it._id}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-[#20252B] font-semibold text-[10px] border border-gray-200"
-                              >
-                                {it.partNumber}
-                                <span className="text-gray-500 font-mono">×{it.requestedQuantity}</span>
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="font-bold text-[#20252B]">{r.partNumber}</div>
-                            <div className="font-mono text-[10px] text-gray-500">{r.mpn}</div>
-                          </div>
                         )}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-bold text-[#20252B]">{r.requestedQuantity}</td>

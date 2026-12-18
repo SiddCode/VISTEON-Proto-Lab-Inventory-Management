@@ -7,6 +7,14 @@ import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
 import TransactionDetailsModal from '../components/reports/TransactionDetailsModal';
 import { formatDateTimeIST } from '../utils/dateTime';
+import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
 import { History, Search, RefreshCw, Eye } from 'lucide-react';
 
 export default function MyTransactionsPage() {
@@ -120,20 +128,20 @@ export default function MyTransactionsPage() {
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">Actions</th>
-                <th className="py-3 px-4">Part Number</th>
-                <th className="py-3 px-4 text-right">Qty</th>
-                <th className="py-3 px-4">Type</th>
-                <th className="py-3 px-4">Program</th>
-                <th className="py-3 px-4">Date &amp; Time</th>
-                <th className="py-3 px-4">Recipient / Ref</th>
-                <th className="py-3 px-4">Transaction ID</th>
-                <th className="py-3 px-4">Tracking ID</th>
-                <th className="py-3 px-4">Processed By</th>
+                <th className={`${TH_FROZEN_PART} py-3 px-4`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Type</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Program</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Date &amp; Time</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Recipient / Ref</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Transaction ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Tracking ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Processed By</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -148,7 +156,10 @@ export default function MyTransactionsPage() {
               ) : (
                 transactions.map((t) => (
                   <tr key={t._id} className="group hover:bg-gray-50/70">
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">
+                    <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-4 font-bold text-[#20252B]`}>
+                      <span className="block truncate" title={t.partNumber}>{t.partNumber}</span>
+                    </td>
+                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
                       <button
                         onClick={() => {
                           setSelectedTxn(t);
@@ -160,7 +171,6 @@ export default function MyTransactionsPage() {
                         <Eye className="w-4 h-4" />
                       </button>
                     </td>
-                    <td className="py-3 px-4 font-bold">{t.partNumber}</td>
                     <td className="py-3 px-4 text-right font-mono font-black">{t.quantity}</td>
                     <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
                     <td className="py-3 px-4"><ProgramBadge program={t.program} /></td>

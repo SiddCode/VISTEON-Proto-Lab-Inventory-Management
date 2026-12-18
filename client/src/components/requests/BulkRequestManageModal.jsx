@@ -4,6 +4,14 @@ import { requestService } from '../../services/requestService';
 import { useNotification } from '../../context/NotificationContext';
 import { RequestStatusBadge, TeamBadge, ProgramBadge } from '../common/Badge';
 import {
+  MODAL_TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../../utils/tableSticky';
+import {
   Check,
   X,
   ArrowUpFromLine,
@@ -321,20 +329,20 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
         )}
 
         {/* Items Review & Issue Table */}
-        <div className="border border-gray-200 rounded-xl overflow-x-auto">
+        <div className={MODAL_TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Item Review / Issue</th>
-                <th className="py-2.5 px-3 text-center">Sel</th>
-                <th className="py-2.5 px-3">Part Number</th>
-                <th className="py-2.5 px-3 text-right">Live FLA Stock</th>
-                <th className="py-2.5 px-3 text-right">Requested Qty</th>
-                <th className="py-2.5 px-3 text-right">Approved Qty</th>
-                <th className="py-2.5 px-3 text-right">Issued Qty</th>
-                <th className="py-2.5 px-3 text-center">Status</th>
-                <th className="py-2.5 px-3">MPN / Program</th>
-                <th className="py-2.5 px-3 text-right">Req Time Avail / Warn</th>
+                <th className={`${TH_FROZEN_PART} py-2.5 px-3`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-2.5 px-2 sm:px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-center`}>Sel</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Live FLA Stock</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Requested Qty</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Approved Qty</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Issued Qty</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-center`}>Status</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>MPN / Program</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Req Time Avail / Warn</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -355,7 +363,11 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
 
                   return (
                     <tr key={it._id} className="group hover:bg-gray-50/70">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
+                      <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-2.5 px-3`}>
+                        <div className="font-bold text-[#20252B] truncate" title={it.partNumber}>{it.partNumber}</div>
+                        <div className="font-mono text-[10px] text-gray-500 truncate">{it.trackingId}</div>
+                      </td>
+                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-2.5 px-2 sm:px-3 text-center`}>
                         {it.status === 'PENDING' && (
                           <div className="inline-flex items-center gap-1">
                             <button
@@ -365,7 +377,7 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 font-bold text-[11px]"
                             >
                               <Check className="w-3 h-3" />
-                              Approve
+                              <span className="hidden sm:inline">Approve</span>
                             </button>
                             <button
                               type="button"
@@ -377,13 +389,13 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 font-bold text-[11px]"
                             >
                               <X className="w-3 h-3" />
-                              Reject
+                              <span className="hidden sm:inline">Reject</span>
                             </button>
                           </div>
                         )}
 
                         {canIssue && (
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-1 sm:gap-1.5">
                             <input
                               type="number"
                               min={1}
@@ -392,14 +404,14 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                               onChange={(e) =>
                                 setIssueQtys((prev) => ({ ...prev, [it._id]: e.target.value }))
                               }
-                              className="w-16 px-2 py-1 text-center font-mono font-bold border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-[#F58220]"
+                              className="w-14 sm:w-16 px-1.5 sm:px-2 py-1 text-center font-mono font-bold border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-[#F58220]"
                               title={`Issue Qty (max ${rem})`}
                             />
                             <button
                               type="button"
                               disabled={busy || insufficientForIssue}
                               onClick={() => executeIssueEntries([it])}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] disabled:bg-gray-300 disabled:cursor-not-allowed"
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] disabled:bg-gray-300 disabled:cursor-not-allowed"
                             >
                               <ArrowUpFromLine className="w-3 h-3" />
                               Issue
@@ -432,10 +444,6 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                         ) : (
                           <span className="text-gray-300">—</span>
                         )}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-[#20252B]">{it.partNumber}</div>
-                        <div className="font-mono text-[10px] text-gray-500">{it.trackingId}</div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold">
                         <span className={liveStock <= 0 ? 'text-rose-600' : 'text-gray-800'}>

@@ -7,6 +7,14 @@ import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
 import IssueDetailsModal from '../components/inventory/IssueDetailsModal';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   History,
   Search,
   RefreshCw,
@@ -199,24 +207,24 @@ export default function IssueHistoryPage() {
 
       {/* Issue History Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
-                <th className="py-3 px-3">Component Part Number</th>
-                <th className="py-3 px-3 text-right">Quantity Issued</th>
-                <th className="py-3 px-3">Issued To</th>
-                <th className="py-3 px-3">Issue Date (IST)</th>
-                <th className="py-3 px-3">Issue Time (IST)</th>
-                <th className="py-3 px-3">Issue ID</th>
-                <th className="py-3 px-3">From</th>
-                <th className="py-3 px-3">Rack / Pin</th>
-                <th className="py-3 px-3">Issued By</th>
-                <th className="py-3 px-3">Purpose / Remarks</th>
-                <th className="py-3 px-3">Tracking ID</th>
-                <th className="py-3 px-3">MPN</th>
-                <th className="py-3 px-3">Barcode</th>
+                <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Quantity Issued</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issued To</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issue Date (IST)</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issue Time (IST)</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issue ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>From</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack / Pin</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issued By</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Purpose / Remarks</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Barcode</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -239,17 +247,19 @@ export default function IssueHistoryPage() {
                     iss.rack === 'Location Pending';
                   return (
                     <tr key={iss._id} className="group hover:bg-gray-50/70">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
+                      <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 font-bold text-[#20252B]`}>
+                        <span className="block truncate" title={iss.partNumber}>{iss.partNumber}</span>
+                      </td>
+                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
                         <button
                           type="button"
                           onClick={() => handleViewDetails(iss)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
+                          className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           Details
                         </button>
                       </td>
-                      <td className="py-3 px-3 font-bold text-[#20252B]">{iss.partNumber}</td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#F58220]">
                         {iss.quantityIssued}
                       </td>

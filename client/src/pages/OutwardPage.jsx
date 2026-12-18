@@ -11,6 +11,14 @@ import { useAuth } from '../context/AuthContext';
 import { ProgramBadge, TeamBadge } from '../components/common/Badge';
 import { formatDateTimeIST } from '../utils/dateTime';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   ArrowUpFromLine,
   ScanBarcode,
   Search,
@@ -288,25 +296,28 @@ export default function OutwardPage() {
           />
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className={TABLE_SCROLL_CONTAINER}>
               <table className="w-full text-left text-xs whitespace-nowrap">
                 <thead className="bg-gray-50 text-gray-500 font-bold uppercase tracking-wider text-[10px] border-b border-gray-100">
                   <tr>
-                    <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Actions</th>
-                    <th className="py-2.5 px-3">Part Number</th>
-                    <th className="py-2.5 px-3 text-right">Qty</th>
-                    <th className="py-2.5 px-3">Program</th>
-                    <th className="py-2.5 px-3">Source → Destination</th>
-                    <th className="py-2.5 px-3">Date &amp; Time</th>
-                    <th className="py-2.5 px-3">Outward / Transfer ID</th>
-                    <th className="py-2.5 px-3">MPN / Barcode / PO</th>
-                    <th className="py-2.5 px-3">Issued By</th>
+                    <th className={`${TH_FROZEN_PART} py-2.5 px-3`}>Part Number</th>
+                    <th className={`${TH_FROZEN_ACTIONS} py-2.5 px-3 text-center`}>Actions</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Qty</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Program</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Source → Destination</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Date &amp; Time</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Outward / Transfer ID</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>MPN / Barcode / PO</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issued By</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {recentTransactions.map((tx) => (
                     <tr key={tx._id} className="group hover:bg-gray-50/80 transition-colors">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
+                      <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-2.5 px-3 font-bold text-[#20252B]`}>
+                        <span className="block truncate" title={tx.partNumber}>{tx.partNumber}</span>
+                      </td>
+                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-2.5 px-3 text-center`}>
                         <button
                           onClick={() => {
                             setSelectedTxn(tx);
@@ -319,7 +330,6 @@ export default function OutwardPage() {
                           View
                         </button>
                       </td>
-                      <td className="py-2.5 px-3 font-bold text-[#20252B]">{tx.partNumber}</td>
                       <td className="py-2.5 px-3 text-right font-extrabold text-[#F58220]">
                         -{tx.quantity}
                       </td>

@@ -13,6 +13,14 @@ import IssueRequestModal from '../components/requests/IssueRequestModal';
 import BulkRequestManageModal from '../components/requests/BulkRequestManageModal';
 import CancelRequestModal from '../components/requests/CancelRequestModal';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   ClipboardList,
   Search,
   RefreshCw,
@@ -309,20 +317,20 @@ export default function RequestWindowPage() {
 
       {/* Requests Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">Actions</th>
-                <th className="py-3 px-4">Request ID</th>
-                <th className="py-3 px-4">Components / Part No.</th>
-                <th className="py-3 px-4 text-right">Req / App / Iss Qty</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4">Requesting Team</th>
-                <th className="py-3 px-4">Program</th>
-                <th className="py-3 px-4">Required Date</th>
-                <th className="py-3 px-4">Request Date</th>
-                <th className="py-3 px-4">MPN</th>
+                <th className={`${TH_FROZEN_PART} py-3 px-3 sm:px-4`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-4 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Req / App / Iss Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4 text-center`}>Status</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Requesting Team</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Program</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Required Date</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request Date</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>MPN</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -346,8 +354,14 @@ export default function RequestWindowPage() {
                   const warnCount = (r.items || []).filter((x) => x.thresholdWarning).length;
                   return (
                   <tr key={r._id} className="group hover:bg-gray-50/70 transition-colors">
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td
+                      className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 sm:px-4 font-bold text-[#20252B]`}
+                      title={r.items?.length > 1 ? r.items.map((x) => x.partNumber).join(', ') : r.partNumber}
+                    >
+                      <span className="block truncate">{r.partNumber}</span>
+                    </td>
+                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
+                      <div className="inline-flex items-center gap-1 sm:gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleOpenDetails(r)}
@@ -364,11 +378,12 @@ export default function RequestWindowPage() {
                               setSelectedRequest(r);
                               setBulkManageOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] shadow-2xs"
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] shadow-2xs"
                             title="Review & Issue Bulk Components"
                           >
                             <Layers className="w-3.5 h-3.5" />
-                            Review &amp; Issue
+                            <span className="hidden sm:inline">Review &amp; Issue</span>
+                            <span className="sm:hidden">Review</span>
                           </button>
                         )}
 
@@ -381,11 +396,11 @@ export default function RequestWindowPage() {
                                 setAcceptRemarks('');
                                 setAcceptModalOpen(true);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
                               title="Accept Request (Does Not Deduct Stock)"
                             >
                               <Check className="w-3.5 h-3.5" />
-                              Accept
+                              <span className="hidden sm:inline">Accept</span>
                             </button>
 
                             <button
@@ -395,11 +410,11 @@ export default function RequestWindowPage() {
                                 setRejectionReason('');
                                 setRejectModalOpen(true);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
                               title="Reject Request"
                             >
                               <X className="w-3.5 h-3.5" />
-                              Reject
+                              <span className="hidden sm:inline">Reject</span>
                             </button>
                           </>
                         )}
@@ -412,10 +427,11 @@ export default function RequestWindowPage() {
                                 setSelectedRequest(r);
                                 setIssueModalOpen(true);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] shadow-2xs"
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] shadow-2xs"
                             >
                               <ArrowUpFromLine className="w-3.5 h-3.5" />
-                              Issue Components
+                              <span className="hidden sm:inline">Issue Components</span>
+                              <span className="sm:hidden">Issue</span>
                             </button>
                             {r.status === 'ACCEPTED' && r.issuedQuantity === 0 && (
                               <button
@@ -442,11 +458,11 @@ export default function RequestWindowPage() {
                               setRejectionReason('');
                               setRejectModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
                             title="Reject Whole Bulk Request"
                           >
                             <X className="w-3.5 h-3.5" />
-                            Reject All
+                            <span className="hidden sm:inline">Reject All</span>
                           </button>
                         )}
 
@@ -457,10 +473,12 @@ export default function RequestWindowPage() {
                               setCancelTarget(r);
                               setCancelModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
+                            title="Cancel Request"
                           >
                             <Ban className="w-3 h-3" />
-                            Cancel Request
+                            <span className="hidden sm:inline">Cancel Request</span>
+                            <span className="sm:hidden">Cancel</span>
                           </button>
                         )}
                       </div>
@@ -493,9 +511,6 @@ export default function RequestWindowPage() {
                           </span>
                         )}
                       </div>
-                    </td>
-                    <td className="py-3 px-4 font-bold text-[#20252B] max-w-[220px] truncate" title={r.items?.length > 1 ? r.items.map((x) => x.partNumber).join(', ') : r.partNumber}>
-                      {r.partNumber}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold">
                       <span className="text-[#20252B]">{r.requestedQuantity}</span>

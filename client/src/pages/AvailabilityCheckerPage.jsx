@@ -11,6 +11,14 @@ import { SkeletonRow } from '../components/common/LoadingSpinner';
 import SubmitRequestModal from '../components/requests/SubmitRequestModal';
 import BulkRequestUploadModal from '../components/requests/BulkRequestUploadModal';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   Search,
   RefreshCw,
   ClipboardList,
@@ -406,23 +414,26 @@ export default function AvailabilityCheckerPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmitBulkRequest} className="p-5 space-y-4">
-              <div className="overflow-x-auto border border-gray-200 rounded-xl">
+              <div className="overflow-auto max-h-[42vh] border border-gray-200 rounded-xl">
                 <table className="w-full text-left text-xs whitespace-nowrap">
                   <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                     <tr>
-                      <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">Action</th>
-                      <th className="py-2.5 px-3">Part Number</th>
-                      <th className="py-2.5 px-3 text-right">Available in FLA</th>
-                      <th className="py-2.5 px-3 text-center">Requested Qty</th>
-                      <th className="py-2.5 px-3">Program</th>
-                      <th className="py-2.5 px-3">Tracking ID</th>
-                      <th className="py-2.5 px-3">MPN</th>
+                      <th className={`${TH_FROZEN_PART} py-2.5 px-3`}>Part Number</th>
+                      <th className={`${TH_FROZEN_ACTIONS} py-2.5 px-3 text-center`}>Actions</th>
+                      <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Available in FLA</th>
+                      <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-center`}>Requested Qty</th>
+                      <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Program</th>
+                      <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Tracking ID</th>
+                      <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>MPN</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {cart.map(({ component, requestedQuantity }) => (
                       <tr key={component._id} className="group hover:bg-gray-50/60">
-                        <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-2.5 px-3 text-center">
+                        <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-2.5 px-3 font-bold text-[#20252B]`}>
+                          <span className="block truncate" title={component.partNumber}>{component.partNumber}</span>
+                        </td>
+                        <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-2.5 px-3 text-center`}>
                           <button
                             type="button"
                             onClick={() => handleRemoveFromCart(component._id)}
@@ -432,7 +443,6 @@ export default function AvailabilityCheckerPage() {
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </td>
-                        <td className="py-2.5 px-3 font-bold text-[#20252B]">{component.partNumber}</td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-800">
                           {component.availableQuantity}
                         </td>
@@ -584,29 +594,29 @@ export default function AvailabilityCheckerPage() {
 
       {/* Availability Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">Actions</th>
-                <th className="py-3 px-3">Part Number</th>
-                <th className="py-3 px-3 text-right">FLA Central</th>
-                <th className="py-3 px-3 text-center">Availability</th>
-                <th className="py-3 px-3">Program</th>
-                {isWip && <th className="py-3 px-3 text-center">Request Qty</th>}
-                {isWip && <th className="py-3 px-3 text-right text-emerald-700">My Stock</th>}
+                <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>FLA Central</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Availability</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Program</th>
+                {isWip && <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Request Qty</th>}
+                {isWip && <th className={`${TH_STICKY_TOP} py-3 px-3 text-right text-emerald-700`}>My Stock</th>}
                 {!isWip && (
                   <>
-                    <th className="py-3 px-3 text-right text-blue-700">PROTO Stock</th>
-                    <th className="py-3 px-3 text-right text-purple-700">VIPRA Stock</th>
-                    <th className="py-3 px-3 text-right text-teal-700">WARRANTY Stock</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-3 text-right text-blue-700`}>PROTO Stock</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-3 text-right text-purple-700`}>VIPRA Stock</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-3 text-right text-teal-700`}>WARRANTY Stock</th>
                   </>
                 )}
-                <th className="py-3 px-3">Tracking ID</th>
-                <th className="py-3 px-3">MPN</th>
-                <th className="py-3 px-3">Tracking Mode</th>
-                <th className="py-3 px-3">Rack</th>
-                <th className="py-3 px-3">Bin</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking Mode</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Bin</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -655,7 +665,16 @@ export default function AvailabilityCheckerPage() {
                       className={`group transition-colors ${cartEntry ? 'bg-orange-50/40 hover:bg-orange-50/70' : 'hover:bg-gray-50/70'}`}
                     >
                       <td
-                        className={`sticky left-0 z-10 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center transition-colors ${
+                        className={`${TD_FROZEN_PART} py-3 px-3 font-bold text-[#20252B] ${
+                          cartEntry
+                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF0E0]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
+                        <span className="block truncate" title={item.partNumber}>{item.partNumber}</span>
+                      </td>
+                      <td
+                        className={`${TD_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center ${
                           cartEntry
                             ? 'bg-[#FFF7EF] group-hover:bg-[#FFF0E0]'
                             : 'bg-white group-hover:bg-gray-50'
@@ -666,17 +685,18 @@ export default function AvailabilityCheckerPage() {
                             <button
                               type="button"
                               disabled
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed"
+                              className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed"
                             >
                               <Ban className="w-3.5 h-3.5" />
-                              Out of Stock
+                              <span className="hidden sm:inline">Out of Stock</span>
+                              <span className="sm:hidden">Empty</span>
                             </button>
                           ) : (
-                            <div className="inline-flex items-center gap-1.5">
+                            <div className="inline-flex items-center gap-1 sm:gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => handleAddToCart(item)}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-2xs transition-colors ${
+                                className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-2xs transition-colors ${
                                   cartEntry
                                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                     : 'bg-[#F58220] hover:bg-[#DF7215] text-white'
@@ -684,7 +704,12 @@ export default function AvailabilityCheckerPage() {
                                 title="Add or update quantity in Bulk Request Cart"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                                {cartEntry ? `Update (${cartEntry.requestedQuantity})` : 'Add to Request'}
+                                <span className="hidden sm:inline">
+                                  {cartEntry ? `Update (${cartEntry.requestedQuantity})` : 'Add to Request'}
+                                </span>
+                                <span className="sm:hidden">
+                                  {cartEntry ? `(${cartEntry.requestedQuantity})` : 'Add'}
+                                </span>
                               </button>
                               <button
                                 type="button"
@@ -703,14 +728,14 @@ export default function AvailabilityCheckerPage() {
                           <button
                             type="button"
                             onClick={() => navigate('/requests')}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold text-[#20252B] bg-gray-100 hover:bg-gray-200 transition-colors"
+                            className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold text-[#20252B] bg-gray-100 hover:bg-gray-200 transition-colors"
                           >
                             <ClipboardList className="w-3.5 h-3.5 text-[#F58220]" />
-                            Request Window
+                            <span className="hidden sm:inline">Request Window</span>
+                            <span className="sm:hidden">Requests</span>
                           </button>
                         )}
                       </td>
-                      <td className="py-3 px-3 font-bold text-[#20252B]">{item.partNumber}</td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#20252B]">
                         {item.availableQuantity}
                       </td>

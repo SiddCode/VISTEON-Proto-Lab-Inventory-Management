@@ -6,6 +6,14 @@ import Pagination from '../components/common/Pagination';
 import Modal from '../components/common/Modal';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import { Users, ShieldCheck, KeyRound, Edit, Lock, CheckCircle2, XCircle } from 'lucide-react';
+import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
 
 export default function UserManagementPage() {
   const { notifySuccess, notifyError } = useNotification();
@@ -128,16 +136,16 @@ export default function UserManagementPage() {
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">Actions</th>
-                <th className="py-3 px-4">Fixed Team</th>
-                <th className="py-3 px-4">Account Name</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4">Login Email</th>
-                <th className="py-3 px-4">Role Key</th>
+                <th className={`${TH_FROZEN_PART} py-3 px-3 sm:px-4`}>Fixed Team</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-4 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Account Name</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4 text-center`}>Status</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Login Email</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Role Key</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -145,20 +153,24 @@ export default function UserManagementPage() {
                 .slice((currentPage - 1) * pageLimit, currentPage * pageLimit)
                 .map((u) => (
                 <tr key={u._id} className="group hover:bg-gray-50/70">
-                  <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-4 text-center">
-                    <div className="inline-flex items-center gap-2">
+                  <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 sm:px-4`}>
+                    <TeamBadge team={u.team} />
+                  </td>
+                  <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
+                    <div className="inline-flex items-center gap-1.5 sm:gap-2">
                       <button
                         onClick={() => openEditModal(u)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold text-[#20252B] bg-gray-100 hover:bg-gray-200"
+                        className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold text-[#20252B] bg-gray-100 hover:bg-gray-200"
                       >
                         <Edit className="w-3.5 h-3.5 text-[#F58220]" />
-                        Edit / Reset Password
+                        <span className="hidden sm:inline">Edit / Reset Password</span>
+                        <span className="sm:hidden">Edit</span>
                       </button>
 
                       {u.role !== 'ADMIN' && (
                         <button
                           onClick={() => handleToggleActive(u)}
-                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                          className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
                             u.active
                               ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                               : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
@@ -168,9 +180,6 @@ export default function UserManagementPage() {
                         </button>
                       )}
                     </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <TeamBadge team={u.team} />
                   </td>
                   <td className="py-3 px-4 font-bold text-[#20252B]">{u.name}</td>
                   <td className="py-3 px-4 text-center">

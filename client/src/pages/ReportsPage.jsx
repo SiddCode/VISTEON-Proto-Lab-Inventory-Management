@@ -8,6 +8,16 @@ import TransactionDetailsModal from '../components/reports/TransactionDetailsMod
 import { useNotification } from '../context/NotificationContext';
 import { formatDateTimeIST, formatDateIST, formatTimeIST } from '../utils/dateTime';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_PART_ONLY,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_PART_ONLY,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   FileSpreadsheet,
   Download,
   Search,
@@ -308,18 +318,18 @@ export default function ReportsPage() {
           </div>
 
           <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className={TABLE_SCROLL_CONTAINER}>
               <table className="w-full text-left text-xs whitespace-nowrap">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
-                    <th className="py-3 px-4">Transfer / TXN ID</th>
-                    <th className="py-3 px-4">Category</th>
-                    <th className="py-3 px-4">Request ID</th>
-                    <th className="py-3 px-4">Part Number</th>
-                    <th className="py-3 px-4">Source &rarr; Destination</th>
-                    <th className="py-3 px-4 text-right">Qty</th>
-                    <th className="py-3 px-4">Processed By</th>
-                    <th className="py-3 px-4">Date</th>
+                    <th className={`${TH_FROZEN_PART_ONLY} py-3 px-4`}>Part Number</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Qty</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Category</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Source &rarr; Destination</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request ID</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Transfer / TXN ID</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Processed By</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Date</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -331,18 +341,20 @@ export default function ReportsPage() {
                     </tr>
                   ) : (
                     transferData.transactions.map((tx) => (
-                      <tr key={tx._id} className="hover:bg-gray-50/70">
+                      <tr key={tx._id} className="group hover:bg-gray-50/70">
+                        <td className={`${TD_FROZEN_PART_ONLY} bg-white group-hover:bg-gray-50 py-3 px-4 font-bold text-[#20252B]`}>
+                          <span className="block truncate" title={tx.partNumber}>{tx.partNumber}</span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-black">{tx.quantity}</td>
+                        <td className="py-3 px-4"><TransactionTypeBadge type={tx.type} /></td>
+                        <td className="py-3 px-4 font-mono text-gray-700">
+                          {tx.sourceTeam || 'EXTERNAL'} &rarr; {tx.destinationTeam || tx.recipient || 'EXTERNAL'}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[#F58220] font-bold">{tx.requestId || '—'}</td>
                         <td className="py-3 px-4 font-mono font-bold text-[#20252B]">
                           {tx.transferId || tx.transactionId}
                           <span className="block text-[10px] text-gray-400">{tx.transactionId}</span>
                         </td>
-                        <td className="py-3 px-4"><TransactionTypeBadge type={tx.type} /></td>
-                        <td className="py-3 px-4 font-mono text-[#F58220] font-bold">{tx.requestId || '—'}</td>
-                        <td className="py-3 px-4 font-bold">{tx.partNumber}</td>
-                        <td className="py-3 px-4 font-mono text-gray-700">
-                          {tx.sourceTeam || 'EXTERNAL'} &rarr; {tx.destinationTeam || tx.recipient || 'EXTERNAL'}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-black">{tx.quantity}</td>
                         <td className="py-3 px-4 text-gray-600">{tx.processedByName}</td>
                         <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(tx.transactionDate)}</td>
                       </tr>
@@ -492,38 +504,38 @@ export default function ReportsPage() {
 
       {/* Outward Transactions Audit Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs sm:text-sm whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3.5 px-4 text-center">Actions</th>
-                <th className="py-3.5 px-4">Part Number</th>
+                <th className={`${TH_FROZEN_PART} py-3.5 px-4`}>Part Number</th>
+                <th className={`${TH_FROZEN_ACTIONS} py-3.5 px-3 sm:px-4 text-center`}>Actions</th>
                 <th
                   onClick={() => handleSort('quantity')}
-                  className="py-3.5 px-4 text-right cursor-pointer hover:bg-gray-100/70 transition-colors"
+                  className={`${TH_STICKY_TOP} py-3.5 px-4 text-right cursor-pointer hover:bg-gray-100 transition-colors`}
                 >
                   <div className="flex items-center justify-end gap-1.5">
                     Outward Qty
                     <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
                   </div>
                 </th>
-                <th className="py-3.5 px-4">Program</th>
-                <th className="py-3.5 px-4">Recipient / Destination</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Program</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Recipient / Destination</th>
                 <th
                   onClick={() => handleSort('transactionDate')}
-                  className="py-3.5 px-4 cursor-pointer hover:bg-gray-100/70 transition-colors"
+                  className={`${TH_STICKY_TOP} py-3.5 px-4 cursor-pointer hover:bg-gray-100 transition-colors`}
                 >
                   <div className="flex items-center gap-1.5">
                     Date & Time
                     <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
                   </div>
                 </th>
-                <th className="py-3.5 px-4">Transaction ID</th>
-                <th className="py-3.5 px-4">MPN</th>
-                <th className="py-3.5 px-4">Tracking ID</th>
-                <th className="py-3.5 px-4">Box at Issue</th>
-                <th className="py-3.5 px-4">Reference</th>
-                <th className="py-3.5 px-4">Processed By</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Transaction ID</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>MPN</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Tracking ID</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Box at Issue</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Reference</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Processed By</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -546,8 +558,13 @@ export default function ReportsPage() {
               ) : (
                 transactions.map((tx) => (
                   <tr key={tx._id} className="group hover:bg-gray-50/80 transition-colors">
-                    {/* Sticky Audit Details Trigger */}
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-gray-50 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3.5 px-4 text-center">
+                    {/* Col 1 Frozen: Part Number */}
+                    <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3.5 px-4 font-bold text-[#20252B]`}>
+                      <span className="block truncate" title={tx.partNumber}>{tx.partNumber}</span>
+                    </td>
+
+                    {/* Col 2 Frozen: Audit Actions */}
+                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3.5 px-3 sm:px-4 text-center`}>
                       <button
                         onClick={() => {
                           setSelectedTxn(tx);
@@ -558,11 +575,6 @@ export default function ReportsPage() {
                       >
                         <Eye className="w-4 h-4" />
                       </button>
-                    </td>
-
-                    {/* Part Number */}
-                    <td className="py-3.5 px-4 font-bold text-[#20252B] whitespace-nowrap">
-                      {tx.partNumber}
                     </td>
 
                     {/* Outward Quantity */}

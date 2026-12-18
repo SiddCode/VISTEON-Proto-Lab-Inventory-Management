@@ -11,6 +11,11 @@ import { SkeletonRow } from '../components/common/LoadingSpinner';
 import SubmitRequestModal from '../components/requests/SubmitRequestModal';
 import { formatDateTimeIST } from '../utils/dateTime';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   Bell,
   Search,
   CheckCheck,
@@ -263,16 +268,16 @@ export default function NotificationsPage() {
           />
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className={TABLE_SCROLL_CONTAINER}>
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#20252B] text-white uppercase tracking-wider text-[10px]">
                   <tr>
-                    <th className="sticky left-0 z-20 bg-[#20252B] border-r border-gray-700 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.2)] py-3 px-4 text-center">Actions / Status</th>
-                    <th className="py-3 px-4">Notification &amp; Message</th>
-                    <th className="py-3 px-4 text-right">Qty</th>
-                    <th className="py-3 px-4">Component / MPN / PO</th>
-                    <th className="py-3 px-4">Source → Destination</th>
-                    <th className="py-3 px-4">Date &amp; Time (IST)</th>
+                    <th className="sticky top-0 left-0 z-30 w-[132px] min-w-[132px] max-w-[132px] sm:w-[172px] sm:min-w-[172px] sm:max-w-[172px] bg-[#20252B] border-b border-gray-700 shadow-[inset_-1px_0_0_#374151] py-3 px-3 sm:px-4">Part Number</th>
+                    <th className="sticky top-0 left-[132px] sm:left-[172px] z-30 bg-[#20252B] border-b border-gray-700 shadow-[inset_-1px_0_0_#374151,4px_0_8px_-4px_rgba(0,0,0,0.3)] py-3 px-2 sm:px-4 text-center">Actions / Status</th>
+                    <th className="sticky top-0 z-20 bg-[#20252B] border-b border-gray-700 py-3 px-4">Notification &amp; Message</th>
+                    <th className="sticky top-0 z-20 bg-[#20252B] border-b border-gray-700 py-3 px-4 text-right">Qty</th>
+                    <th className="sticky top-0 z-20 bg-[#20252B] border-b border-gray-700 py-3 px-4">Source → Destination</th>
+                    <th className="sticky top-0 z-20 bg-[#20252B] border-b border-gray-700 py-3 px-4">Date &amp; Time (IST)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -282,7 +287,35 @@ export default function NotificationsPage() {
                       className={`group transition-colors ${!n.read ? 'bg-[#FFF3E8]/35 hover:bg-[#FFF3E8]/60' : 'hover:bg-gray-50/70'}`}
                     >
                       <td
-                        className={`sticky left-0 z-10 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3.5 px-4 text-center transition-colors ${
+                        className={`${TD_FROZEN_PART} py-3.5 px-3 sm:px-4 ${
+                          !n.read
+                            ? 'bg-[#FFF8F1] group-hover:bg-[#FFF2E4]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
+                        <div className="font-mono font-bold text-[#20252B] truncate" title={n.partNumber}>{n.partNumber || '—'}</div>
+                        <div className="text-[11px] text-gray-500 font-mono truncate">
+                          MPN: {n.mpn || '—'}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          {n.barcode && (
+                            <span className="inline-flex items-center gap-1 max-w-full truncate px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
+                              <Barcode className="w-3 h-3 text-[#F58220] shrink-0" />
+                              <span className="truncate">{n.barcode}</span>
+                            </span>
+                          )}
+                          {n.poNumber && (
+                            <span className="inline-flex items-center gap-1 max-w-full truncate px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold">
+                              <FileText className="w-3 h-3 shrink-0" />
+                              PO: {n.poNumber}
+                            </span>
+                          )}
+                          {n.program && <ProgramBadge program={n.program} />}
+                        </div>
+                      </td>
+
+                      <td
+                        className={`${TD_FROZEN_ACTIONS} py-3.5 px-2 sm:px-4 text-center ${
                           !n.read
                             ? 'bg-[#FFF8F1] group-hover:bg-[#FFF2E4]'
                             : 'bg-white group-hover:bg-gray-50'
@@ -298,7 +331,7 @@ export default function NotificationsPage() {
                               <button
                                 type="button"
                                 onClick={() => handleMarkAsRead(n)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F58220] hover:bg-[#DF7215] text-white text-[11px] font-bold shadow-2xs transition-colors"
+                                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-[#F58220] hover:bg-[#DF7215] text-white text-[11px] font-bold shadow-2xs transition-colors"
                               >
                                 Mark Read
                               </button>
@@ -308,7 +341,7 @@ export default function NotificationsPage() {
                                 type="button"
                                 disabled={loadingRequestId === n._id}
                                 onClick={() => handleOpenRequestModal(n)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#20252B] hover:bg-gray-800 text-white text-[11px] font-bold shadow-2xs transition-colors disabled:opacity-60"
+                                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-[#20252B] hover:bg-gray-800 text-white text-[11px] font-bold shadow-2xs transition-colors disabled:opacity-60"
                                 title={`Request ${n.partNumber || n.trackingId} from FLA`}
                               >
                                 <Send className="w-3 h-3 text-[#F58220]" />
@@ -334,7 +367,7 @@ export default function NotificationsPage() {
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 max-w-xs">
+                      <td className="py-3.5 px-4 max-w-xs min-w-[220px]">
                         <div className="flex items-start gap-2">
                           <span
                             className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
@@ -367,29 +400,7 @@ export default function NotificationsPage() {
                         {n.quantity ?? 0}
                       </td>
 
-                      <td className="py-3.5 px-4">
-                        <div className="font-mono font-bold text-[#20252B]">{n.partNumber || '—'}</div>
-                        <div className="text-[11px] text-gray-500 font-mono">
-                          MPN: {n.mpn || '—'}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          {n.barcode && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
-                              <Barcode className="w-3 h-3 text-[#F58220]" />
-                              {n.barcode}
-                            </span>
-                          )}
-                          {n.poNumber && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold">
-                              <FileText className="w-3 h-3" />
-                              PO: {n.poNumber}
-                            </span>
-                          )}
-                          {n.program && <ProgramBadge program={n.program} />}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <TeamBadge team={n.createdByTeamLabel || n.createdByTeam || 'FLA'} />
                           <ArrowRight className="w-3.5 h-3.5 text-gray-400" />

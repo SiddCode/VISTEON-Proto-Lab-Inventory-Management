@@ -14,6 +14,14 @@ import PartDetailsModal from '../components/inward/PartDetailsModal';
 import EditPartModal from '../components/inward/EditPartModal';
 import { useNotification } from '../context/NotificationContext';
 import {
+  TABLE_SCROLL_CONTAINER,
+  TH_FROZEN_PART,
+  TH_FROZEN_ACTIONS,
+  TH_STICKY_TOP,
+  TD_FROZEN_PART,
+  TD_FROZEN_ACTIONS,
+} from '../utils/tableSticky';
+import {
   PlusCircle,
   UploadCloud,
   Download,
@@ -403,18 +411,28 @@ export default function InwardPage() {
         )}
       </div>
 
-      {/* Inward Inventory Table with All 11 Enhanced Columns */}
+      {/* Inward Inventory Table with Frozen Part Number + Actions */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                {/* Sticky Actions */}
-                <th className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center">
+                {/* Col 1 Frozen: Part Number */}
+                <th
+                  onClick={() => handleSort('partNumber')}
+                  className={`${TH_FROZEN_PART} py-3 px-3 cursor-pointer hover:bg-gray-100 transition-colors`}
+                >
+                  <div className="flex items-center gap-1">
+                    Part Number
+                    <ArrowUpDown className="w-3 h-3 text-gray-400 shrink-0" />
+                  </div>
+                </th>
+                {/* Col 2 Frozen: Actions */}
+                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>
                   Actions
                 </th>
                 {/* Select All Checkbox */}
-                <th className="py-3 px-3 text-center w-8">
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center w-8`}>
                   <button
                     type="button"
                     onClick={toggleSelectAll}
@@ -428,31 +446,22 @@ export default function InwardPage() {
                   </button>
                 </th>
                 <th
-                  onClick={() => handleSort('partNumber')}
-                  className="py-3 px-3 cursor-pointer hover:bg-gray-100/70 transition-colors"
-                >
-                  <div className="flex items-center gap-1">
-                    Part Number
-                    <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                  </div>
-                </th>
-                <th
                   onClick={() => handleSort('availableQuantity')}
-                  className="py-3 px-3 text-right cursor-pointer hover:bg-gray-100/70 transition-colors"
+                  className={`${TH_STICKY_TOP} py-3 px-3 text-right cursor-pointer hover:bg-gray-100 transition-colors`}
                 >
                   <div className="flex items-center justify-end gap-1">
                     Available Qty
                     <ArrowUpDown className="w-3 h-3 text-gray-400" />
                   </div>
                 </th>
-                <th className="py-3 px-3 text-center">Stock Status</th>
-                <th className="py-3 px-3">Program</th>
-                <th className="py-3 px-3">Tracking ID</th>
-                <th className="py-3 px-3">MPN</th>
-                <th className="py-3 px-3">Barcode (Code 128)</th>
-                <th className="py-3 px-3 text-center">Min Threshold</th>
-                <th className="py-3 px-3">Rack</th>
-                <th className="py-3 px-3">Bin</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Stock Status</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Program</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Barcode (Code 128)</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Min Threshold</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Bin</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -487,9 +496,34 @@ export default function InwardPage() {
                         isSelected ? 'bg-[#FFF3E8]/30' : ''
                       }`}
                     >
-                      {/* Sticky Actions */}
+                      {/* Col 1 Frozen: Part Number & Optional PO Number */}
                       <td
-                        className={`sticky left-0 z-10 border-r border-gray-100 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] py-3 px-3 text-center transition-colors ${
+                        className={`${TD_FROZEN_PART} py-3 px-3 font-bold text-[#20252B] ${
+                          isSelected
+                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
+                        <button
+                          onClick={() => {
+                            setDetailsPartId(part._id);
+                            setDetailsModalOpen(true);
+                          }}
+                          className="hover:text-[#F58220] transition-colors text-left block w-full truncate"
+                          title={part.partNumber}
+                        >
+                          {part.partNumber}
+                        </button>
+                        {part.poNumber && (
+                          <span className="inline-block max-w-full truncate mt-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            PO: {part.poNumber}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Col 2 Frozen: Actions */}
+                      <td
+                        className={`${TD_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center ${
                           isSelected
                             ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
                             : 'bg-white group-hover:bg-gray-50'
@@ -502,11 +536,11 @@ export default function InwardPage() {
                               setSelectedPart(part);
                               setReceiveModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-md shadow-2xs transition-colors"
+                            className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-md shadow-2xs transition-colors"
                             title="Receive additional stock"
                           >
                             <ArrowDownToLine className="w-3 h-3" />
-                            Receive
+                            <span className="hidden sm:inline">Receive</span>
                           </button>
 
                           {/* Print Barcode Label */}
@@ -555,24 +589,6 @@ export default function InwardPage() {
                           onChange={() => toggleSelectRow(part._id)}
                           className="rounded text-[#F58220] focus:ring-[#F58220] cursor-pointer"
                         />
-                      </td>
-
-                      {/* Part Number & Optional PO Number */}
-                      <td className="py-3 px-3 font-bold text-[#20252B]">
-                        <button
-                          onClick={() => {
-                            setDetailsPartId(part._id);
-                            setDetailsModalOpen(true);
-                          }}
-                          className="hover:text-[#F58220] transition-colors text-left block"
-                        >
-                          {part.partNumber}
-                        </button>
-                        {part.poNumber && (
-                          <span className="inline-block mt-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                            PO: {part.poNumber}
-                          </span>
-                        )}
                       </td>
 
                       {/* Available Qty */}
