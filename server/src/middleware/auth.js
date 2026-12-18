@@ -1,17 +1,10 @@
-const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
-const { USER_ROLES } = require('../config/constants');
-const { getJwtSecret } = require('../config/jwtConfig');
+const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
+const { extractBearerToken, verifyAccessToken } = require('../config/jwtConfig');
 
 const protect = async (req, res, next) => {
-  let token;
-
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith('Bearer')
-  ) {
-    token = req.headers.authorization.split(' ')[1];
-  }
+  const token = extractBearerToken(req.headers.authorization);
 
   if (!token) {
     return res.status(401).json({
@@ -21,8 +14,16 @@ const protect = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, getJwtSecret({ demo: false }));
-    const user = await User.findById(decoded.id).select('-password');
+    const decoded = verifyAccessToken(token, { demo: false });
+
+    if (!mongoose.Types.ObjectId.isValid(decoded.sub)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Token subject is invalid.',
+      });
+    }
+
+    const user = await User.findById(decoded.sub).select('-password');
 
     if (!user) {
       return res.status(401).json({
@@ -45,7 +46,16 @@ const protect = async (req, res, next) => {
       });
     }
 
+    const authoritativeTeam = user.team || ROLE_TO_TEAM[user.role];
+    if (decoded.role !== user.role || (decoded.team && decoded.team !== authoritativeTeam)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Token role or team claims do not match the authenticated account.',
+      });
+    }
+
     req.user = user;
+    req.auth = decoded;
     next();
   } catch (err) {
     return res.status(401).json({

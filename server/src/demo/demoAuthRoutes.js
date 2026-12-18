@@ -54,7 +54,7 @@ const createDemoCoreRouters = () => {
       });
     }
 
-    const token = generateDemoToken(user._id);
+    const token = generateDemoToken(user);
     const resolvedTeam = user.team || ROLE_TO_TEAM[user.role];
 
     return res.status(200).json({

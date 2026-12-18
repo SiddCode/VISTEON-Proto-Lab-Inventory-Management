@@ -1,19 +1,25 @@
-const jwt = require('jsonwebtoken');
-const { USER_ROLES } = require('../config/constants');
-const { getJwtSecret } = require('../config/jwtConfig');
+const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
+const {
+  extractBearerToken,
+  signAccessToken,
+  verifyAccessToken,
+} = require('../config/jwtConfig');
 const { ensureDemoInitialized } = require('./demoStore');
 
-const getDemoJwtSecret = () => getJwtSecret({ demo: true });
-
-const generateDemoToken = (id) =>
-  jwt.sign({ id, demo: true }, getDemoJwtSecret(), {
-    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  });
+const generateDemoToken = (userOrId) => {
+  if (userOrId && typeof userOrId === 'object') {
+    return signAccessToken(userOrId, { demo: true });
+  }
+  const store = ensureDemoInitialized();
+  const user = store.users.find((u) => String(u._id) === String(userOrId));
+  if (!user) {
+    throw new Error('Cannot sign demo JWT token: user not found.');
+  }
+  return signAccessToken(user, { demo: true });
+};
 
 const protectDemo = (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  const token =
-    authHeader && authHeader.startsWith('Bearer') ? authHeader.split(' ')[1] : null;
+  const token = extractBearerToken(req.headers.authorization);
 
   if (!token) {
     return res.status(401).json({
@@ -23,9 +29,9 @@ const protectDemo = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, getDemoJwtSecret());
+    const decoded = verifyAccessToken(token, { demo: true });
     const store = ensureDemoInitialized();
-    const user = store.users.find((u) => String(u._id) === String(decoded.id));
+    const user = store.users.find((u) => String(u._id) === String(decoded.sub));
 
     if (!user) {
       return res.status(401).json({
@@ -48,8 +54,17 @@ const protectDemo = (req, res, next) => {
       });
     }
 
+    const authoritativeTeam = user.team || ROLE_TO_TEAM[user.role];
+    if (decoded.role !== user.role || (decoded.team && decoded.team !== authoritativeTeam)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Token role or team claims do not match the authenticated demo account.',
+      });
+    }
+
     const { password: _omitted, ...safeUser } = user;
     req.user = safeUser;
+    req.auth = decoded;
     next();
   } catch {
     return res.status(401).json({

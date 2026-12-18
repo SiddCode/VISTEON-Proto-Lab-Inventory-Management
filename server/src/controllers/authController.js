@@ -1,14 +1,9 @@
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
-const { getJwtSecret } = require('../config/jwtConfig');
+const { signAccessToken } = require('../config/jwtConfig');
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, getJwtSecret({ demo: false }), {
-    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  });
-};
+const generateToken = (user) => signAccessToken(user, { demo: false });
 
 // @desc    Auth user & get token
 // @route   POST /api/auth/login
@@ -79,8 +74,8 @@ const login = async (req, res, next) => {
       });
     }
 
-    // 6. Generate signed JWT token
-    const token = generateToken(user._id);
+    // 6. Generate standardised signed JWT token
+    const token = generateToken(user);
     const resolvedTeam = user.team || ROLE_TO_TEAM[user.role];
 
     console.log(`[Auth] Login successful: ${cleanEmail} (ID: ${user._id}, Role: ${user.role}, Team: ${resolvedTeam})`);
