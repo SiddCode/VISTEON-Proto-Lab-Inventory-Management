@@ -131,7 +131,7 @@ export default function TopHeader({ onToggleSidebar }) {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-16 px-4 sm:px-6 bg-white border-b border-gray-200 shadow-2xs">
+    <header className="sticky top-0 z-40 flex items-center justify-between h-16 px-4 sm:px-6 bg-white border-b border-gray-200 shadow-2xs">
       <div className="flex items-center gap-3 sm:gap-4">
         {/* Mobile menu toggle */}
         <button

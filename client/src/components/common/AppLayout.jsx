@@ -12,12 +12,12 @@ export default function AppLayout() {
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col md:pl-64 min-w-0 transition-all">
+      <div className="flex-1 flex flex-col md:pl-64 min-w-0 transition-[padding] duration-200">
         {/* Top Header */}
         <TopHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
 
-        {/* Dynamic Page Content without full-app reload */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        {/* Dynamic Page Content without full-app reload (z-10 stacking boundary keeps tables below TopHeader) */}
+        <main className="relative z-10 flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
