@@ -70,7 +70,7 @@ export default function InventoryCatalogPage() {
   const { notifySuccess, notifyError } = useNotification();
   const navigate = useNavigate();
 
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = String(user?.role || '').trim().toUpperCase() === 'ADMIN';
   const visibleTabs = isAdmin
     ? TEAM_TABS
     : TEAM_TABS.filter((t) => t.key !== 'LOCATIONS');

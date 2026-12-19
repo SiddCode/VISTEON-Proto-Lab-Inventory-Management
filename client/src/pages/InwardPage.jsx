@@ -44,7 +44,7 @@ export default function InwardPage() {
   const initialQuery = searchParams.get('q') || '';
   const initialStockStatus = searchParams.get('stockStatus') || 'ALL';
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = String(user?.role || '').trim().toUpperCase() === 'ADMIN';
   const { notifySuccess, notifyError } = useNotification();
 
   const [items, setItems] = useState([]);
@@ -707,7 +707,13 @@ export default function InwardPage() {
           setDeletePartTarget(null);
         }}
         part={deletePartTarget}
-        onSuccess={() => fetchInventory()}
+        onSuccess={() => {
+          if (items.length <= 1 && currentPage > 1) {
+            setCurrentPage((p) => Math.max(1, p - 1));
+          } else {
+            fetchInventory();
+          }
+        }}
       />
     </div>
   );

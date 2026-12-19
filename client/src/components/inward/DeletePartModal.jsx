@@ -29,24 +29,11 @@ export default function DeletePartModal({ isOpen, onClose, part, onSuccess }) {
 
   const expectedPartNumber = String(part.partNumber ?? '');
   const isExactMatch = expectedPartNumber.length > 0 && confirmInput === expectedPartNumber;
-
-  const getMismatchMessage = () => {
-    if (isExactMatch) return '';
-    if (confirmInput.length === 0) {
-      return submitAttempted
-        ? `Please enter the exact Part Number (${expectedPartNumber}) to confirm deletion.`
-        : '';
-    }
-    if (confirmInput.trim() === expectedPartNumber) {
-      return `Entered Part Number does not match "${expectedPartNumber}" (check leading or trailing spaces).`;
-    }
-    if (confirmInput.toLowerCase() === expectedPartNumber.toLowerCase()) {
-      return `Entered Part Number does not match "${expectedPartNumber}" (match is exact and case-sensitive).`;
-    }
-    return `Entered Part Number does not match "${expectedPartNumber}".`;
-  };
-
-  const validationMessage = getMismatchMessage();
+  const isMismatch =
+    !isExactMatch && (confirmInput.length > 0 || submitAttempted);
+  const validationMessage = isMismatch
+    ? 'Part Number does not match. Please enter the exact Part Number.'
+    : '';
 
   const handleConfirmDelete = async (e) => {
     if (e) e.preventDefault();
@@ -112,7 +99,7 @@ export default function DeletePartModal({ isOpen, onClose, part, onSuccess }) {
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={blockedReason ? 'Deletion Prevented — History Retained' : 'Confirm Component Deletion'}
+      title={blockedReason ? 'Deletion Prevented — History Retained' : 'Delete Component'}
       maxWidth="max-w-lg"
     >
       <form onSubmit={handleConfirmDelete} className="space-y-4">
@@ -138,7 +125,7 @@ export default function DeletePartModal({ isOpen, onClose, part, onSuccess }) {
               <span className="font-mono font-bold text-gray-800">{part.barcode || '—'}</span>
             </div>
             <div>
-              <span className="text-gray-500 block">FLA Available Stock</span>
+              <span className="text-gray-500 block">Current Available Quantity</span>
               <span className="font-bold text-[#F58220]">{part.availableQuantity ?? 0} units</span>
             </div>
             <div>
@@ -167,10 +154,10 @@ export default function DeletePartModal({ isOpen, onClose, part, onSuccess }) {
               <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
                 <p className="font-bold text-rose-950">
-                  This action will permanently delete this component. Enter the exact Part Number to confirm.
+                  You are about to delete this component. This action may permanently remove its inventory record.
                 </p>
                 <p className="leading-relaxed text-rose-800">
-                  Expected Part Number (exact, case-sensitive):{' '}
+                  Component Part Number (exact, case-sensitive):{' '}
                   <code className="px-1.5 py-0.5 rounded bg-white border border-rose-200 font-mono font-bold text-rose-950">
                     {expectedPartNumber}
                   </code>
@@ -183,7 +170,7 @@ export default function DeletePartModal({ isOpen, onClose, part, onSuccess }) {
                 htmlFor="delete-confirm-part-number"
                 className="block text-xs font-bold text-[#20252B]"
               >
-                Enter Part Number <span className="text-rose-600">*</span>
+                Enter Part Number to confirm <span className="text-rose-600">*</span>
               </label>
               <input
                 id="delete-confirm-part-number"
@@ -193,7 +180,7 @@ export default function DeletePartModal({ isOpen, onClose, part, onSuccess }) {
                   setConfirmInput(e.target.value);
                   if (serverError) setServerError('');
                 }}
-                placeholder="Enter Part Number"
+                placeholder="Enter Part Number to confirm"
                 autoComplete="off"
                 spellCheck={false}
                 disabled={submitting}
