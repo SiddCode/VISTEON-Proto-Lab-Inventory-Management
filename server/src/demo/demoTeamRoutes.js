@@ -393,7 +393,7 @@ const createDemoTeamRouters = () => {
       transactionDate: now,
       recipient: 'FLA Central Inventory',
       referenceNumber: transferId,
-      remarks: remarks || `Returned unused stock from ${role.replace('_', ' ')} (Demo)`,
+      remarks: remarks || `Returned unused stock from ${role.replace('_', ' ')}`,
       processedBy: req.user._id,
       processedByName: req.user.name,
       sourceTeam: role,
@@ -421,7 +421,7 @@ const createDemoTeamRouters = () => {
       transactionDate: now,
       recipient: 'FLA Central Inventory',
       referenceNumber: transferId,
-      remarks: `Team return received from ${role.replace('_', ' ')} (Demo)`,
+      remarks: `Team return received from ${role.replace('_', ' ')}`,
       processedBy: req.user._id,
       processedByName: req.user.name,
       sourceTeam: role,
@@ -434,7 +434,7 @@ const createDemoTeamRouters = () => {
 
     res.json({
       success: true,
-      message: `Returned ${parsedQty} units of ${inv.partNumber} back to FLA Central Inventory (Demo).`,
+      message: `Returned ${parsedQty} units of ${inv.partNumber} back to FLA Central Inventory.`,
       transferId,
       sourceBalance: teamBal,
       destinationBalance: flaBal,
@@ -522,7 +522,7 @@ const createDemoTeamRouters = () => {
 
     res.json({
       success: true,
-      message: `Assigned ${balance.owningTeam} location ${rackDoc.name} / ${pinDoc.code} (Demo).`,
+      message: `Assigned ${balance.owningTeam} location ${rackDoc.name} / ${pinDoc.code}.`,
       item: {
         ...balance,
         inventoryRecord: master || null,
@@ -645,7 +645,7 @@ const createDemoTeamRouters = () => {
 
       res.status(201).json({
         success: true,
-        message: `Rack '${cleanName}' added to ${owningTeam} configuration (Demo).`,
+        message: `Rack '${cleanName}' added to ${owningTeam} configuration.`,
         rack: created,
       });
     } catch (err) {
@@ -689,7 +689,7 @@ const createDemoTeamRouters = () => {
       if (active !== undefined) rackDoc.active = Boolean(active);
       rackDoc.updatedAt = new Date();
 
-      res.json({ success: true, message: `Rack '${rackDoc.name}' updated (Demo).`, rack: rackDoc });
+      res.json({ success: true, message: `Rack '${rackDoc.name}' updated.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -713,7 +713,7 @@ const createDemoTeamRouters = () => {
       }
 
       store.teamLocations.splice(idx, 1);
-      res.json({ success: true, message: `Rack '${rackDoc.name}' deleted (Demo).` });
+      res.json({ success: true, message: `Rack '${rackDoc.name}' deleted.` });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -742,7 +742,7 @@ const createDemoTeamRouters = () => {
       const now = new Date();
       rackDoc.pins.push({ _id: newObjectId(), code: cleanCode, normalizedCode: normCode, active: true, createdAt: now, updatedAt: now });
       rackDoc.updatedAt = now;
-      res.status(201).json({ success: true, message: `${subLabel} '${cleanCode}' added under Rack '${rackDoc.name}' (Demo).`, rack: rackDoc });
+      res.status(201).json({ success: true, message: `${subLabel} '${cleanCode}' added under Rack '${rackDoc.name}'.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -787,7 +787,7 @@ const createDemoTeamRouters = () => {
       if (req.body?.active !== undefined) pinDoc.active = Boolean(req.body.active);
       pinDoc.updatedAt = new Date();
       rackDoc.updatedAt = new Date();
-      res.json({ success: true, message: `${subLabel} '${pinDoc.code}' updated (Demo).`, rack: rackDoc });
+      res.json({ success: true, message: `${subLabel} '${pinDoc.code}' updated.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -816,7 +816,7 @@ const createDemoTeamRouters = () => {
 
       rackDoc.pins.splice(pIdx, 1);
       rackDoc.updatedAt = new Date();
-      res.json({ success: true, message: `${subLabel} '${pinDoc.code}' deleted (Demo).`, rack: rackDoc });
+      res.json({ success: true, message: `${subLabel} '${pinDoc.code}' deleted.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }

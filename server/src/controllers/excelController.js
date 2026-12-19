@@ -973,9 +973,9 @@ const downloadSampleImportExcel = async (req, res, next) => {
 
     const sampleRows = [
       {
-        partNumber: 'VP-DEMO-IC-101',
-        mpn: '24810-DEMO-01',
-        trackingId: 'TRK-DEMO-RN-001',
+        partNumber: 'VP-IC-101',
+        mpn: '24810-VTS-01',
+        trackingId: 'TRK-RN-001',
         program: 'Renault Nissan',
         destination: 'WIP PROTO',
         poNumber: 'PO-2026-101',
@@ -987,9 +987,9 @@ const downloadSampleImportExcel = async (req, res, next) => {
         remarks: 'Sample cluster display IC batch',
       },
       {
-        partNumber: 'VP-DEMO-MCU-202',
-        mpn: 'MPC5748G-DEMO-02',
-        trackingId: 'TRK-DEMO-MH-002',
+        partNumber: 'VP-MCU-202',
+        mpn: 'MPC5748G-VTS-02',
+        trackingId: 'TRK-MH-002',
         program: 'Mahindra',
         destination: 'WIP VIPRA',
         poNumber: '',
@@ -1001,9 +1001,9 @@ const downloadSampleImportExcel = async (req, res, next) => {
         remarks: 'Sample automotive microcontroller lot',
       },
       {
-        partNumber: 'VP-DEMO-HUD-303',
-        mpn: 'HUD-OPT-DEMO-03',
-        trackingId: 'TRK-DEMO-TT-003',
+        partNumber: 'VP-HUD-303',
+        mpn: 'HUD-OPT-VTS-03',
+        trackingId: 'TRK-TT-003',
         program: 'Not Assigned',
         destination: 'WIP WARRANTY',
         poNumber: 'PO-2026-102',
@@ -1015,9 +1015,9 @@ const downloadSampleImportExcel = async (req, res, next) => {
         remarks: 'Sample serialized HUD optical prototype unit',
       },
       {
-        partNumber: 'VP-DEMO-CAN-404',
-        mpn: 'TJA1043-DEMO-04',
-        trackingId: 'TRK-DEMO-MS-004',
+        partNumber: 'VP-CAN-404',
+        mpn: 'TJA1043-VTS-04',
+        trackingId: 'TRK-MS-004',
         program: 'Maruti Suzuki',
         destination: 'WIP PROTO',
         trackingMode: 'QUANTITY',

@@ -76,11 +76,11 @@ const generateDemoRequestId = () => {
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
-  return `REQ-DEMO-${yy}${mm}${dd}-${Date.now().toString().slice(-4)}-${Math.floor(100 + Math.random() * 900)}`;
+  return `REQ-VTS-${yy}${mm}${dd}-${Date.now().toString().slice(-4)}-${Math.floor(100 + Math.random() * 900)}`;
 };
 
 const generateDemoTransferId = () =>
-  `TRF-DEMO-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+  `TRF-VTS-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
 
 const paginateArray = (items, page = 1, limit = 15) => {
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -193,7 +193,7 @@ const serializeDemoIssueRecord = (store, txn) => {
           ? txn.destinationTeam.replace('_', ' ')
           : 'WIP TEAM',
     issuedBy: txn.processedBy || null,
-    issuedByName: txn.processedByName || issuer?.name || 'FLA Demo Operator',
+    issuedByName: txn.processedByName || issuer?.name || 'FLA Operator',
     issuedAtUtc,
     issueDateIst,
     issueTimeIst,
@@ -333,7 +333,7 @@ const executeDemoTeamTransfer = ({
     (r) => String(r._id) === String(inventoryRecordId) && r.active
   );
   if (!invRecord) {
-    const err = new Error('Inventory record not found or inactive in Demo Store.');
+    const err = new Error('Inventory record not found or inactive.');
     err.statusCode = 404;
     throw err;
   }

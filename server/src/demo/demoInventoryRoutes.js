@@ -100,7 +100,7 @@ const createDemoInventoryRouters = () => {
         });
       const buf = await workbook.xlsx.writeBuffer();
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Demo_Inventory_Export.xlsx"');
+      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Inventory_Export.xlsx"');
       res.send(Buffer.from(buf));
     } catch (err) {
       next(err);
@@ -148,7 +148,7 @@ const createDemoInventoryRouters = () => {
         });
       const buf = await workbook.xlsx.writeBuffer();
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Demo_Enhanced_Inventory.xlsx"');
+      res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Enhanced_Inventory.xlsx"');
       res.send(Buffer.from(buf));
     } catch (err) {
       next(err);
@@ -188,10 +188,10 @@ const createDemoInventoryRouters = () => {
         'Bin',
         'Remarks',
       ]);
-      sheet.addRow(['VP-DEMO-IC-101', '24810-DEMO-01', 'TRK-DEMO-RN-001', 'Renault Nissan', 'WIP PROTO', 'PO-2026-101', 'QUANTITY', 45, 15, 'Rack A', 'BIN-01', 'Sample proto PCB']);
-      sheet.addRow(['VP-DEMO-MCU-202', 'MPC5748G-DEMO-02', 'TRK-DEMO-MH-002', 'Mahindra', 'WIP VIPRA', '', 'QUANTITY', 30, 10, 'Rack B', 'BIN-04', 'Sample TCU harness']);
-      sheet.addRow(['VP-DEMO-HUD-303', 'HUD-OPT-DEMO-03', 'TRK-DEMO-TT-003', 'Not Assigned', 'WIP WARRANTY', 'PO-2026-102', 'SERIALIZED', 1, 1, 'Rack C', 'BIN-07', 'Sample optical unit']);
-      sheet.addRow(['VP-DEMO-CAN-404', 'TJA1043-DEMO-04', 'TRK-DEMO-MS-004', 'Maruti Suzuki', 'WIP PROTO', '', 'QUANTITY', 120, 25, 'Rack D', 'BIN-12', 'Sample transceiver reel']);
+      sheet.addRow(['VP-IC-101', '24810-VTS-01', 'TRK-RN-001', 'Renault Nissan', 'WIP PROTO', 'PO-2026-101', 'QUANTITY', 45, 15, 'Rack A', 'BIN-01', 'Sample proto PCB']);
+      sheet.addRow(['VP-MCU-202', 'MPC5748G-VTS-02', 'TRK-MH-002', 'Mahindra', 'WIP VIPRA', '', 'QUANTITY', 30, 10, 'Rack B', 'BIN-04', 'Sample TCU harness']);
+      sheet.addRow(['VP-HUD-303', 'HUD-OPT-VTS-03', 'TRK-TT-003', 'Not Assigned', 'WIP WARRANTY', 'PO-2026-102', 'SERIALIZED', 1, 1, 'Rack C', 'BIN-07', 'Sample optical unit']);
+      sheet.addRow(['VP-CAN-404', 'TJA1043-VTS-04', 'TRK-MS-004', 'Maruti Suzuki', 'WIP PROTO', '', 'QUANTITY', 120, 25, 'Rack D', 'BIN-12', 'Sample transceiver reel']);
       const buf = await workbook.xlsx.writeBuffer();
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Bulk_Import_Sample.xlsx"');
@@ -513,7 +513,7 @@ const createDemoInventoryRouters = () => {
             transactionDate: now,
             recipient: 'FLA Central Inventory',
             referenceNumber: 'EXCEL-IMPORT-RECEIPT',
-            remarks: row.remarks || 'Bulk inward receipt (Demo)',
+            remarks: row.remarks || 'Bulk inward receipt',
             processedBy: req.user._id,
             processedByName: req.user.name,
             sourceTeam: '',
@@ -598,7 +598,7 @@ const createDemoInventoryRouters = () => {
           recipient: 'FLA Central Inventory',
           poNumber: newRec.poNumber || '',
           referenceNumber: newRec.poNumber || 'BULK-IMPORT',
-          remarks: newRec.remarks || 'Demo Bulk Import',
+          remarks: newRec.remarks || 'Bulk Excel Import',
           processedBy: req.user._id,
           processedByName: req.user.name,
           sourceTeam: '',
@@ -627,7 +627,7 @@ const createDemoInventoryRouters = () => {
       },
       failureDetails: failed,
       failedRows: failed,
-      message: `Demo import complete: ${importedCount} created, ${updatedCount} updated, ${skippedCount} skipped.`,
+      message: `Bulk import complete: ${importedCount} created, ${updatedCount} updated, ${skippedCount} skipped.`,
     });
   });
 
@@ -817,7 +817,7 @@ const createDemoInventoryRouters = () => {
       if (duplicate) {
         return res.status(409).json({
           success: false,
-          message: `Tracking ID '${trackingUpper}' already exists in Demo inventory.`,
+          message: `Tracking ID '${trackingUpper}' already exists in inventory.`,
         });
       }
     }
@@ -902,8 +902,8 @@ const createDemoInventoryRouters = () => {
         transactionDate: effectiveDate,
         recipient: 'FLA Central Inventory',
         poNumber: newRecord.poNumber || '',
-        referenceNumber: newRecord.poNumber || 'NEW-PART-DEMO',
-        remarks: newRecord.remarks || 'Initial part registration (Demo)',
+        referenceNumber: newRecord.poNumber || 'NEW-PART',
+        remarks: newRecord.remarks || 'Initial part registration',
         processedBy: req.user._id,
         processedByName: req.user.name,
         sourceTeam: '',
@@ -926,7 +926,7 @@ const createDemoInventoryRouters = () => {
       success: true,
       item: newRecord,
       transaction: txn,
-      message: `Part ${newRecord.partNumber} registered for ${destInfo.destinationTeamLabel} in Demo FLA Central Inventory.`,
+      message: `Part ${newRecord.partNumber} registered for ${destInfo.destinationTeamLabel} in FLA Central Inventory.`,
     });
   });
 
@@ -1060,7 +1060,7 @@ const createDemoInventoryRouters = () => {
       flaBal.updatedAt = new Date();
     }
 
-    res.json({ success: true, item: record, message: 'Inventory metadata updated (Demo).' });
+    res.json({ success: true, item: record, message: 'Inventory metadata updated.' });
   });
 
   // DELETE /api/inventory/:id (ADMIN only)
@@ -1072,7 +1072,7 @@ const createDemoInventoryRouters = () => {
     }
     record.active = false;
     record.updatedAt = new Date();
-    res.json({ success: true, message: 'Inventory record archived in Demo store.' });
+    res.json({ success: true, message: 'Inventory record archived.' });
   });
 
   // =========================================================================
@@ -1140,7 +1140,7 @@ const createDemoInventoryRouters = () => {
       transactionDate: effectiveDate,
       recipient: 'FLA Central Inventory',
       referenceNumber: referenceNumber || 'INWARD-RECEIPT',
-      remarks: remarks || 'Additional stock received (Demo)',
+      remarks: remarks || 'Additional stock received',
       processedBy: req.user._id,
       processedByName: req.user.name,
       sourceTeam: '',
@@ -1154,7 +1154,7 @@ const createDemoInventoryRouters = () => {
       success: true,
       item: record,
       transaction: txn,
-      message: `Received +${parsedQty} units for ${record.partNumber} (Demo).`,
+      message: `Received +${parsedQty} units for ${record.partNumber}.`,
     });
   });
 
@@ -1853,7 +1853,7 @@ const createDemoInventoryRouters = () => {
       );
     }
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Demo_Outward_Report.csv"');
+    res.setHeader('Content-Disposition', 'attachment; filename="Visteon_Outward_Report.csv"');
     res.status(200).send(lines.join('\r\n'));
   });
 

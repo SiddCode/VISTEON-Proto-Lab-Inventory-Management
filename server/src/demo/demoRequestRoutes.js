@@ -483,7 +483,7 @@ const createDemoRequestRouter = () => {
       });
       res.status(201).json({
         success: true,
-        message: `Bulk file request ${created.requestId} (${created.itemCount} components, ${created.requestedQuantity} units) submitted to FLA successfully (Demo).`,
+        message: `Bulk file request ${created.requestId} (${created.itemCount} components, ${created.requestedQuantity} units) submitted to FLA successfully.`,
         request: created,
       });
     } catch (err) {
@@ -587,7 +587,7 @@ const createDemoRequestRouter = () => {
       });
       res.status(201).json({
         success: true,
-        message: `Component request ${created.requestId} submitted successfully (Demo).`,
+        message: `Component request ${created.requestId} submitted successfully.`,
         request: created,
       });
     } catch (err) {
@@ -611,7 +611,7 @@ const createDemoRequestRouter = () => {
       });
       res.status(201).json({
         success: true,
-        message: `Bulk request ${created.requestId} (${created.itemCount} components) submitted to FLA (Demo).`,
+        message: `Bulk request ${created.requestId} (${created.itemCount} components) submitted to FLA.`,
         request: created,
       });
     } catch (err) {
@@ -714,7 +714,7 @@ const createDemoRequestRouter = () => {
 
     res.json({
       success: true,
-      message: `Request ${requestDoc.requestId} accepted (Demo — no stock deducted until Issue Components).`,
+      message: `Request ${requestDoc.requestId} accepted (no stock deducted until Issue Components).`,
       request: requestDoc,
     });
   });
@@ -942,7 +942,7 @@ const createDemoRequestRouter = () => {
 
       res.json({
         success: true,
-        message: `Issued ${transfers.length} component(s) into ${destTeamDisplay} Inventory (Demo).`,
+        message: `Issued ${transfers.length} component(s) into ${destTeamDisplay} Inventory.`,
         request: requestDoc,
         transfers,
       });

@@ -59,7 +59,6 @@ export default function BarcodeModal({ isOpen, onClose, part }) {
             }
             .brand-sub {
               font-size: 8px;
-              text-transform: uppercase;
               font-weight: 700;
               color: #6B7280;
             }
@@ -142,8 +141,8 @@ export default function BarcodeModal({ isOpen, onClose, part }) {
                     <div className="brand-name font-black text-sm text-[#F58220] tracking-tight">
                       VISTEON
                     </div>
-                    <div className="brand-sub text-[8px] font-bold text-gray-500 uppercase tracking-widest">
-                      Plant Traceability
+                    <div className="brand-sub text-[8px] font-bold text-gray-500 tracking-wide">
+                      VTSC- A3 Block
                     </div>
                   </div>
                 </div>
@@ -176,18 +175,6 @@ export default function BarcodeModal({ isOpen, onClose, part }) {
                   <span className="field-label text-[8px] text-gray-400 font-bold uppercase block">Tracking ID:</span>
                   <span className="field-val font-mono font-bold text-gray-800 text-[11px] truncate block">
                     {part.trackingId || '—'}
-                  </span>
-                </div>
-                <div>
-                  <span className="field-label text-[8px] text-gray-400 font-bold uppercase block">Rack / Bin:</span>
-                  <span className="field-val font-bold text-gray-900 text-[11px] block">
-                    {part.rack || 'RACK-01'} / {part.bin || 'BIN-01'}
-                  </span>
-                </div>
-                <div>
-                  <span className="field-label text-[8px] text-gray-400 font-bold uppercase block">Min Threshold:</span>
-                  <span className="field-val font-bold text-gray-800 text-[11px] block">
-                    {part.minStockThreshold || 10} units
                   </span>
                 </div>
               </div>

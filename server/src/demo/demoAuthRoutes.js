@@ -28,14 +28,14 @@ const createDemoCoreRouters = () => {
     if (!user) {
       return res.status(401).json({
         success: false,
-        message: 'Invalid demo credentials. User not found.',
+        message: 'Invalid login credentials. User not found.',
       });
     }
 
     if (!user.active) {
       return res.status(403).json({
         success: false,
-        message: 'This demo account has been deactivated. Contact ADMIN.',
+        message: 'This account has been deactivated. Contact ADMIN.',
       });
     }
 
@@ -91,7 +91,7 @@ const createDemoCoreRouters = () => {
     return res.status(403).json({
       success: false,
       message:
-        'Arbitrary user registration is disabled. Only the 5 fixed demo accounts are permitted.',
+        'Arbitrary user registration is disabled. Only the 5 fixed team accounts are permitted.',
     });
   });
 
@@ -136,7 +136,7 @@ const createDemoCoreRouters = () => {
     user.updatedAt = new Date();
     return res.json({
       success: true,
-      message: 'Profile updated successfully (ephemeral demo session)',
+      message: 'Profile updated successfully.',
       user: {
         id: user._id,
         accountKey: user.accountKey || user.role,
@@ -234,7 +234,7 @@ const createDemoCoreRouters = () => {
     targetUser.updatedAt = new Date();
     return res.json({
       success: true,
-      message: `Account ${targetUser.team} (${targetUser.email}) updated in DEMO session.`,
+      message: `Account ${targetUser.team} (${targetUser.email}) updated successfully.`,
       user: {
         _id: targetUser._id,
         accountKey: targetUser.accountKey,
@@ -276,7 +276,7 @@ const createDemoCoreRouters = () => {
     store.settings.updatedAt = new Date();
     res.json({
       success: true,
-      message: 'Settings updated in ephemeral DEMO session.',
+      message: 'Settings updated successfully.',
       settings: store.settings,
     });
   });
@@ -298,7 +298,7 @@ const createDemoCoreRouters = () => {
     res.json({
       success: true,
       mode: 'DEMO',
-      message: 'DEMO environment reset to initial sample data.',
+      message: 'Environment reset to baseline records.',
       lastResetAt: fresh.lastResetAt,
     });
   });

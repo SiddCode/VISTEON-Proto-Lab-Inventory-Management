@@ -83,7 +83,8 @@ const runSuite = async () => {
       assert(!('password' in acc) && !('passwordHash' in acc) && !('hash' in acc), 'Public /api/demo/accounts must NEVER contain password fields');
       const extraKeys = Object.keys(acc).filter((k) => !allowedKeys.has(k));
       assert(extraKeys.length === 0, `Unexpected fields in public account: ${extraKeys.join(',')}`);
-      assert(acc.email.endsWith('@visteon-demo.local'), `Expected dedicated temporary demo email, got ${acc.email}`);
+      assert(!/demo/i.test(acc.name || '') && !/demo/i.test(acc.email || ''), `User-facing account metadata must not contain Demo terminology, got ${acc.name} <${acc.email}>`);
+      assert(acc.email.endsWith('@visteon.com'), `Expected corporate portal email, got ${acc.email}`);
     }
 
     const credMap = Object.fromEntries(getValidatedDemoCredentials().map((c) => [c.role, c]));
@@ -908,8 +909,8 @@ const runSuite = async () => {
     const customEntryAfterIn = dashAfterIn.data.stockByProgram.find((p) => p._id === 'Bajaj Custom EV');
     assert(customEntryAfterIn && customEntryAfterIn.totalQuantity === 40, `Expected Bajaj Custom EV = 40, got ${customEntryAfterIn?.totalQuantity}`);
 
-    // Snapshot historical txn TXN-INW-DEMO01 timestamp before outward
-    const histTxBefore = await apiCall('GET', '/api/stock/transactions?q=TXN-INW-DEMO01&limit=5', null, tokens.ADMIN);
+    // Snapshot historical txn TXN-INW-VTS01 timestamp before outward
+    const histTxBefore = await apiCall('GET', '/api/stock/transactions?q=TXN-INW-VTS01&limit=5', null, tokens.ADMIN);
     const histDateBefore = histTxBefore.data.transactions[0]?.transactionDate;
 
     // Outward 12 units WITH spoofed date-only outwardDate -> backend must store actual current UTC time (NOT 00:00:00Z / 5:30AM IST)
@@ -947,7 +948,7 @@ const runSuite = async () => {
     );
 
     // Verify historical txn untouched
-    const histTxAfter = await apiCall('GET', '/api/stock/transactions?q=TXN-INW-DEMO01&limit=5', null, tokens.ADMIN);
+    const histTxAfter = await apiCall('GET', '/api/stock/transactions?q=TXN-INW-VTS01&limit=5', null, tokens.ADMIN);
     assert(histTxAfter.data.transactions[0]?.transactionDate === histDateBefore, 'Historical transaction timestamp must remain unchanged');
 
     console.log('[PASS] 14. Outward UTC/IST timestamps & FLA Stock by Program aggregation verified.');

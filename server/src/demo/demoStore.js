@@ -23,40 +23,40 @@ const DEMO_ACCOUNT_DEFINITIONS = [
     accountKey: 'ADMIN',
     role: 'ADMIN',
     team: 'ADMIN',
-    name: 'Visteon Demo Administrator',
-    email: process.env.DEMO_ADMIN_EMAIL || 'demo.admin@visteon-demo.local',
+    name: 'Visteon System Administrator',
+    email: process.env.DEMO_ADMIN_EMAIL || 'admin@visteon.com',
     passwordEnvVar: 'DEMO_ADMIN_PASSWORD',
   },
   {
     accountKey: 'FLA',
     role: 'FLA',
     team: 'FLA',
-    name: 'FLA Demo Receiving Team',
-    email: process.env.DEMO_FLA_EMAIL || 'demo.fla@visteon-demo.local',
+    name: 'FLA Inventory Receiving Team',
+    email: process.env.DEMO_FLA_EMAIL || 'fla@visteon.com',
     passwordEnvVar: 'DEMO_FLA_PASSWORD',
   },
   {
     accountKey: 'WIP_PROTO',
     role: 'WIP_PROTO',
     team: 'WIP PROTO',
-    name: 'WIP PROTO Demo Team',
-    email: process.env.DEMO_PROTO_EMAIL || 'demo.proto@visteon-demo.local',
+    name: 'WIP PROTO Team',
+    email: process.env.DEMO_PROTO_EMAIL || 'wip.proto@visteon.com',
     passwordEnvVar: 'DEMO_PROTO_PASSWORD',
   },
   {
     accountKey: 'WIP_VIPRA',
     role: 'WIP_VIPRA',
     team: 'WIP VIPRA',
-    name: 'WIP VIPRA Demo Team',
-    email: process.env.DEMO_VIPRA_EMAIL || 'demo.vipra@visteon-demo.local',
+    name: 'WIP VIPRA Team',
+    email: process.env.DEMO_VIPRA_EMAIL || 'wip.vipra@visteon.com',
     passwordEnvVar: 'DEMO_VIPRA_PASSWORD',
   },
   {
     accountKey: 'WIP_WARRANTY',
     role: 'WIP_WARRANTY',
     team: 'WIP WARRANTY',
-    name: 'WIP WARRANTY Demo Team',
-    email: process.env.DEMO_WARRANTY_EMAIL || 'demo.warranty@visteon-demo.local',
+    name: 'WIP WARRANTY Team',
+    email: process.env.DEMO_WARRANTY_EMAIL || 'wip.warranty@visteon.com',
     passwordEnvVar: 'DEMO_WARRANTY_PASSWORD',
   },
 ];
@@ -122,7 +122,7 @@ const createInitialDemoData = () => {
   // 2. Settings
   const settings = {
     _id: newObjectId(),
-    companyName: 'VISTEON (DEMO)',
+    companyName: 'VISTEON',
     companyLogo: '',
     allowedPrograms: [...PREDEFINED_PROGRAMS],
     defaultBoxPrefix: 'BIN-',
@@ -168,14 +168,14 @@ const createInitialDemoData = () => {
 
   // 4. Master FLA Central Inventory Components
   const rawParts = [
-    { partNumber: 'ABC123', mpn: 'MPN-ABC123', trackingId: 'TRK-DEMO-101', barcode: 'VIS-BC-DEMO101', program: 'Skoda', availableQuantity: 150, minStockThreshold: 25, rack: 'RACK A', bin: 'BIN-01', remarks: 'Cockpit SoC Controller Module', days: 9 },
-    { partNumber: 'XYZ456', mpn: 'MPN-XYZ456', trackingId: 'TRK-DEMO-102', barcode: 'VIS-BC-DEMO102', program: 'Tata', availableQuantity: 80, minStockThreshold: 30, rack: 'RACK A', bin: 'BIN-02', remarks: 'Telematics Connectivity Gateway', days: 8 },
-    { partNumber: 'PQR789', mpn: 'MPN-PQR789', trackingId: 'TRK-DEMO-103', barcode: 'VIS-BC-DEMO103', program: 'Mahindra', availableQuantity: 50, minStockThreshold: 20, rack: 'RACK B', bin: 'BIN-01', remarks: '10.25in HD Display Driver IC', days: 7 },
+    { partNumber: 'ABC123', mpn: 'MPN-ABC123', trackingId: 'TRK-VTS-101', barcode: 'VIS-BC-101101', program: 'Skoda', availableQuantity: 150, minStockThreshold: 25, rack: 'RACK A', bin: 'BIN-01', remarks: 'Cockpit SoC Controller Module', days: 9 },
+    { partNumber: 'XYZ456', mpn: 'MPN-XYZ456', trackingId: 'TRK-VTS-102', barcode: 'VIS-BC-101102', program: 'Tata', availableQuantity: 80, minStockThreshold: 30, rack: 'RACK A', bin: 'BIN-02', remarks: 'Telematics Connectivity Gateway', days: 8 },
+    { partNumber: 'PQR789', mpn: 'MPN-PQR789', trackingId: 'TRK-VTS-103', barcode: 'VIS-BC-101103', program: 'Mahindra', availableQuantity: 50, minStockThreshold: 20, rack: 'RACK B', bin: 'BIN-01', remarks: '10.25in HD Display Driver IC', days: 7 },
     { partNumber: 'VP-IC-8200-RN', mpn: '24810-7294R', trackingId: 'TRK-RN-9021', barcode: 'VIS-BC-109021', program: 'Renault Nissan', availableQuantity: 64, minStockThreshold: 20, rack: 'RACK B', bin: 'BIN-02', remarks: 'Digital Cluster Assembly', days: 6 },
-    { partNumber: 'VP-ECU-920-SK', mpn: '5E3920790A', trackingId: 'TRK-SK-1102', barcode: 'VIS-BC-101102', program: 'Skoda', availableQuantity: 18, minStockThreshold: 25, rack: 'RACK C', bin: 'BIN-01', remarks: 'Low-stock demo part (18 <= 25)', days: 5 },
+    { partNumber: 'VP-ECU-920-SK', mpn: '5E3920790A', trackingId: 'TRK-SK-1102', barcode: 'VIS-BC-102202', program: 'Skoda', availableQuantity: 18, minStockThreshold: 25, rack: 'RACK C', bin: 'BIN-01', remarks: 'Low-stock threshold alert part (18 <= 25)', days: 5 },
     { partNumber: 'VP-TFT-700-TV', mpn: 'N9220010', trackingId: 'TRK-TV-7080', barcode: 'VIS-BC-107080', program: 'TVS', availableQuantity: 90, minStockThreshold: 20, rack: 'RACK C', bin: 'BIN-02', remarks: '7-inch TFT Cluster PCBA', days: 4 },
     { partNumber: 'VP-ADI-3910-HN', mpn: '39100-TG1-T01', trackingId: 'TRK-HN-3309', barcode: 'VIS-BC-103309', program: 'Honda', availableQuantity: 45, minStockThreshold: 15, rack: 'RACK D', bin: 'BIN-01', remarks: 'Audio Display Interface Board', days: 3 },
-    { partNumber: 'VP-HUD-500-TT', mpn: '542454508822', trackingId: 'TRK-TT-8833', barcode: 'VIS-BC-108833', program: 'Tata', availableQuantity: 0, minStockThreshold: 10, rack: 'RACK D', bin: 'BIN-02', remarks: 'Zero-stock demo unit for OOS validation', days: 11 },
+    { partNumber: 'VP-HUD-500-TT', mpn: '542454508822', trackingId: 'TRK-TT-8833', barcode: 'VIS-BC-108833', program: 'Tata', availableQuantity: 0, minStockThreshold: 10, rack: 'RACK D', bin: 'BIN-02', remarks: 'Out-of-stock validation unit', days: 11 },
   ];
 
   const inventoryRecords = rawParts.map((p) => ({
@@ -234,7 +234,7 @@ const createInitialDemoData = () => {
   inventoryRecords.forEach((rec, idx) => {
     transactions.push({
       _id: newObjectId(),
-      transactionId: `TXN-INW-DEMO0${idx + 1}`,
+      transactionId: `TXN-INW-VTS0${idx + 1}`,
       type: TRANSACTION_TYPES.INWARD,
       inventoryRecord: rec._id,
       partNumber: rec.partNumber,
@@ -248,8 +248,8 @@ const createInitialDemoData = () => {
       quantity: Math.max(rec.availableQuantity, 20),
       transactionDate: rec.lastInwardDate,
       recipient: 'FLA Central Inventory',
-      referenceNumber: `PO-DEMO-${100 + idx}`,
-      remarks: 'Initial FLA Demo Stock Registration',
+      referenceNumber: `PO-VTS-${100 + idx}`,
+      remarks: 'Initial FLA Stock Registration',
       processedBy: userByRole.FLA._id,
       processedByName: userByRole.FLA.name,
       sourceTeam: 'EXTERNAL',
@@ -272,8 +272,8 @@ const createInitialDemoData = () => {
       rack: 'Location Pending',
       pin: 'Location Pending',
       locationStatus: 'LOCATION_PENDING',
-      reqId: 'REQ-DEMO-1001',
-      trfId: 'TRF-DEMO-9001',
+      reqId: 'REQ-VTS-1001',
+      trfId: 'TRF-VTS-9001',
       purpose: 'Proto bench cluster validation',
       when: hoursAgo(5),
     },
@@ -286,8 +286,8 @@ const createInitialDemoData = () => {
       rack: 'VIPRA-RACK-1',
       pin: 'VR1-P01',
       locationStatus: 'ASSIGNED',
-      reqId: 'REQ-DEMO-1002',
-      trfId: 'TRF-DEMO-9002',
+      reqId: 'REQ-VTS-1002',
+      trfId: 'TRF-VTS-9002',
       purpose: 'VIPRA environmental chamber test',
       when: hoursAgo(3),
     },
@@ -300,8 +300,8 @@ const createInitialDemoData = () => {
       rack: 'WARRANTY-BAY-1',
       pin: 'WB1-P01',
       locationStatus: 'ASSIGNED',
-      reqId: 'REQ-DEMO-1003',
-      trfId: 'TRF-DEMO-9003',
+      reqId: 'REQ-VTS-1003',
+      trfId: 'TRF-VTS-9003',
       purpose: 'Warranty field failure analysis',
       when: hoursAgo(1),
     },
@@ -313,8 +313,8 @@ const createInitialDemoData = () => {
     const reqObjId = newObjectId();
     const itemObjId = newObjectId();
     const balObjId = newObjectId();
-    const outTxnId = `TXN-OUT-DEMO9${idx + 1}`;
-    const tinTxnId = `TXN-TIN-DEMO9${idx + 1}`;
+    const outTxnId = `TXN-OUT-VTS9${idx + 1}`;
+    const tinTxnId = `TXN-TIN-VTS9${idx + 1}`;
     const reqUser = userByRole[st.teamRole];
 
     const assignedStr =
@@ -340,7 +340,7 @@ const createInitialDemoData = () => {
         st.locationStatus === 'ASSIGNED'
           ? [
               { action: 'RECEIVED_PENDING', fromRack: '', fromPin: '', toRack: 'Location Pending', toPin: 'Location Pending', remarks: `Received ${st.qty} units from FLA (${st.trfId})`, changedBy: userByRole.FLA._id, changedByName: userByRole.FLA.name, changedAt: st.when },
-              { action: 'ASSIGNED', fromRack: 'Location Pending', fromPin: 'Location Pending', toRack: st.rack, toPin: st.pin, remarks: 'Demo initial team placement', changedBy: reqUser._id, changedByName: reqUser.name, changedAt: st.when },
+              { action: 'ASSIGNED', fromRack: 'Location Pending', fromPin: 'Location Pending', toRack: st.rack, toPin: st.pin, remarks: 'Initial team storage placement', changedBy: reqUser._id, changedByName: reqUser.name, changedAt: st.when },
             ]
           : [
               { action: 'RECEIVED_PENDING', fromRack: '', fromPin: '', toRack: 'Location Pending', toPin: 'Location Pending', remarks: `Received ${st.qty} units from FLA (${st.trfId}); awaiting team Rack & Pin assignment.`, changedBy: userByRole.FLA._id, changedByName: userByRole.FLA.name, changedAt: st.when },
@@ -424,7 +424,7 @@ const createInitialDemoData = () => {
       purpose: st.purpose,
       status: REQUEST_STATUSES.ISSUED,
       rejectionReason: '',
-      flaRemarks: 'Issued in DEMO mode',
+      flaRemarks: 'Issued from FLA Central Inventory',
       requestedBy: reqUser._id,
       requestedByName: reqUser.name,
       reviewedBy: userByRole.FLA._id,
@@ -480,7 +480,7 @@ const createInitialDemoData = () => {
   // Add 1 PENDING Bulk Request from WIP PROTO (ready for FLA to Review & Issue during demo!)
   requests.unshift({
     _id: newObjectId(),
-    requestId: 'REQ-DEMO-2001',
+    requestId: 'REQ-VTS-2001',
     isBulk: true,
     requestSource: 'CART',
     uploadedFilename: '',
@@ -499,7 +499,7 @@ const createInitialDemoData = () => {
     acceptedQuantity: 0,
     issuedQuantity: 0,
     requiredDate: daysAhead(4),
-    purpose: 'Pending bulk cluster & TFT build request for demo review',
+    purpose: 'Pending bulk cluster & TFT build request for FLA review',
     status: REQUEST_STATUSES.PENDING,
     rejectionReason: '',
     flaRemarks: '',

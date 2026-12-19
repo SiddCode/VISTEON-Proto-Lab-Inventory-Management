@@ -36,14 +36,14 @@ const protectDemo = (req, res, next) => {
     if (!user) {
       return res.status(401).json({
         success: false,
-        message: 'The user belonging to this token no longer exists in DEMO session.',
+        message: 'The user belonging to this token no longer exists.',
       });
     }
 
     if (!user.active) {
       return res.status(403).json({
         success: false,
-        message: 'This demo user account has been deactivated.',
+        message: 'This user account has been deactivated.',
       });
     }
 
@@ -58,7 +58,7 @@ const protectDemo = (req, res, next) => {
     if (decoded.role !== user.role || (decoded.team && decoded.team !== authoritativeTeam)) {
       return res.status(401).json({
         success: false,
-        message: 'Token role or team claims do not match the authenticated demo account.',
+        message: 'Token role or team claims do not match the authenticated account.',
       });
     }
 
@@ -69,7 +69,7 @@ const protectDemo = (req, res, next) => {
   } catch {
     return res.status(401).json({
       success: false,
-      message: 'Demo session token is invalid or has expired.',
+      message: 'Session token is invalid or has expired.',
     });
   }
 };

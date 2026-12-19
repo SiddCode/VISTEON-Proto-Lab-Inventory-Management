@@ -8,27 +8,27 @@ import { Lock, Mail, ArrowRight, ShieldCheck, CheckCircle, AlertTriangle, Server
 const AUTHORIZED_PORTALS = [
   {
     label: 'ADMIN',
-    email: 'demo.admin@visteon-demo.local',
+    email: 'admin@visteon.com',
     pillClass: 'bg-gray-100 border-gray-200 hover:bg-gray-200/80 hover:border-gray-300',
   },
   {
     label: 'FLA',
-    email: 'demo.fla@visteon-demo.local',
+    email: 'fla@visteon.com',
     pillClass: 'bg-[#FFF3E8] text-[#C96311] border-[#F58220]/30 hover:bg-orange-100/80 hover:border-[#F58220]/60',
   },
   {
     label: 'WIP PROTO',
-    email: 'demo.proto@visteon-demo.local',
+    email: 'wip.proto@visteon.com',
     pillClass: 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100/80 hover:border-blue-300',
   },
   {
     label: 'WIP VIPRA',
-    email: 'demo.vipra@visteon-demo.local',
+    email: 'wip.vipra@visteon.com',
     pillClass: 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100/80 hover:border-purple-300',
   },
   {
     label: 'WIP WARRANTY',
-    email: 'demo.warranty@visteon-demo.local',
+    email: 'wip.warranty@visteon.com',
     pillClass: 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100/80 hover:border-teal-300',
   },
 ];

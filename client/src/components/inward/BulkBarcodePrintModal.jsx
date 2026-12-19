@@ -56,6 +56,11 @@ export default function BulkBarcodePrintModal({ isOpen, onClose, selectedParts =
               font-weight: 900;
               color: #F58220;
             }
+            .brand-sub {
+              font-size: 7.5px;
+              font-weight: 700;
+              color: #6B7280;
+            }
             .prog-badge {
               font-size: 9px;
               font-weight: 700;
@@ -127,7 +132,10 @@ export default function BulkBarcodePrintModal({ isOpen, onClose, selectedParts =
               <div className="header flex justify-between items-center border-b pb-1 mb-1">
                 <div className="flex items-center gap-1.5">
                   <VisteonLogo showText={false} className="h-4" />
-                  <span className="brand-name font-black text-[#F58220]">VISTEON</span>
+                  <div>
+                    <div className="brand-name font-black text-[#F58220] leading-none">VISTEON</div>
+                    <div className="brand-sub text-[7.5px] font-bold text-gray-500">VTSC- A3 Block</div>
+                  </div>
                 </div>
                 <span className="prog-badge font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-[10px]">
                   {part.program}
@@ -145,18 +153,15 @@ export default function BulkBarcodePrintModal({ isOpen, onClose, selectedParts =
                   <span className="text-gray-400 block text-[8px]">TRACKING ID:</span>
                   <strong>{part.trackingId || '—'}</strong>
                 </div>
-                <div>
-                  <span className="text-gray-400 block text-[8px]">LOCATION:</span>
-                  <strong>{part.rack || 'RACK-01'} / {part.bin || 'BIN-01'}</strong>
-                </div>
-                <div>
-                  <span className="text-gray-400 block text-[8px]">THRESHOLD:</span>
-                  <strong>{part.minStockThreshold || 10} units</strong>
-                </div>
               </div>
 
               <div className="barcode-box flex justify-center py-1">
                 <BarcodeRenderer value={part.barcode || part.trackingId} width={1.4} height={38} />
+              </div>
+
+              <div className="flex justify-between text-[7.5px] text-gray-400 mt-1 font-mono pt-1 border-t border-gray-100">
+                <span>Code 128 Alphanumeric</span>
+                <span>{new Date().toISOString().split('T')[0]}</span>
               </div>
             </div>
           ))}

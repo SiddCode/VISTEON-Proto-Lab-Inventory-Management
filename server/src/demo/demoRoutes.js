@@ -45,8 +45,8 @@ const mountDemoRoutes = (app, authLimiter) => {
       success: true,
       mode: 'DEMO',
       message: forceReset
-        ? 'Ephemeral DEMO store reset to starter data.'
-        : 'Ephemeral DEMO store verified.',
+        ? 'System data reset to baseline records.'
+        : 'System data store verified.',
     });
   });
 
