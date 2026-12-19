@@ -34,6 +34,11 @@ const inventoryRecordSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    supplierLocation: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     trackingId: {
       type: String,
       required: false,

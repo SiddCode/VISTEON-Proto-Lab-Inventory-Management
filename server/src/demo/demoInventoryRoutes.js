@@ -745,6 +745,25 @@ const createDemoInventoryRouters = () => {
     });
   });
 
+  // GET /api/inventory/check-part
+  inventoryRouter.get('/check-part', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const rawPart = req.query?.partNumber ? String(req.query.partNumber).trim().toUpperCase() : '';
+    if (!rawPart) {
+      return res.json({ success: true, exists: false, item: null, matches: [] });
+    }
+    const matches = store.inventoryRecords
+      .filter((r) => r.active && String(r.partNumber || '').trim().toUpperCase() === rawPart)
+      .sort((a, b) => new Date(b.lastInwardDate || b.createdAt || 0) - new Date(a.lastInwardDate || a.createdAt || 0));
+
+    res.json({
+      success: true,
+      exists: matches.length > 0,
+      item: matches[0] || null,
+      matches,
+    });
+  });
+
   // GET /api/inventory/:id
   inventoryRouter.get('/:id', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
@@ -752,10 +771,17 @@ const createDemoInventoryRouters = () => {
     if (!item) {
       return res.status(404).json({ success: false, message: 'Inventory record not found' });
     }
-    const transactions = store.transactions
+    const allItemTxns = store.transactions
       .filter((t) => String(t.inventoryRecord) === String(item._id))
-      .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
       .map((t) => ({ ...t, processedBy: populateUserStub(store, t.processedBy) }));
+
+    const transactions = [...allItemTxns]
+      .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
+      .slice(0, 50);
+
+    const inwardHistory = allItemTxns
+      .filter((t) => t.type === TRANSACTION_TYPES.INWARD)
+      .sort((a, b) => new Date(a.transactionDate) - new Date(b.transactionDate));
 
     res.json({
       success: true,
@@ -765,6 +791,7 @@ const createDemoInventoryRouters = () => {
         updatedBy: populateUserStub(store, item.updatedBy),
       },
       transactions,
+      inwardHistory,
     });
   });
 
@@ -776,6 +803,7 @@ const createDemoInventoryRouters = () => {
       mpn,
       supplierName = '',
       supplierDetails = '',
+      supplierLocation = '',
       trackingId = '',
       program,
       customProgram,
@@ -879,12 +907,16 @@ const createDemoInventoryRouters = () => {
     const binUpper = String(bin).trim().toUpperCase();
     const barcode = generateDemoBarcode(store);
 
+    const resolvedSupLoc = String(supplierLocation || supplierDetails || '').trim();
+    const resolvedSupDet = String(supplierDetails || supplierLocation || '').trim();
+
     const newRecord = {
       _id: newObjectId(),
       partNumber: partUpper,
       mpn: mpnUpper,
       supplierName: String(supplierName || '').trim(),
-      supplierDetails: String(supplierDetails || '').trim(),
+      supplierDetails: resolvedSupDet,
+      supplierLocation: resolvedSupLoc,
       trackingId: trackingUpper,
       barcode,
       program: resolvedProgram.program,
@@ -957,6 +989,7 @@ const createDemoInventoryRouters = () => {
         recipient: 'FLA Central Inventory',
         supplierName: newRecord.supplierName || '',
         supplierDetails: newRecord.supplierDetails || '',
+        supplierLocation: newRecord.supplierLocation || '',
         poNumber: newRecord.poNumber || '',
         referenceNumber: newRecord.poNumber || 'NEW-PART',
         remarks: newRecord.remarks || 'Initial part registration',
@@ -1006,6 +1039,7 @@ const createDemoInventoryRouters = () => {
       mpn,
       supplierName,
       supplierDetails,
+      supplierLocation,
       trackingId,
       trackingMode,
       program,
@@ -1035,8 +1069,13 @@ const createDemoInventoryRouters = () => {
     if (supplierName !== undefined) {
       record.supplierName = supplierName ? String(supplierName).trim() : '';
     }
+    if (supplierLocation !== undefined) {
+      record.supplierLocation = supplierLocation ? String(supplierLocation).trim() : '';
+      if (supplierDetails === undefined) record.supplierDetails = record.supplierLocation;
+    }
     if (supplierDetails !== undefined) {
       record.supplierDetails = supplierDetails ? String(supplierDetails).trim() : '';
+      if (supplierLocation === undefined) record.supplierLocation = record.supplierDetails;
     }
     if (trackingId !== undefined) {
       const cleanTrkVal = trackingId ? String(trackingId).trim().toUpperCase() : '';
@@ -1131,6 +1170,17 @@ const createDemoInventoryRouters = () => {
       return res.status(404).json({ success: false, message: 'Inventory record not found' });
     }
     const record = store.inventoryRecords[idx];
+    const suppliedConfirm =
+      req.body?.confirmPartNumber !== undefined
+        ? req.body.confirmPartNumber
+        : req.query?.confirmPartNumber;
+    if (suppliedConfirm !== undefined && String(suppliedConfirm) !== String(record.partNumber)) {
+      return res.status(400).json({
+        success: false,
+        code: 'PART_NUMBER_CONFIRMATION_MISMATCH',
+        message: 'Part Number confirmation does not match (exact, case-sensitive match required).',
+      });
+    }
     const teamBalances = store.teamInventories.filter((b) => String(b.inventoryRecord) === String(record._id));
     const teamStock = teamBalances.reduce((sum, b) => sum + Math.max(0, Number(b.availableQuantity) || 0), 0);
     const totalStock = Math.max(Number(record.availableQuantity) || 0, teamStock);
@@ -1197,6 +1247,7 @@ const createDemoInventoryRouters = () => {
       bin,
       supplierName,
       supplierDetails,
+      supplierLocation,
       trackingId,
       poNumber,
       destination,
@@ -1266,8 +1317,13 @@ const createDemoInventoryRouters = () => {
     if (supplierName !== undefined && String(supplierName).trim()) {
       record.supplierName = String(supplierName).trim();
     }
+    if (supplierLocation !== undefined && String(supplierLocation).trim()) {
+      record.supplierLocation = String(supplierLocation).trim();
+      if (supplierDetails === undefined) record.supplierDetails = record.supplierLocation;
+    }
     if (supplierDetails !== undefined && String(supplierDetails).trim()) {
       record.supplierDetails = String(supplierDetails).trim();
+      if (supplierLocation === undefined) record.supplierLocation = record.supplierDetails;
     }
     if (poNumber !== undefined && String(poNumber).trim()) {
       record.poNumber = String(poNumber).trim().toUpperCase();
@@ -1326,7 +1382,18 @@ const createDemoInventoryRouters = () => {
       transactionDate: effectiveDate,
       recipient: 'FLA Central Inventory',
       supplierName: (supplierName !== undefined ? String(supplierName).trim() : '') || record.supplierName || '',
-      supplierDetails: (supplierDetails !== undefined ? String(supplierDetails).trim() : '') || record.supplierDetails || '',
+      supplierDetails:
+        (supplierDetails !== undefined ? String(supplierDetails).trim() : '') ||
+        (supplierLocation !== undefined ? String(supplierLocation).trim() : '') ||
+        record.supplierDetails ||
+        record.supplierLocation ||
+        '',
+      supplierLocation:
+        (supplierLocation !== undefined ? String(supplierLocation).trim() : '') ||
+        (supplierDetails !== undefined ? String(supplierDetails).trim() : '') ||
+        record.supplierLocation ||
+        record.supplierDetails ||
+        '',
       poNumber: record.poNumber || '',
       referenceNumber: referenceNumber ? String(referenceNumber).trim() : record.poNumber || 'INWARD-RECEIPT',
       remarks: remarks ? String(remarks).trim() : 'Additional Inward Receipt',

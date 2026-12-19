@@ -11,6 +11,13 @@ export const inventoryService = {
     return response.data;
   },
 
+  async checkPartNumber(partNumber) {
+    const response = await api.get('/inventory/check-part', {
+      params: { partNumber: String(partNumber || '').trim().toUpperCase() },
+    });
+    return response.data;
+  },
+
   async getInventoryById(id) {
     const response = await api.get(`/inventory/${id}`);
     return response.data;
@@ -26,8 +33,11 @@ export const inventoryService = {
     return response.data;
   },
 
-  async deletePart(id) {
-    const response = await api.delete(`/inventory/${id}`);
+  async deletePart(id, payload = undefined) {
+    const config = payload && payload.confirmPartNumber !== undefined
+      ? { data: { confirmPartNumber: payload.confirmPartNumber } }
+      : undefined;
+    const response = await api.delete(`/inventory/${id}`, config);
     return response.data;
   },
 

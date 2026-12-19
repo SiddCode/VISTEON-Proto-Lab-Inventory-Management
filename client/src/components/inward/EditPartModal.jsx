@@ -23,7 +23,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
     partNumber: '',
     mpn: '',
     supplierName: '',
-    supplierDetails: '',
+    supplierLocation: '',
     poNumber: '',
     trackingId: '',
     destination: '',
@@ -103,7 +103,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
       partNumber: part.partNumber || '',
       mpn: part.mpn || '',
       supplierName: part.supplierName || '',
-      supplierDetails: part.supplierDetails || '',
+      supplierLocation: part.supplierLocation || part.supplierDetails || '',
       poNumber: part.poNumber || '',
       trackingId: part.trackingId || '',
       destination: destDisplay,
@@ -227,7 +227,8 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
         partNumber: formData.partNumber.trim().toUpperCase(),
         mpn: formData.mpn.trim().toUpperCase(),
         supplierName: formData.supplierName.trim(),
-        supplierDetails: formData.supplierDetails.trim(),
+        supplierLocation: formData.supplierLocation.trim(),
+        supplierDetails: formData.supplierLocation.trim(),
         poNumber: formData.poNumber.trim().toUpperCase(),
         trackingId: formData.trackingId.trim().toUpperCase(),
         program: formData.program || DEFAULT_PROGRAM,
@@ -306,7 +307,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
           </div>
         </div>
 
-        {/* Supplier Name & Supplier Details */}
+        {/* Supplier Name & Supplier Location */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
@@ -324,13 +325,13 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
 
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Supplier Details <span className="text-gray-400 font-normal">(Optional)</span>
+              Supplier Location <span className="text-gray-400 font-normal">(Optional)</span>
             </label>
             <input
               type="text"
-              name="supplierDetails"
-              placeholder="e.g. Pune Plant / Contact / Invoice Ref"
-              value={formData.supplierDetails}
+              name="supplierLocation"
+              placeholder="e.g. Pune Plant / Bengaluru Hub"
+              value={formData.supplierLocation}
               onChange={handleChange}
               className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
             />

@@ -17,11 +17,9 @@ import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   PlusCircle,
@@ -419,25 +417,21 @@ export default function InwardPage() {
         )}
       </div>
 
-      {/* Inward Inventory Table with Frozen Part Number + Actions */}
+      {/* Inward Inventory Table — ONLY Actions column frozen on right */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
         <div className={TABLE_SCROLL_CONTAINER}>
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                {/* Col 1 Frozen: Part Number */}
+                {/* Col 1: Normal scrollable Part Number */}
                 <th
                   onClick={() => handleSort('partNumber')}
-                  className={`${TH_FROZEN_PART} py-3 px-3 cursor-pointer hover:bg-gray-100 transition-colors`}
+                  className={`${TH_STICKY_TOP} py-3 px-3 cursor-pointer hover:bg-gray-100 transition-colors`}
                 >
                   <div className="flex items-center gap-1">
                     Part Number
                     <ArrowUpDown className="w-3 h-3 text-gray-400 shrink-0" />
                   </div>
-                </th>
-                {/* Col 2 Frozen: Actions */}
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>
-                  Actions
                 </th>
                 {/* Select All Checkbox */}
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-center w-8`}>
@@ -471,6 +465,10 @@ export default function InwardPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Min Threshold</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Bin</th>
+                {/* Rightmost Frozen Column: Actions */}
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center`}>
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -505,14 +503,8 @@ export default function InwardPage() {
                         isSelected ? 'bg-[#FFF3E8]/30' : ''
                       }`}
                     >
-                      {/* Col 1 Frozen: Part Number & Optional PO Number */}
-                      <td
-                        className={`${TD_FROZEN_PART} py-3 px-3 font-bold text-[#20252B] ${
-                          isSelected
-                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
-                            : 'bg-white group-hover:bg-gray-50'
-                        }`}
-                      >
+                      {/* Col 1: Scrollable Part Number & Optional PO Number */}
+                      <td className="py-3 px-3 font-bold text-[#20252B] max-w-[180px]">
                         <button
                           onClick={() => {
                             setDetailsPartId(part._id);
@@ -528,79 +520,6 @@ export default function InwardPage() {
                             PO: {part.poNumber}
                           </span>
                         )}
-                      </td>
-
-                      {/* Col 2 Frozen: Actions (1. View Content, 2. Edit, 3. Delete, 4. Print) */}
-                      <td
-                        className={`${TD_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center ${
-                          isSelected
-                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
-                            : 'bg-white group-hover:bg-gray-50'
-                        }`}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          {/* 1. View Content */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDetailsPartId(part._id);
-                              setDetailsModalOpen(true);
-                            }}
-                            className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
-                            title="View Content"
-                            aria-label="View Content"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* 2. Edit */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditPart(part);
-                              setEditModalOpen(true);
-                            }}
-                            className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded"
-                            title="Edit"
-                            aria-label="Edit"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* 3. Delete */}
-                          <button
-                            type="button"
-                            disabled={!isAdmin}
-                            onClick={() => {
-                              if (!isAdmin) return;
-                              setDeletePartTarget(part);
-                              setDeleteModalOpen(true);
-                            }}
-                            className={`p-1.5 rounded ${
-                              isAdmin
-                                ? 'text-gray-500 hover:text-rose-700 hover:bg-rose-50'
-                                : 'text-gray-300 cursor-not-allowed'
-                            }`}
-                            title={isAdmin ? 'Delete' : 'Delete (ADMIN only)'}
-                            aria-label="Delete"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* 4. Print */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBarcodePart(part);
-                              setBarcodeModalOpen(true);
-                            }}
-                            className="p-1.5 text-[#F58220] hover:text-[#DF7215] hover:bg-orange-50 rounded"
-                            title="Print"
-                            aria-label="Print"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
                       </td>
 
                       {/* Checkbox */}
@@ -696,6 +615,79 @@ export default function InwardPage() {
                         <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-mono text-[11px]">
                           {part.bin || 'BIN-01'}
                         </span>
+                      </td>
+
+                      {/* Rightmost Frozen Column: Actions (1. View Content, 2. Edit, 3. Delete, 4. Print) */}
+                      <td
+                        className={`${TD_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center ${
+                          isSelected
+                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
+                        <div className="inline-flex items-center gap-1">
+                          {/* 1. View Content */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailsPartId(part._id);
+                              setDetailsModalOpen(true);
+                            }}
+                            className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
+                            title="View Content"
+                            aria-label="View Content"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 2. Edit */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditPart(part);
+                              setEditModalOpen(true);
+                            }}
+                            className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded"
+                            title="Edit"
+                            aria-label="Edit"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 3. Delete */}
+                          <button
+                            type="button"
+                            disabled={!isAdmin}
+                            onClick={() => {
+                              if (!isAdmin) return;
+                              setDeletePartTarget(part);
+                              setDeleteModalOpen(true);
+                            }}
+                            className={`p-1.5 rounded ${
+                              isAdmin
+                                ? 'text-gray-500 hover:text-rose-700 hover:bg-rose-50'
+                                : 'text-gray-300 cursor-not-allowed'
+                            }`}
+                            title={isAdmin ? 'Delete' : 'Delete (ADMIN only)'}
+                            aria-label="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 4. Print */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBarcodePart(part);
+                              setBarcodeModalOpen(true);
+                            }}
+                            className="p-1.5 text-[#F58220] hover:text-[#DF7215] hover:bg-orange-50 rounded"
+                            title="Print"
+                            aria-label="Print"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

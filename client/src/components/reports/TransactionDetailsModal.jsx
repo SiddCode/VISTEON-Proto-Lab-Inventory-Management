@@ -118,17 +118,17 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
             </div>
           )}
 
-          {transaction.supplierDetails && (
-            <div className="flex justify-between py-1 border-b border-gray-100">
-              <span className="text-gray-500">Supplier Details:</span>
-              <span className="font-medium text-gray-800">{transaction.supplierDetails}</span>
-            </div>
-          )}
-
           {transaction.supplierLocation && (
             <div className="flex justify-between py-1 border-b border-gray-100">
               <span className="text-gray-500">Supplier Location:</span>
               <span className="font-medium text-gray-800">{transaction.supplierLocation}</span>
+            </div>
+          )}
+
+          {transaction.supplierDetails && transaction.supplierDetails !== transaction.supplierLocation && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Supplier Details:</span>
+              <span className="font-medium text-gray-800">{transaction.supplierDetails}</span>
             </div>
           )}
 

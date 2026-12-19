@@ -254,16 +254,50 @@ const getInventoryById = async (req, res, next) => {
       });
     }
 
-    // Fetch related stock transactions
-    const transactions = await StockTransaction.find({ inventoryRecord: item._id })
-      .sort({ transactionDate: -1 })
-      .limit(20)
-      .populate('processedBy', 'name email');
+    // Fetch related stock transactions (recent movements + full chronological inward history)
+    const [transactions, inwardHistory] = await Promise.all([
+      StockTransaction.find({ inventoryRecord: item._id })
+        .sort({ transactionDate: -1, createdAt: -1, _id: -1 })
+        .limit(50)
+        .populate('processedBy', 'name email'),
+      StockTransaction.find({ inventoryRecord: item._id, type: TRANSACTION_TYPES.INWARD })
+        .sort({ transactionDate: 1, createdAt: 1, _id: 1 })
+        .populate('processedBy', 'name email'),
+    ]);
 
     res.json({
       success: true,
       item,
       transactions,
+      inwardHistory,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Live check whether an active component with normalized Part Number exists in FLA inventory
+// @route   GET /api/inventory/check-part
+// @access  Private (ADMIN, FLA)
+const checkExistingPartNumber = async (req, res, next) => {
+  try {
+    const rawPart = req.query?.partNumber ? String(req.query.partNumber).trim().toUpperCase() : '';
+    if (!rawPart) {
+      return res.json({ success: true, exists: false, item: null, matches: [] });
+    }
+
+    const matches = await InventoryRecord.find({
+      active: true,
+      partNumber: rawPart,
+    })
+      .sort({ lastInwardDate: -1, _id: -1 })
+      .lean();
+
+    res.json({
+      success: true,
+      exists: matches.length > 0,
+      item: matches[0] || null,
+      matches,
     });
   } catch (err) {
     next(err);
@@ -280,6 +314,7 @@ const createPart = async (req, res, next) => {
       mpn,
       supplierName,
       supplierDetails,
+      supplierLocation,
       trackingId,
       program,
       customProgram,
@@ -372,7 +407,12 @@ const createPart = async (req, res, next) => {
     const cleanPartNumber = partNumber.trim().toUpperCase();
     const cleanMpn = mpn.trim().toUpperCase();
     const cleanSupplierName = supplierName ? String(supplierName).trim() : '';
-    const cleanSupplierDetails = supplierDetails ? String(supplierDetails).trim() : '';
+    const cleanSupplierLocation = supplierLocation
+      ? String(supplierLocation).trim()
+      : supplierDetails
+      ? String(supplierDetails).trim()
+      : '';
+    const cleanSupplierDetails = supplierDetails ? String(supplierDetails).trim() : cleanSupplierLocation;
     const cleanTrackingId = trackingId ? String(trackingId).trim().toUpperCase() : '';
     const cleanPoNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
     const cleanTrackingMode = trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY';
@@ -453,6 +493,7 @@ const createPart = async (req, res, next) => {
       mpn: cleanMpn,
       supplierName: cleanSupplierName,
       supplierDetails: cleanSupplierDetails,
+      supplierLocation: cleanSupplierLocation,
       trackingId: cleanTrackingId,
       barcode: cleanBarcode,
       program: resolvedProgram.program,
@@ -521,6 +562,7 @@ const createPart = async (req, res, next) => {
         poNumber: cleanPoNumber,
         supplierName: cleanSupplierName,
         supplierDetails: cleanSupplierDetails,
+        supplierLocation: cleanSupplierLocation,
         referenceNumber: cleanPoNumber || '',
         remarks: remarks ? `Initial Registration: ${remarks.trim()}` : 'Initial Part Registration',
         processedBy: req.user?._id,
@@ -570,17 +612,21 @@ const updatePart = async (req, res, next) => {
       mpn,
       supplierName,
       supplierDetails,
+      supplierLocation,
       trackingId,
-      trackingMode,
-      rack,
-      bin,
-      storageBox,
-      minStockThreshold,
-      remarks,
       program,
       customProgram,
       destination,
+      destinationTeam: rawDestinationTeam,
       poNumber,
+      quantity,
+      availableQuantity,
+      minStockThreshold,
+      rack,
+      bin,
+      storageBox,
+      remarks,
+      trackingMode,
     } = req.body;
 
     if (partNumber !== undefined) {
@@ -602,8 +648,17 @@ const updatePart = async (req, res, next) => {
     if (supplierName !== undefined) {
       item.supplierName = supplierName ? String(supplierName).trim() : '';
     }
+    if (supplierLocation !== undefined) {
+      item.supplierLocation = supplierLocation ? String(supplierLocation).trim() : '';
+      if (supplierDetails === undefined) {
+        item.supplierDetails = item.supplierLocation;
+      }
+    }
     if (supplierDetails !== undefined) {
       item.supplierDetails = supplierDetails ? String(supplierDetails).trim() : '';
+      if (supplierLocation === undefined) {
+        item.supplierLocation = item.supplierDetails;
+      }
     }
 
     if (trackingId !== undefined) {
@@ -737,6 +792,18 @@ const deletePart = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Inventory record not found' });
     }
 
+    const suppliedConfirm =
+      req.body?.confirmPartNumber !== undefined
+        ? req.body.confirmPartNumber
+        : req.query?.confirmPartNumber;
+    if (suppliedConfirm !== undefined && String(suppliedConfirm) !== String(item.partNumber)) {
+      return res.status(400).json({
+        success: false,
+        code: 'PART_NUMBER_CONFIRMATION_MISMATCH',
+        message: 'Part Number confirmation does not match (exact, case-sensitive match required).',
+      });
+    }
+
     const [teamBalances, txnCount, reqCount] = await Promise.all([
       TeamInventory.find({ inventoryRecord: item._id }, 'availableQuantity owningTeam').lean(),
       StockTransaction.countDocuments({ inventoryRecord: item._id }),
@@ -804,6 +871,7 @@ const deactivatePart = async (req, res, next) => {
 module.exports = {
   getInventory,
   getPrograms,
+  checkExistingPartNumber,
   getInventoryById,
   createPart,
   updatePart,

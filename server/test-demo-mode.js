@@ -1798,6 +1798,17 @@ const runSuite = async () => {
       `Additional inward transaction missing history snapshots: ${JSON.stringify(addQtyRes.data.transaction)}`
     );
 
+    // Live case-insensitive Part Number duplicate check (/api/inventory/check-part)
+    const liveMissRes = await apiCall('GET', '/api/inventory/check-part?partNumber=NO-SUCH-PART-XYZ', null, tokens.FLA);
+    assert(liveMissRes.status === 200 && liveMissRes.data.exists === false, 'check-part must return exists=false for unknown part');
+    const liveHitRes = await apiCall('GET', '/api/inventory/check-part?partNumber=part-agg-50', null, tokens.FLA);
+    assert(
+      liveHitRes.status === 200 &&
+        liveHitRes.data.exists === true &&
+        liveHitRes.data.item?.partNumber === 'PART-AGG-50',
+      `check-part must detect normalized PART-AGG-50 case-insensitively, got ${JSON.stringify(liveHitRes.data)}`
+    );
+
     // Re-submit with same idempotencyKey -> must NOT double add (stays 80)
     const addQtyDupRes = await apiCall(
       'POST',
@@ -1817,19 +1828,41 @@ const runSuite = async () => {
       'Duplicate confirm with same idempotencyKey must not double-add stock'
     );
 
-    // Verify View Content details show 2 separate inward history records & original createdAt preserved
+    // Perform a second independent Additional Inward (+20 -> 100) with distinct supplier & location
+    await new Promise((r) => setTimeout(r, 20));
+    const addQty2Res = await apiCall(
+      'POST',
+      '/api/stock/inward',
+      {
+        inventoryRecordId: aggPartId,
+        quantity: 20,
+        supplierName: 'Marelli Supplier C',
+        supplierLocation: 'Chennai Hub',
+        poNumber: 'PO-ADD-202',
+        rack: 'Rack A',
+        bin: 'BIN-01',
+        remarks: 'Third inward batch',
+        idempotencyKey: 'demo-inw-idemp-agg-20',
+      },
+      tokens.FLA
+    );
+    assert(addQty2Res.status === 201 && addQty2Res.data.item?.availableQuantity === 100, `Second additional inward expected total 100, got ${addQty2Res.data.item?.availableQuantity}`);
+
+    // Verify View Content details show 3 separate chronological inwardHistory entries (50, 30, 20) & original createdAt preserved
     const aggDetailsRes = await apiCall('GET', `/api/inventory/${aggPartId}`, null, tokens.FLA);
     assert(
       aggDetailsRes.status === 200 &&
         String(aggDetailsRes.data.item.createdAt) === String(aggOrigCreatedAt) &&
-        aggDetailsRes.data.transactions.length === 2 &&
-        aggDetailsRes.data.transactions[0].previousQuantity === 50 &&
-        aggDetailsRes.data.transactions[0].quantity === 30 &&
-        aggDetailsRes.data.transactions[0].newQuantity === 80 &&
-        aggDetailsRes.data.transactions[1].previousQuantity === 0 &&
-        aggDetailsRes.data.transactions[1].quantity === 50 &&
-        aggDetailsRes.data.transactions[1].newQuantity === 50,
-      `Expected 2 separate inward history entries (0->50, 50->80), got ${JSON.stringify(aggDetailsRes.data.transactions)}`
+        Array.isArray(aggDetailsRes.data.inwardHistory) &&
+        aggDetailsRes.data.inwardHistory.length === 3 &&
+        aggDetailsRes.data.inwardHistory[0].quantity === 50 &&
+        aggDetailsRes.data.inwardHistory[0].supplierName === 'Bosch Original' &&
+        aggDetailsRes.data.inwardHistory[1].quantity === 30 &&
+        aggDetailsRes.data.inwardHistory[1].supplierName === 'Continental India' &&
+        aggDetailsRes.data.inwardHistory[2].quantity === 20 &&
+        aggDetailsRes.data.inwardHistory[2].supplierName === 'Marelli Supplier C' &&
+        aggDetailsRes.data.inwardHistory[2].supplierLocation === 'Chennai Hub',
+      `Expected 3 chronological inwardHistory entries (50, 30, 20), got ${JSON.stringify(aggDetailsRes.data.inwardHistory)}`
     );
 
     // Verify newest-first sorting places PART-AGG-50 at top of inventory list

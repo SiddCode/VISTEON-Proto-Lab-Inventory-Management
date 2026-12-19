@@ -15,7 +15,7 @@ import {
   buildFlaRackOptions,
   getBinsForFlaRack,
 } from '../../utils/flaInwardConfig';
-import { PlusCircle, Info, Lock, AlertTriangle, ArrowDownToLine } from 'lucide-react';
+import { PlusCircle, Info, Lock, AlertTriangle, ArrowDownToLine, Barcode } from 'lucide-react';
 
 const createIdempotencyKey = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -29,7 +29,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
     partNumber: '',
     mpn: '',
     supplierName: '',
-    supplierDetails: '',
+    supplierLocation: '',
     trackingId: '',
     destination: '',
     poNumber: '',
@@ -52,7 +52,9 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
   const [submitting, setSubmitting] = useState(false);
   const submitLockRef = useRef(false);
 
-  // Duplicate detection & Request Additional Quantity workflow state
+  // Live Part Number duplicate detection & Request Additional Quantity workflow state
+  const [liveMatchedPart, setLiveMatchedPart] = useState(null);
+  const [checkingDuplicate, setCheckingDuplicate] = useState(false);
   const [duplicatePart, setDuplicatePart] = useState(null);
   const [mode, setMode] = useState('CREATE'); // 'CREATE' | 'ADD_QUANTITY'
   const [targetExistingPart, setTargetExistingPart] = useState(null);
@@ -89,6 +91,8 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
       setMode('CREATE');
       setTargetExistingPart(null);
       setDuplicatePart(null);
+      setLiveMatchedPart(null);
+      setCheckingDuplicate(false);
       setIdempotencyKey('');
       submitLockRef.current = false;
       setFormData({
@@ -100,6 +104,39 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
       loadFlaLocations();
     }
   }, [isOpen]);
+
+  // Live case-insensitive duplicate Part Number check against FLA inventory
+  useEffect(() => {
+    if (!isOpen || mode !== 'CREATE') {
+      return undefined;
+    }
+    const cleanPart = formData.partNumber.trim().toUpperCase();
+    if (!cleanPart) {
+      setLiveMatchedPart(null);
+      setCheckingDuplicate(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setCheckingDuplicate(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await inventoryService.checkPartNumber(cleanPart);
+        if (!cancelled && res?.success) {
+          setLiveMatchedPart(res.exists && res.item ? res.item : null);
+        }
+      } catch {
+        if (!cancelled) setLiveMatchedPart(null);
+      } finally {
+        if (!cancelled) setCheckingDuplicate(false);
+      }
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, mode, formData.partNumber]);
 
   const isAddMode = mode === 'ADD_QUANTITY' && Boolean(targetExistingPart);
   const rackOptions = useMemo(
@@ -119,6 +156,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
   const handleClose = () => {
     setErrors({});
     setDuplicatePart(null);
+    setLiveMatchedPart(null);
     setTargetExistingPart(null);
     setMode('CREATE');
     setIdempotencyKey('');
@@ -126,9 +164,9 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
     onClose();
   };
 
-  const handleEnterAdditionalQuantity = () => {
-    if (!duplicatePart) return;
-    const ex = duplicatePart;
+  const startAdditionalInward = (existingRecord) => {
+    const ex = existingRecord;
+    if (!ex) return;
     const matchedRackOpt = buildFlaRackOptions(flaRacks, ex.rack).find(
       (r) => r.value.toUpperCase() === String(ex.rack || '').trim().toUpperCase()
     );
@@ -141,17 +179,18 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
     setTargetExistingPart(ex);
     setMode('ADD_QUANTITY');
     setDuplicatePart(null);
+    setLiveMatchedPart(null);
     setIdempotencyKey(createIdempotencyKey());
     submitLockRef.current = false;
     setErrors({});
     setFormData((prev) => ({
       partNumber: ex.partNumber || prev.partNumber,
       mpn: ex.mpn || prev.mpn,
-      supplierName: prev.supplierName || ex.supplierName || '',
-      supplierDetails: prev.supplierDetails || ex.supplierDetails || '',
+      supplierName: ex.supplierName || prev.supplierName || '',
+      supplierLocation: ex.supplierLocation || ex.supplierDetails || prev.supplierLocation || '',
       trackingId: ex.trackingId || prev.trackingId || '',
       destination: destDisplay,
-      poNumber: prev.poNumber || ex.poNumber || '',
+      poNumber: ex.poNumber || prev.poNumber || '',
       program: ex.program || DEFAULT_PROGRAM,
       customProgram: '',
       trackingMode: ex.trackingMode || 'QUANTITY',
@@ -160,9 +199,13 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
       rack: matchedRackOpt?.value || ex.rack || prev.rack,
       bin: (ex.bin || prev.bin || 'BIN-01').toUpperCase(),
       customBin: '',
-      remarks: prev.remarks || '',
+      remarks: '',
       inwardDate: getTodayISTDateInput(),
     }));
+  };
+
+  const handleEnterAdditionalQuantity = () => {
+    startAdditionalInward(duplicatePart);
   };
 
   const resolveSelectedBin = () =>
@@ -172,7 +215,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
     const errs = {};
     if (!formData.partNumber.trim()) errs.partNumber = 'Part Number is required';
     if (!formData.mpn.trim()) errs.mpn = 'MPN (Material Part Number) is required';
-    if (!formData.destination || !DESTINATION_TEAMS.includes(formData.destination)) {
+    if (!isAddMode && (!formData.destination || !DESTINATION_TEAMS.includes(formData.destination))) {
       errs.destination = 'Destination team is required (WIP PROTO, WIP VIPRA, or WIP WARRANTY)';
     }
 
@@ -275,7 +318,8 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
           inventoryRecordId: targetExistingPart._id,
           quantity: Number(formData.quantity),
           supplierName: formData.supplierName.trim(),
-          supplierDetails: formData.supplierDetails.trim(),
+          supplierLocation: formData.supplierLocation.trim(),
+          supplierDetails: formData.supplierLocation.trim(),
           trackingId: cleanTrackingId,
           destination: formData.destination,
           poNumber: formData.poNumber.trim().toUpperCase(),
@@ -303,7 +347,8 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
         partNumber: formData.partNumber.trim().toUpperCase(),
         mpn: formData.mpn.trim().toUpperCase(),
         supplierName: formData.supplierName.trim(),
-        supplierDetails: formData.supplierDetails.trim(),
+        supplierLocation: formData.supplierLocation.trim(),
+        supplierDetails: formData.supplierLocation.trim(),
         ...(cleanTrackingId ? { trackingId: cleanTrackingId } : { trackingId: '' }),
         destination: formData.destination,
         ...(formData.poNumber.trim() ? { poNumber: formData.poNumber.trim().toUpperCase() } : {}),
@@ -398,6 +443,29 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
                   } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
                 />
                 {errors.partNumber && <p className="text-xs text-red-600 mt-1">{errors.partNumber}</p>}
+                {!isAddMode && checkingDuplicate && (
+                  <p className="text-[11px] text-gray-400 mt-1">Checking existing Part Numbers...</p>
+                )}
+                {!isAddMode && liveMatchedPart && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-300 space-y-2">
+                    <p className="text-xs font-semibold text-amber-950">
+                      This Part Number already exists. Do you want to inward additional quantity?
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                      <span>
+                        Stock: <strong>{liveMatchedPart.availableQuantity ?? 0}</strong> • {liveMatchedPart.rack} / {liveMatchedPart.bin}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => startAdditionalInward(liveMatchedPart)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-2xs transition-colors"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" />
+                        Request Additional Quantity
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -420,7 +488,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
               </div>
             </div>
 
-            {/* Supplier Name & Supplier Details */}
+            {/* Supplier Name & Supplier Location */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
@@ -438,13 +506,13 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                  Supplier Details <span className="text-gray-400 font-normal">(Optional)</span>
+                  Supplier Location <span className="text-gray-400 font-normal">(Optional)</span>
                 </label>
                 <input
                   type="text"
-                  name="supplierDetails"
-                  placeholder="e.g. Pune Plant / Invoice # or Contact"
-                  value={formData.supplierDetails}
+                  name="supplierLocation"
+                  placeholder="e.g. Pune Plant / Bengaluru Hub"
+                  value={formData.supplierLocation}
                   onChange={handleChange}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
                 />
@@ -495,7 +563,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                  Destination Team <span className="text-red-500">*</span>
+                  Destination Team {!isAddMode && <span className="text-red-500">*</span>}
                 </label>
                 <select
                   name="destination"
@@ -541,8 +609,8 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
               </div>
             </div>
 
-            {/* Quantities & Tracking Mode */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Quantities & Threshold */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
                   {isAddMode ? 'Additional Quantity' : 'Initial Quantity'} <span className="text-red-500">*</span>
@@ -582,7 +650,10 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
                   <p className="text-xs text-red-600 mt-1">{errors.minStockThreshold}</p>
                 )}
               </div>
+            </div>
 
+            {/* Tracking Mode & System Barcode Info */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
                   Tracking Mode
@@ -599,6 +670,21 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
                   <option value="QUANTITY">QUANTITY (Lot / Batch Quantity)</option>
                   <option value="SERIALIZED">SERIALIZED (Individual Serialized Unit)</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
+                  System Barcode (Code 128)
+                  <Lock className="w-3 h-3 text-gray-400" />
+                </label>
+                <div className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-gray-300 bg-gray-100 text-gray-700 flex items-center gap-2">
+                  <Barcode className="w-4 h-4 text-[#F58220] shrink-0" />
+                  <span className="truncate">
+                    {isAddMode && targetExistingPart?.barcode
+                      ? targetExistingPart.barcode
+                      : 'Auto-generated (Code 128) on save'}
+                  </span>
+                </div>
               </div>
             </div>
 

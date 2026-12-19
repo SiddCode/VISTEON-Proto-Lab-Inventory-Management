@@ -16,7 +16,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
   const [bin, setBin] = useState('');
   const [customBin, setCustomBin] = useState('');
   const [supplierName, setSupplierName] = useState('');
-  const [supplierDetails, setSupplierDetails] = useState('');
+  const [supplierLocation, setSupplierLocation] = useState('');
   const [flaRacks, setFlaRacks] = useState(null);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -66,7 +66,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
       setBin((part.bin || 'BIN-01').toUpperCase());
       setCustomBin('');
       setSupplierName(part.supplierName || '');
-      setSupplierDetails(part.supplierDetails || '');
+      setSupplierLocation(part.supplierLocation || part.supplierDetails || '');
       setQuantity('');
       setReferenceNumber('');
       setRemarks('');
@@ -114,7 +114,8 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
         bin: effectiveBin,
         storageBox: `${cleanRackUpper} / ${effectiveBin}`,
         supplierName: supplierName.trim(),
-        supplierDetails: supplierDetails.trim(),
+        supplierLocation: supplierLocation.trim(),
+        supplierDetails: supplierLocation.trim(),
         referenceNumber: referenceNumber.trim(),
         remarks: remarks.trim(),
         inwardDate,
@@ -260,7 +261,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Supplier Name & Supplier Details */}
+          {/* Supplier Name & Supplier Location */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
               Supplier Name <span className="text-gray-400 font-normal">(Optional)</span>
@@ -275,13 +276,13 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
           </div>
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Supplier Details <span className="text-gray-400 font-normal">(Optional)</span>
+              Supplier Location <span className="text-gray-400 font-normal">(Optional)</span>
             </label>
             <input
               type="text"
-              placeholder="e.g. Plant / Contact / Invoice"
-              value={supplierDetails}
-              onChange={(e) => setSupplierDetails(e.target.value)}
+              placeholder="e.g. Pune Plant / Bengaluru"
+              value={supplierLocation}
+              onChange={(e) => setSupplierLocation(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
             />
           </div>

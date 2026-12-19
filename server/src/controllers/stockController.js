@@ -33,6 +33,7 @@ const receiveStock = async (req, res, next) => {
       storageBox,
       supplierName,
       supplierDetails,
+      supplierLocation,
       trackingId,
       poNumber,
       destination,
@@ -119,8 +120,13 @@ const receiveStock = async (req, res, next) => {
     if (supplierName !== undefined && String(supplierName).trim()) {
       setFields.supplierName = String(supplierName).trim();
     }
+    if (supplierLocation !== undefined && String(supplierLocation).trim()) {
+      setFields.supplierLocation = String(supplierLocation).trim();
+      if (supplierDetails === undefined) setFields.supplierDetails = setFields.supplierLocation;
+    }
     if (supplierDetails !== undefined && String(supplierDetails).trim()) {
       setFields.supplierDetails = String(supplierDetails).trim();
+      if (supplierLocation === undefined) setFields.supplierLocation = setFields.supplierDetails;
     }
     if (poNumber !== undefined && String(poNumber).trim()) {
       setFields.poNumber = String(poNumber).trim().toUpperCase();
@@ -211,8 +217,15 @@ const receiveStock = async (req, res, next) => {
 
       const effectiveSupplierName =
         (supplierName !== undefined ? String(supplierName).trim() : '') || updatedRecord.supplierName || '';
+      const effectiveSupplierLocation =
+        (supplierLocation !== undefined ? String(supplierLocation).trim() : '') ||
+        (supplierDetails !== undefined ? String(supplierDetails).trim() : '') ||
+        updatedRecord.supplierLocation ||
+        updatedRecord.supplierDetails ||
+        '';
       const effectiveSupplierDetails =
-        (supplierDetails !== undefined ? String(supplierDetails).trim() : '') || updatedRecord.supplierDetails || '';
+        (supplierDetails !== undefined ? String(supplierDetails).trim() : '') ||
+        effectiveSupplierLocation;
       const effectivePo = setFields.poNumber || updatedRecord.poNumber || '';
 
       const txnPayload = {
@@ -235,6 +248,7 @@ const receiveStock = async (req, res, next) => {
         recipient: 'FLA Central Inventory',
         supplierName: effectiveSupplierName,
         supplierDetails: effectiveSupplierDetails,
+        supplierLocation: effectiveSupplierLocation,
         poNumber: effectivePo,
         referenceNumber: referenceNumber ? String(referenceNumber).trim() : effectivePo || '',
         remarks: remarks ? String(remarks).trim() : 'Additional Inward Receipt',

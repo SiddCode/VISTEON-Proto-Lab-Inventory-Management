@@ -9,6 +9,7 @@ const upload = multer({
 const {
   getInventory,
   getPrograms,
+  checkExistingPartNumber,
   getInventoryById,
   createPart,
   updatePart,
@@ -29,6 +30,9 @@ const { USER_ROLES } = require('../config/constants');
 
 // Program list (available to all 5 roles for dropdowns and filters)
 router.get('/programs', protect, authorize(...USER_ROLES), getPrograms);
+
+// Live Part Number existence check for FLA Create Part duplicate detection (Must be before /:id)
+router.get('/check-part', protect, authorize('ADMIN', 'FLA'), checkExistingPartNumber);
 
 // Export routes (Must be before /:id) — Restricted to ADMIN and FLA
 router.get('/export/excel', protect, authorize('ADMIN', 'FLA'), exportPrimaryExcel);

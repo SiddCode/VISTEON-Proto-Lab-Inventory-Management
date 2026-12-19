@@ -25,3 +25,9 @@ export const TD_FROZEN_PART_ONLY =
 
 export const TD_FROZEN_ACTIONS =
   'sticky left-[132px] sm:left-[172px] z-20 shadow-[inset_-1px_0_0_#E5E7EB,4px_0_8px_-4px_rgba(0,0,0,0.08)]';
+
+export const TH_FROZEN_ACTIONS_RIGHT =
+  'sticky top-0 right-0 z-40 bg-gray-50 border-b border-gray-200 shadow-[inset_1px_0_0_#E5E7EB,-4px_0_8px_-4px_rgba(0,0,0,0.08)]';
+
+export const TD_FROZEN_ACTIONS_RIGHT =
+  'sticky right-0 z-20 shadow-[inset_1px_0_0_#E5E7EB,-4px_0_8px_-4px_rgba(0,0,0,0.08)]';
