@@ -20,36 +20,51 @@ const {
 
 const resolveTeamScope = (req, requestedTeam, { isWrite = false } = {}) => {
   const role = req.user?.role;
-  const isWip = WIP_ROLES.includes(role);
   const normalizedReq = requestedTeam
     ? TEAM_DISPLAY_TO_KEY[String(requestedTeam).trim()] || String(requestedTeam).trim().toUpperCase()
     : null;
 
-  if (isWip) {
-    if (normalizedReq && normalizedReq !== role) {
-      const err = new Error(`Access denied. ${role} cannot access or modify ${normalizedReq} storage locations.`);
+  if (isWrite) {
+    if (role !== 'ADMIN') {
+      const err = new Error(
+        'Access denied. Only ADMIN can create, rename, activate, deactivate, or delete Rack configurations.'
+      );
       err.statusCode = 403;
       throw err;
     }
-    return role;
+    const targetTeam = normalizedReq || 'FLA';
+    if (!INVENTORY_TEAMS.includes(targetTeam)) {
+      const err = new Error(`Invalid inventory team '${targetTeam}'.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    return targetTeam;
   }
 
-  const targetTeam = normalizedReq || (role === 'FLA' ? 'FLA' : 'WIP_PROTO');
-  if (!INVENTORY_TEAMS.includes(targetTeam)) {
-    const err = new Error(`Invalid inventory team '${targetTeam}'.`);
-    err.statusCode = 400;
+  if (role === 'ADMIN') {
+    const targetTeam = normalizedReq || 'FLA';
+    if (!INVENTORY_TEAMS.includes(targetTeam)) {
+      const err = new Error(`Invalid inventory team '${targetTeam}'.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    return targetTeam;
+  }
+
+  const expectedOwnTeam = WIP_ROLES.includes(role) ? role : role === 'FLA' ? 'FLA' : null;
+  if (!expectedOwnTeam) {
+    const err = new Error('Access denied.');
+    err.statusCode = 403;
     throw err;
   }
-
-  if (isWrite && role === 'FLA' && targetTeam !== 'FLA') {
+  if (normalizedReq && normalizedReq !== expectedOwnTeam) {
     const err = new Error(
-      `Access denied. FLA can view ${targetTeam} locations for administration, but only ${targetTeam} or ADMIN can modify them.`
+      `Access denied. ${expectedOwnTeam} can only view active ${expectedOwnTeam} storage racks.`
     );
     err.statusCode = 403;
     throw err;
   }
-
-  return targetTeam;
+  return expectedOwnTeam;
 };
 
 const createDemoTeamRouters = () => {
@@ -568,15 +583,16 @@ const createDemoTeamRouters = () => {
       const store = ensureDemoInitialized();
       const { team, includeInactive = 'true' } = req.query;
       const owningTeam = resolveTeamScope(req, team, { isWrite: false });
+      const effectiveIncludeInactive = req.user.role === 'ADMIN' && includeInactive === 'true';
       const { rackCounts, pinCounts } = getDemoOccupancy(store, owningTeam);
 
       let racksRaw = store.teamLocations.filter((l) => l.owningTeam === owningTeam);
-      if (includeInactive !== 'true') racksRaw = racksRaw.filter((l) => l.active);
+      if (!effectiveIncludeInactive) racksRaw = racksRaw.filter((l) => l.active);
       racksRaw.sort((a, b) => String(a.normalizedName).localeCompare(String(b.normalizedName)));
 
       const racks = racksRaw.map((r) => {
         const rKey = r.normalizedName;
-        const pins = (includeInactive === 'true' ? r.pins : (r.pins || []).filter((p) => p.active !== false)).map((p) => ({
+        const pins = (effectiveIncludeInactive ? r.pins : (r.pins || []).filter((p) => p.active !== false)).map((p) => ({
           ...p,
           componentCount: pinCounts.get(`${rKey}::${p.normalizedCode}`) || 0,
         }));
@@ -590,7 +606,7 @@ const createDemoTeamRouters = () => {
       res.json({
         success: true,
         owningTeam,
-        canEdit: req.user.role === 'ADMIN' || req.user.role === owningTeam,
+        canEdit: req.user.role === 'ADMIN',
         racks,
       });
     } catch (err) {
@@ -598,11 +614,12 @@ const createDemoTeamRouters = () => {
     }
   });
 
-  teamLocationsRouter.post('/racks', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+  teamLocationsRouter.post('/racks', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     try {
       const store = ensureDemoInitialized();
-      const { team, name, description = '', pins = [] } = req.body || {};
+      const { team, name, description = '', pins = [], active = true } = req.body || {};
       const owningTeam = resolveTeamScope(req, team, { isWrite: true });
+      const isActive = active === false || active === 'false' || active === 0 || active === '0' ? false : true;
       const cleanName = name ? String(name).trim() : '';
       if (!cleanName || cleanName.toUpperCase() === 'LOCATION PENDING') {
         return res.status(400).json({ success: false, message: 'A valid Rack name is required.' });
@@ -635,7 +652,7 @@ const createDemoTeamRouters = () => {
         name: cleanName,
         normalizedName: normName,
         description: String(description || '').trim(),
-        active: true,
+        active: isActive,
         pins: cleanPins,
         createdBy: req.user._id,
         createdAt: now,
@@ -653,7 +670,7 @@ const createDemoTeamRouters = () => {
     }
   });
 
-  teamLocationsRouter.patch('/racks/:rackId', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+  teamLocationsRouter.patch('/racks/:rackId', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     try {
       const store = ensureDemoInitialized();
       const rackDoc = store.teamLocations.find((l) => String(l._id) === String(req.params.rackId));
@@ -686,7 +703,9 @@ const createDemoTeamRouters = () => {
         });
       }
       if (description !== undefined) rackDoc.description = String(description).trim();
-      if (active !== undefined) rackDoc.active = Boolean(active);
+      if (active !== undefined) {
+        rackDoc.active = !(active === false || active === 'false' || active === 0 || active === '0');
+      }
       rackDoc.updatedAt = new Date();
 
       res.json({ success: true, message: `Rack '${rackDoc.name}' updated.`, rack: rackDoc });
@@ -695,7 +714,7 @@ const createDemoTeamRouters = () => {
     }
   });
 
-  teamLocationsRouter.delete('/racks/:rackId', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+  teamLocationsRouter.delete('/racks/:rackId', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     try {
       const store = ensureDemoInitialized();
       const idx = store.teamLocations.findIndex((l) => String(l._id) === String(req.params.rackId));
@@ -719,7 +738,7 @@ const createDemoTeamRouters = () => {
     }
   });
 
-  teamLocationsRouter.post('/racks/:rackId/pins', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+  teamLocationsRouter.post('/racks/:rackId/pins', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     try {
       const store = ensureDemoInitialized();
       const rackDoc = store.teamLocations.find((l) => String(l._id) === String(req.params.rackId));
@@ -748,7 +767,7 @@ const createDemoTeamRouters = () => {
     }
   });
 
-  teamLocationsRouter.patch('/racks/:rackId/pins/:pinId', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+  teamLocationsRouter.patch('/racks/:rackId/pins/:pinId', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     try {
       const store = ensureDemoInitialized();
       const rackDoc = store.teamLocations.find((l) => String(l._id) === String(req.params.rackId));
@@ -793,7 +812,7 @@ const createDemoTeamRouters = () => {
     }
   });
 
-  teamLocationsRouter.delete('/racks/:rackId/pins/:pinId', protectDemo, authorizeDemo(...USER_ROLES), (req, res) => {
+  teamLocationsRouter.delete('/racks/:rackId/pins/:pinId', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     try {
       const store = ensureDemoInitialized();
       const rackDoc = store.teamLocations.find((l) => String(l._id) === String(req.params.rackId));
@@ -984,7 +1003,24 @@ const createDemoTeamRouters = () => {
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       scoped = scoped.filter((n) =>
-        [n.title, n.message, n.itemName, n.partNumber, n.mpn, n.barcode, n.poNumber, n.requestId, n.cancellationReason, n.createdByTeamLabel, n.recipientTeamLabel]
+        [
+          n.title,
+          n.message,
+          n.itemName,
+          n.partNumber,
+          n.mpn,
+          n.barcode,
+          n.poNumber,
+          n.requestId,
+          n.transactionId,
+          n.transferId,
+          n.supplierName,
+          n.supplierLocation,
+          n.destinationTeamLabel,
+          n.cancellationReason,
+          n.createdByTeamLabel,
+          n.recipientTeamLabel,
+        ]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle))
       );

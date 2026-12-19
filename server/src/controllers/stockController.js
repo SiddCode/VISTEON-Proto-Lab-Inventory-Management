@@ -4,12 +4,15 @@ const StockTransaction = require('../models/StockTransaction');
 const {
   TRANSACTION_TYPES,
   INVENTORY_TEAMS,
+  FG_STORE_KEY,
+  FG_STORE_LABEL,
   WIP_ROLES,
   ROLE_TO_TEAM,
 } = require('../config/constants');
 const { generateTxnId } = require('./inventoryController');
 const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
 const { resolveOutwardDestination, resolveInwardTimestamp } = require('../utils/programHelper');
+const { isValidFlaRack, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const { createTeamNotification } = require('./notificationController');
 
 // @desc    Receive additional stock for an existing part (Inward Receipt)
@@ -77,6 +80,16 @@ const receiveStock = async (req, res, next) => {
         success: false,
         message: 'Inventory record not found or inactive',
       });
+    }
+
+    if (updateFields.$set.rack && updateFields.$set.rack !== existingRecord.rack) {
+      if (!(await isValidFlaRack(updateFields.$set.rack))) {
+        const allowedLabels = await getActiveFlaRackLabels();
+        return res.status(400).json({
+          success: false,
+          message: `Invalid or inactive Rack '${updateFields.$set.rack}'. Allowed active FLA racks: ${allowedLabels.join(', ')}.`,
+        });
+      }
     }
 
     const finalRack = updateFields.$set.rack || existingRecord.rack || 'RACK-01';
@@ -430,26 +443,38 @@ const issueStock = async (req, res, next) => {
       ? `Warning: Remaining stock will reach ${remainingSourceQty}, which is at or below the minimum stock threshold of ${minThreshold}.`
       : null;
 
-    // Create notification for the receiving team ONLY (idempotent via transferId dedupeKey)
+    // Create notification ONLY AFTER successful commit (idempotent via transferId dedupeKey)
     if (!transferResult.alreadyProcessed) {
       const srcLabel = ROLE_TO_TEAM[sourceTeam] || sourceTeam;
       const dstLabel = destInfo.destinationTeamLabel;
       const partNo = transferResult.masterRecord?.partNumber || existingRecord.partNumber;
+      const isWipToFgStore = WIP_ROLES.includes(sourceTeam) && destInfo.destinationTeam === FG_STORE_KEY;
+
       await createTeamNotification({
         inventoryRecord: transferResult.masterRecord || existingRecord,
         actorUser: req.user,
         sourceTeam,
+        recipientTeam: isWipToFgStore ? 'FLA' : destInfo.destinationTeam,
+        recipientTeamLabel: isWipToFgStore ? ROLE_TO_TEAM.FLA : dstLabel,
         destinationTeam: destInfo.destinationTeam,
         destinationTeamLabel: dstLabel,
         quantity: parsedQty,
         poNumber: effectivePo,
+        supplierName: cleanSupplierName,
+        supplierLocation: cleanSupplierLocation,
+        storageBox: transferResult.sourceBalance?.assignedLocation || existingRecord.storageBox || '',
+        remarks: remarks ? String(remarks).trim() : '',
         transferId: transferResult.transferId,
         transactionId: transferResult.sourceTransaction?.transactionId || '',
-        transactionDate: transferResult.sourceTransaction?.transactionDate || new Date(),
-        type: 'TEAM_OUTWARD_RECEIVED',
-        title: `Components Received from ${srcLabel}`,
-        customMessage: `${dstLabel} received ${parsedQty} units of ${partNo} from ${srcLabel}.`,
-        dedupeKey: `outward:${transferResult.transferId}:${destInfo.destinationTeam}`,
+        transactionDate: transferResult.sourceTransaction?.transactionDate || actualTransactionTimestamp,
+        type: isWipToFgStore ? 'WIP_FG_STORE_OUTWARD' : 'TEAM_OUTWARD_RECEIVED',
+        title: isWipToFgStore ? 'Stock Outward to FG Store' : `Components Received from ${srcLabel}`,
+        customMessage: isWipToFgStore
+          ? `${srcLabel} issued ${parsedQty} units of ${partNo} to ${FG_STORE_LABEL}.`
+          : `${dstLabel} received ${parsedQty} units of ${partNo} from ${srcLabel}.`,
+        dedupeKey: isWipToFgStore
+          ? `outward-fg-fla:${transferResult.transferId}`
+          : `outward:${transferResult.transferId}:${destInfo.destinationTeam}`,
       });
     }
 

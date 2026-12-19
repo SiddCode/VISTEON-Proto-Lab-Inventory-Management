@@ -30,6 +30,10 @@ const settingsSchema = new mongoose.Schema(
       type: [String],
       default: USER_ROLES,
     },
+    flaFixedRacksProvisioned: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

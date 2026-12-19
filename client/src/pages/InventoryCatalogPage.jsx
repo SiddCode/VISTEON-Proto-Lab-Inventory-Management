@@ -69,6 +69,11 @@ export default function InventoryCatalogPage() {
   const { notifySuccess, notifyError } = useNotification();
   const navigate = useNavigate();
 
+  const isAdmin = user?.role === 'ADMIN';
+  const visibleTabs = isAdmin
+    ? TEAM_TABS
+    : TEAM_TABS.filter((t) => t.key !== 'LOCATIONS');
+
   const [viewMode, setViewMode] = useState('CONSOLIDATED');
   const [consolidatedItems, setConsolidatedItems] = useState([]);
   const [teamItems, setTeamItems] = useState([]);
@@ -239,7 +244,7 @@ export default function InventoryCatalogPage() {
       {/* Team Selector Tabs & Search */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs space-y-3">
         <div className="flex flex-wrap gap-2">
-          {TEAM_TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.key}
               onClick={() => {
@@ -295,8 +300,8 @@ export default function InventoryCatalogPage() {
         <RecentlyIssuedSection teamFilter={viewMode} refreshTrigger={issueRefreshKey} />
       )}
 
-      {/* Table Views or Storage Locations Config */}
-      {viewMode === 'LOCATIONS' ? (
+      {/* Table Views or Admin-Only Rack Customization */}
+      {viewMode === 'LOCATIONS' && isAdmin ? (
         <TeamStorageConfigPanel />
       ) : (
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">

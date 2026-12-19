@@ -638,10 +638,16 @@ const createDemoTeamNotification = ({
   inventoryRecord,
   actorUser,
   sourceTeam = 'FLA',
+  recipientTeam,
+  recipientTeamLabel,
   destinationTeam,
   destinationTeamLabel,
   quantity,
   poNumber = '',
+  supplierName = '',
+  supplierLocation = '',
+  storageBox = '',
+  remarks = '',
   transferId = '',
   requestId = '',
   cancellationReason = '',
@@ -652,7 +658,8 @@ const createDemoTeamNotification = ({
   dedupeKey,
   customMessage,
 }) => {
-  if (!destinationTeam || !BALANCE_OWNING_TEAMS.includes(destinationTeam)) return null;
+  const targetRecipient = recipientTeam || destinationTeam;
+  if (!targetRecipient || !BALANCE_OWNING_TEAMS.includes(targetRecipient)) return null;
   const store = ensureDemoInitialized();
 
   if (dedupeKey) {
@@ -660,10 +667,12 @@ const createDemoTeamNotification = ({
     if (existing) return existing;
   }
 
-  const targetLabel = destinationTeamLabel || ROLE_TO_TEAM[destinationTeam] || destinationTeam;
+  const targetRecipientLabel = recipientTeamLabel || ROLE_TO_TEAM[targetRecipient] || targetRecipient;
+  const displayDestTeam = destinationTeam || targetRecipient;
+  const displayDestLabel = destinationTeamLabel || ROLE_TO_TEAM[displayDestTeam] || displayDestTeam;
   const srcKey = sourceTeam || actorUser?.role || 'FLA';
   const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
-  const recipientUser = store.users.find((u) => u.role === destinationTeam && u.active) || null;
+  const recipientUser = store.users.find((u) => u.role === targetRecipient && u.active) || null;
   const itemName = (inventoryRecord?.remarks && inventoryRecord.remarks.trim()) || inventoryRecord?.partNumber || '';
   const qtyNum = quantity !== undefined ? Number(quantity) : (inventoryRecord?.availableQuantity || 0);
   const cleanPo = String(poNumber || inventoryRecord?.poNumber || '').trim().toUpperCase();
@@ -671,12 +680,12 @@ const createDemoTeamNotification = ({
 
   const notif = {
     _id: newObjectId(),
-    recipientTeam: destinationTeam,
-    recipientTeamLabel: targetLabel,
+    recipientTeam: targetRecipient,
+    recipientTeamLabel: targetRecipientLabel,
     recipientUser: recipientUser?._id || null,
     type,
-    title: title || `New Item for ${targetLabel}`,
-    message: customMessage || `${srcLabel} added a new item for ${targetLabel}.`,
+    title: title || `New Item for ${displayDestLabel}`,
+    message: customMessage || `${srcLabel} added a new item for ${displayDestLabel}.`,
     inventoryRecord: inventoryRecord?._id || null,
     itemName,
     partNumber: inventoryRecord?.partNumber || '',
@@ -690,6 +699,12 @@ const createDemoTeamNotification = ({
     createdByName: actorUser?.name || srcLabel,
     createdByTeam: srcKey,
     createdByTeamLabel: srcLabel,
+    destinationTeam: displayDestTeam,
+    destinationTeamLabel: displayDestLabel,
+    supplierName: supplierName ? String(supplierName).trim() : '',
+    supplierLocation: supplierLocation ? String(supplierLocation).trim() : '',
+    storageBox: storageBox ? String(storageBox).trim() : '',
+    remarks: remarks ? String(remarks).trim() : '',
     transferId: transferId || '',
     requestId: requestId || '',
     cancellationReason: cancellationReason || '',

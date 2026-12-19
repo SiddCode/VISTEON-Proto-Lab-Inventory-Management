@@ -43,7 +43,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
   });
 
   const [programsList, setProgramsList] = useState(FALLBACK_PROGRAMS);
-  const [flaRacks, setFlaRacks] = useState([]);
+  const [flaRacks, setFlaRacks] = useState(null);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -69,6 +69,7 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
       }
     } catch {
       // Fallback to fixed FLA rack options
+      setFlaRacks(null);
     }
   };
 

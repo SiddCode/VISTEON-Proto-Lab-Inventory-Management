@@ -559,14 +559,14 @@ const runSuite = async () => {
     assert(flaListPage1.status === 200 && flaListPage1.data.items[0].trackingId === 'TRK-4T-999', `Newest part must be first in FLA inventory, got ${flaListPage1.data.items[0]?.trackingId}`);
     assert(flaListPage1.data.pagination && flaListPage1.data.pagination.limit === 10, 'Default pagination metadata missing');
 
-    // Outward 1: FLA -> WIP PROTO (with threshold warning trigger: 100 - 80 = 20 <= 25)
+    // Outward 1: FLA -> WIP PROTO (40 units -> FLA=60, PROTO=40)
     const idempKey = 'idemp-fla-proto-test-001';
     const flaOutRes = await apiCall(
       'POST',
       '/api/stock/outward',
       {
         inventoryRecordId: part4Id,
-        quantity: 80,
+        quantity: 40,
         destination: 'WIP_PROTO',
         poNumber: 'PO-2026-999',
         remarks: 'Direct outward to Proto',
@@ -574,11 +574,7 @@ const runSuite = async () => {
       },
       tokens.FLA
     );
-    assert(flaOutRes.status === 200 && flaOutRes.data.remainingSourceQuantity === 20, `FLA->PROTO outward failed: ${JSON.stringify(flaOutRes.data)}`);
-    assert(
-      flaOutRes.data.thresholdWarning && flaOutRes.data.thresholdWarning.includes('20') && flaOutRes.data.thresholdWarning.includes('25'),
-      `Expected threshold warning for remaining 20 <= 25, got: ${flaOutRes.data.thresholdWarning}`
-    );
+    assert(flaOutRes.status === 200 && flaOutRes.data.remainingSourceQuantity === 60, `FLA->PROTO outward failed: ${JSON.stringify(flaOutRes.data)}`);
     assert(flaOutRes.data.destinationBalance?.rack === 'Location Pending', 'Receiving WIP team location must start as Location Pending');
 
     // Duplicate retry with same idempotencyKey must NOT deduct again
@@ -587,7 +583,7 @@ const runSuite = async () => {
       '/api/stock/outward',
       {
         inventoryRecordId: part4Id,
-        quantity: 80,
+        quantity: 40,
         destination: 'WIP_PROTO',
         idempotencyKey: idempKey,
       },
@@ -595,35 +591,55 @@ const runSuite = async () => {
     );
     assert(dupOutRes.status === 200 && dupOutRes.data.alreadyProcessed === true, 'Duplicate outward idempotency must block repeat deduction');
     const flaAvailCheck = await apiCall('GET', `/api/stock/outward/items?q=TRK-4T-999`, null, tokens.FLA);
-    assert(flaAvailCheck.data.items[0].availableQuantity === 20, 'FLA balance changed on duplicate retry!');
+    assert(flaAvailCheck.data.items[0].availableQuantity === 60, 'FLA balance changed on duplicate retry!');
+
+    // Outward 2: FLA -> WIP VIPRA (25 units -> FLA=35, VIPRA=25)
+    const flaToVipra = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 25, destination: 'WIP_VIPRA', remarks: 'Direct outward to Vipra' },
+      tokens.FLA
+    );
+    assert(flaToVipra.status === 200 && flaToVipra.data.remainingSourceQuantity === 35, 'FLA->WIP_VIPRA outward failed');
+
+    // Outward 3: FLA -> WIP WARRANTY (15 units -> FLA=20 <= threshold 25, triggers threshold warning, WARRANTY=15)
+    const flaToWar = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 15, destination: 'WIP_WARRANTY', remarks: 'Direct outward to Warranty' },
+      tokens.FLA
+    );
+    assert(flaToWar.status === 200 && flaToWar.data.remainingSourceQuantity === 20, 'FLA->WIP_WARRANTY outward failed');
+    assert(
+      flaToWar.data.thresholdWarning && flaToWar.data.thresholdWarning.includes('20') && flaToWar.data.thresholdWarning.includes('25'),
+      `Expected threshold warning for remaining 20 <= 25, got: ${flaToWar.data.thresholdWarning}`
+    );
 
     // Block same-team destination, insufficient stock, and WIP sourceTeam spoofing
     const sameTeamRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 5, destination: 'FLA' }, tokens.FLA);
     assert(sameTeamRes.status === 400, `Expected 400 on same-team destination, got ${sameTeamRes.status}`);
-    const overQtyRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 999, destination: 'WIP_VIPRA' }, tokens.WIP_PROTO);
+    const overQtyRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 999, destination: 'FG_STORE' }, tokens.WIP_PROTO);
     assert(overQtyRes.status === 400, `Expected 400 on insufficient stock, got ${overQtyRes.status}`);
-    const spoofSrcRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 5, sourceTeam: 'FLA', destination: 'WIP_VIPRA' }, tokens.WIP_PROTO);
+    const spoofSrcRes = await apiCall('POST', '/api/stock/outward', { inventoryRecordId: part4Id, quantity: 5, sourceTeam: 'FLA', destination: 'FG_STORE' }, tokens.WIP_PROTO);
     assert(spoofSrcRes.status === 403, `Expected 403 when WIP spoofs sourceTeam FLA, got ${spoofSrcRes.status}`);
 
-    // Outward 2: WIP PROTO (has 80) -> WIP VIPRA (issues 30 -> PROTO=50, VIPRA=30)
-    const protoToVipra = await apiCall(
+    // WIP VIPRA (has 25) -> FG Store (issues 10 -> VIPRA=15, FG_STORE=10)
+    const vipraToFg = await apiCall(
       'POST',
       '/api/stock/outward',
-      { inventoryRecordId: part4Id, quantity: 30, destination: 'WIP_VIPRA', remarks: 'Proto forwarding to Vipra' },
-      tokens.WIP_PROTO
-    );
-    assert(protoToVipra.status === 200 && protoToVipra.data.remainingSourceQuantity === 50, 'WIP_PROTO->WIP_VIPRA outward failed');
-
-    // Outward 3: WIP VIPRA (has 30) -> WIP WARRANTY (issues 15 -> VIPRA=15, WARRANTY=15)
-    const vipraToWar = await apiCall(
-      'POST',
-      '/api/stock/outward',
-      { inventoryRecordId: part4Id, quantity: 15, destination: 'WIP_WARRANTY', remarks: 'Vipra forwarding to Warranty' },
+      {
+        inventoryRecordId: part4Id,
+        quantity: 10,
+        destination: 'FG_STORE',
+        supplierName: 'Valeo Vipra Supplier',
+        supplierLocation: 'Chennai, TN',
+        remarks: 'Vipra dispatch to FG Store',
+      },
       tokens.WIP_VIPRA
     );
-    assert(vipraToWar.status === 200 && vipraToWar.data.remainingSourceQuantity === 15, 'WIP_VIPRA->WIP_WARRANTY outward failed');
+    assert(vipraToFg.status === 200 && vipraToFg.data.remainingSourceQuantity === 15, 'WIP_VIPRA->FG_STORE outward failed');
 
-    // Outward 4: WIP WARRANTY (has 15) -> FG Store (issues 10 -> WARRANTY=5, FG_STORE=10, FLA unchanged at 20)
+    // Outward 4: WIP WARRANTY (has 15) -> FG Store (issues 10 -> WARRANTY=5, FG_STORE=20, FLA unchanged at 20)
     const warToFgStore = await apiCall(
       'POST',
       '/api/stock/outward',
@@ -641,14 +657,36 @@ const runSuite = async () => {
     assert(warToFgStore.data.transaction?.supplierName === 'Continental Automotive', 'Supplier Name must persist on Outward transaction');
     assert(warToFgStore.data.transaction?.supplierLocation === 'Bengaluru, Karnataka', 'Supplier Location must persist on Outward transaction');
 
-    // Verify FLA did NOT receive FG Store outward or extra stock; ADMIN sees FG_STORE notification
-    const adminFgNotifs = await apiCall('GET', '/api/notifications?limit=100&team=FG_STORE', null, tokens.ADMIN);
+    // Verify FLA received notification for both WIP_VIPRA and WIP_WARRANTY -> FG_STORE outward, WITHOUT increasing FLA inventory
+    const flaNotifsAfterFg = await apiCall('GET', '/api/notifications?limit=100', null, tokens.FLA);
     assert(
-      adminFgNotifs.data.notifications.some((n) => n.recipientTeam === 'FG_STORE' && n.partNumber === 'PART-4TEAM-PO' && n.createdByTeam === 'WIP_WARRANTY'),
-      'ADMIN must see FG_STORE notification for WIP_WARRANTY -> FG_STORE outward'
+      flaNotifsAfterFg.data.notifications.some(
+        (n) =>
+          n.recipientTeam === 'FLA' &&
+          n.title === 'Stock Outward to FG Store' &&
+          n.destinationTeam === 'FG_STORE' &&
+          n.destinationTeamLabel === 'FG Store' &&
+          n.partNumber === 'PART-4TEAM-PO' &&
+          n.createdByTeam === 'WIP_WARRANTY' &&
+          n.supplierName === 'Continental Automotive' &&
+          n.supplierLocation === 'Bengaluru, Karnataka' &&
+          n.transactionId === warToFgStore.data.transaction?.transactionId
+      ),
+      'FLA must receive Stock Outward to FG Store notification for WIP_WARRANTY -> FG_STORE outward'
+    );
+    assert(
+      flaNotifsAfterFg.data.notifications.some(
+        (n) =>
+          n.recipientTeam === 'FLA' &&
+          n.title === 'Stock Outward to FG Store' &&
+          n.createdByTeam === 'WIP_VIPRA' &&
+          n.supplierName === 'Valeo Vipra Supplier' &&
+          n.transactionId === vipraToFg.data.transaction?.transactionId
+      ),
+      'FLA must receive Stock Outward to FG Store notification for WIP_VIPRA -> FG_STORE outward'
     );
     const flaAvailAfterFg = await apiCall('GET', `/api/stock/outward/items?q=TRK-4T-999`, null, tokens.FLA);
-    assert(flaAvailAfterFg.data.items[0]?.availableQuantity === 20, `FLA stock must remain 20 after WIP_WARRANTY->FG_STORE, got ${flaAvailAfterFg.data.items[0]?.availableQuantity}`);
+    assert(flaAvailAfterFg.data.items[0]?.availableQuantity === 20, `FLA stock must remain 20 after WIP->FG_STORE (no fake stock receipt), got ${flaAvailAfterFg.data.items[0]?.availableQuantity}`);
     const vipraOutItems = await apiCall('GET', '/api/stock/outward/items?q=TRK-4T-999', null, tokens.WIP_VIPRA);
     assert(vipraOutItems.data.items[0]?.availableQuantity === 15, `Expected WIP_VIPRA stock 15, got ${vipraOutItems.data.items[0]?.availableQuantity}`);
     const warOutItems = await apiCall('GET', '/api/stock/outward/items?q=TRK-4T-999', null, tokens.WIP_WARRANTY);
@@ -658,16 +696,16 @@ const runSuite = async () => {
     const incomingPaged = await apiCall('GET', '/api/team-inventory/incoming?page=1&limit=10', null, tokens.WIP_PROTO);
     assert(incomingPaged.status === 200 && incomingPaged.data.pagination?.limit === 10, 'Incoming items endpoint must return pagination');
     const historyCheck = await apiCall('GET', '/api/issue-history?q=TRK-4T-999&limit=10', null, tokens.ADMIN);
-    assert(historyCheck.status === 200 && historyCheck.data.issues.length === 4, `Expected all 4 transfer issue records across teams, got ${historyCheck.data.issues.length}`);
+    assert(historyCheck.status === 200 && historyCheck.data.issues.length === 5, `Expected all 5 transfer issue records across teams, got ${historyCheck.data.issues.length}`);
 
-    console.log('[PASS] 12. 4-team Outward transfers, threshold warnings, optional PO, idempotency, newest-first sorting & notifications verified.');
+    console.log('[PASS] 12. 4-team Outward transfers, threshold warnings, optional PO, idempotency, newest-first sorting & FLA notifications verified.');
 
     // -------------------------------------------------------------------------
     // 13. My Transactions (INWARD/OUTWARD deduped), NO PARTIALLY_ISSUED, lastInwardDate sort
     // -------------------------------------------------------------------------
     for (const [roleKey, expectedMin] of [
-      ['FLA', 2],
-      ['WIP_PROTO', 2],
+      ['FLA', 4],
+      ['WIP_PROTO', 1],
       ['WIP_VIPRA', 2],
       ['WIP_WARRANTY', 2],
     ]) {
@@ -690,7 +728,8 @@ const runSuite = async () => {
         const teamTxRes = await apiCall('GET', '/api/team-inventory/transfers?q=TRK-4T-999&limit=50', null, tokens[roleKey]);
         assert(teamTxRes.status === 200, `${roleKey} /api/team-inventory/transfers failed`);
         const tRows = teamTxRes.data.transactions || [];
-        assert(tRows.length >= 2, `Expected >=2 deduped team transfers for ${roleKey}, got ${tRows.length}`);
+        const minTeamExpected = roleKey === 'WIP_PROTO' ? 1 : 2;
+        assert(tRows.length >= minTeamExpected, `Expected >=${minTeamExpected} deduped team transfers for ${roleKey}, got ${tRows.length}`);
         const seenTeamTf = new Set();
         for (const tr of tRows) {
           assert(tr.type === 'INWARD' || tr.type === 'OUTWARD', `${roleKey} transfer exposed type ${tr.type}`);
@@ -1302,15 +1341,17 @@ const runSuite = async () => {
       'WIP_WARRANTY racks must remain untouched by PROTO rack changes'
     );
 
-    // Empty Pin/Bin creation on WIP_PROTO returns 'Bin' error message
+    // Empty Pin/Bin creation: WIP_PROTO is blocked (403); ADMIN gets 400 referencing 'Bin'
     const protoRackE = protoLocsRes.data.racks.find((r) => r.name === 'Proto E Rack');
-    const emptyBinRes = await apiCall('POST', `/api/team-locations/racks/${protoRackE._id}/pins`, { code: '' }, tokens.WIP_PROTO);
+    const wipPinForbidden = await apiCall('POST', `/api/team-locations/racks/${protoRackE._id}/pins`, { code: 'BIN-99' }, tokens.WIP_PROTO);
+    assert(wipPinForbidden.status === 403, `Expected 403 for non-ADMIN WIP_PROTO pin creation, got ${wipPinForbidden.status}`);
+    const emptyBinRes = await apiCall('POST', `/api/team-locations/racks/${protoRackE._id}/pins`, { code: '' }, tokens.ADMIN);
     assert(
       emptyBinRes.status === 400 && /bin/i.test(emptyBinRes.data.message || '') && !/pin/i.test(emptyBinRes.data.message || ''),
-      `Expected PROTO add-bin error to reference Bin, got: ${emptyBinRes.data.message}`
+      `Expected ADMIN add-bin error on WIP_PROTO to reference Bin, got: ${emptyBinRes.data.message}`
     );
 
-    // B. WIP Outward Destination Enforcement & FG_STORE + Supplier Persistence
+    // B. Strict WIP Outward Destination Enforcement: ONLY FG_STORE allowed for PROTO, VIPRA, WARRANTY (no FLA, no cross-WIP)
     const protoRejectFla = await apiCall(
       'POST',
       '/api/stock/outward',
@@ -1318,6 +1359,14 @@ const runSuite = async () => {
       tokens.WIP_PROTO
     );
     assert(protoRejectFla.status === 400, `Expected 400 for WIP_PROTO -> FLA, got ${protoRejectFla.status}`);
+
+    const protoRejectVipra = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 2, destination: 'WIP_VIPRA' },
+      tokens.WIP_PROTO
+    );
+    assert(protoRejectVipra.status === 400, `Expected 400 for WIP_PROTO -> WIP_VIPRA, got ${protoRejectVipra.status}`);
 
     const protoRejectWar = await apiCall(
       'POST',
@@ -1335,6 +1384,14 @@ const runSuite = async () => {
     );
     assert(vipraRejectFla.status === 400, `Expected 400 for WIP_VIPRA -> FLA, got ${vipraRejectFla.status}`);
 
+    const vipraRejectProto = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 2, destination: 'WIP_PROTO' },
+      tokens.WIP_VIPRA
+    );
+    assert(vipraRejectProto.status === 400, `Expected 400 for WIP_VIPRA -> WIP_PROTO, got ${vipraRejectProto.status}`);
+
     const warRejectFla = await apiCall(
       'POST',
       '/api/stock/outward',
@@ -1343,10 +1400,19 @@ const runSuite = async () => {
     );
     assert(warRejectFla.status === 400, `Expected 400 for WIP_WARRANTY -> FLA, got ${warRejectFla.status}`);
 
-    // WIP_PROTO -> FG_STORE with Supplier Name & Supplier Location
+    const warRejectVipra = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 1, destination: 'WIP_VIPRA' },
+      tokens.WIP_WARRANTY
+    );
+    assert(warRejectVipra.status === 400, `Expected 400 for WIP_WARRANTY -> WIP_VIPRA, got ${warRejectVipra.status}`);
+
+    // WIP_PROTO -> FG_STORE with Supplier Name & Supplier Location + Idempotency (must create ONLY 1 FLA notification!)
     const protoBeforeFgQty = protoPartBalRes.data.items[0].availableQuantity;
     const fgBeforeRes = await apiCall('GET', `/api/team-inventory?team=FG_STORE&q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.ADMIN);
     const fgBeforeQty = fgBeforeRes.data.items?.[0]?.availableQuantity || 0;
+    const protoIdempKey = 'idemp-proto-fg-notif-001';
     const protoToFg = await apiCall(
       'POST',
       '/api/stock/outward',
@@ -1357,6 +1423,7 @@ const runSuite = async () => {
         supplierName: 'Bosch Chassis India',
         supplierLocation: 'Pune, Maharashtra',
         remarks: 'Proto bench transfer to FG Store',
+        idempotencyKey: protoIdempKey,
       },
       tokens.WIP_PROTO
     );
@@ -1366,6 +1433,47 @@ const runSuite = async () => {
     );
     assert(protoToFg.data.transaction?.destinationTeam === 'FG_STORE', 'Destination team must be FG_STORE');
     assert(protoToFg.data.transaction?.recipient === 'FG Store', `Expected recipient 'FG Store', got ${protoToFg.data.transaction?.recipient}`);
+
+    // Duplicate confirm click with same idempotencyKey must NOT duplicate deduction or FLA notification
+    const protoToFgDup = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      {
+        inventoryRecordId: part4Id,
+        quantity: 5,
+        destination: 'FG_STORE',
+        supplierName: 'Bosch Chassis India',
+        supplierLocation: 'Pune, Maharashtra',
+        idempotencyKey: protoIdempKey,
+      },
+      tokens.WIP_PROTO
+    );
+    assert(protoToFgDup.status === 200 && protoToFgDup.data.alreadyProcessed === true, 'Duplicate WIP->FG_STORE confirm must return alreadyProcessed: true');
+
+    // Verify FLA received EXACTLY ONE notification for this PROTO -> FG Store outward (with all required details) and mark it read
+    const flaNotifsProto = await apiCall('GET', `/api/notifications?q=${encodeURIComponent(protoToFg.data.transaction.transactionId)}&limit=20`, null, tokens.FLA);
+    assert(
+      flaNotifsProto.status === 200 && flaNotifsProto.data.notifications.length === 1,
+      `Expected exactly 1 FLA notification for PROTO->FG_STORE txn, got ${flaNotifsProto.data.notifications?.length}`
+    );
+    const pNotif = flaNotifsProto.data.notifications[0];
+    assert(
+      pNotif.title === 'Stock Outward to FG Store' &&
+        pNotif.createdByTeam === 'WIP_PROTO' &&
+        pNotif.destinationTeam === 'FG_STORE' &&
+        pNotif.destinationTeamLabel === 'FG Store' &&
+        pNotif.partNumber === 'PART-4TEAM-PO' &&
+        pNotif.mpn === 'MPN-4T-01' &&
+        pNotif.trackingId === 'TRK-4T-999' &&
+        pNotif.program === 'Not Assigned' &&
+        pNotif.quantity === 5 &&
+        pNotif.supplierName === 'Bosch Chassis India' &&
+        pNotif.supplierLocation === 'Pune, Maharashtra' &&
+        Boolean(pNotif.transactionDate),
+      `FLA FG Store notification missing required details: ${JSON.stringify(pNotif)}`
+    );
+    const markFlaReadRes = await apiCall('PATCH', `/api/notifications/${pNotif._id}/read`, null, tokens.FLA);
+    assert(markFlaReadRes.status === 200 && markFlaReadRes.data.notification?.read === true, 'FLA must be able to mark Stock Outward to FG Store notification as read');
 
     // Search outward report & transactions by Supplier Name and export CSV containing Supplier headers
     const txnSupplierSearch = await apiCall('GET', `/api/stock/transactions?q=${encodeURIComponent('Bosch Chassis India')}`, null, tokens.WIP_PROTO);
@@ -1390,8 +1498,8 @@ const runSuite = async () => {
     // FG_STORE balance verification & WIP isolation check
     const fgBalRes = await apiCall('GET', `/api/team-inventory?team=FG_STORE&q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.ADMIN);
     assert(
-      fgBalRes.status === 200 && fgBalRes.data.items?.[0]?.availableQuantity === 15,
-      `Expected FG_STORE combined balance 15 (10 from WARRANTY + 5 from PROTO), got ${fgBalRes.data.items?.[0]?.availableQuantity}`
+      fgBalRes.status === 200 && fgBalRes.data.items?.[0]?.availableQuantity === fgBeforeQty + 5,
+      `Expected FG_STORE combined balance ${fgBeforeQty + 5}, got ${fgBalRes.data.items?.[0]?.availableQuantity}`
     );
     const protoBlockedFg = await apiCall('GET', '/api/team-inventory?team=FG_STORE', null, tokens.WIP_PROTO);
     assert(
@@ -1415,7 +1523,160 @@ const runSuite = async () => {
 
     console.log('[PASS] 18. PROTO 6 racks & Bin labels, FG_STORE destination rules, Supplier fields, and Availability read-only check verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (18/18 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 19. Admin-Only Rack Customization & Strict Team Isolation
+    // -------------------------------------------------------------------------
+    const existingProtoRack = protoLocsRes.data.racks[0];
+    // 19a. All non-ADMIN roles must get 403 on write operations & cross-team reads
+    for (const nonAdminRole of ['FLA', 'WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY']) {
+      const forbidCreate = await apiCall(
+        'POST',
+        '/api/team-locations/racks',
+        { team: nonAdminRole, name: `Blocked-${nonAdminRole}`, active: true },
+        tokens[nonAdminRole]
+      );
+      assert(forbidCreate.status === 403, `Expected 403 creating rack as ${nonAdminRole}, got ${forbidCreate.status}`);
+
+      const forbidPatch = await apiCall(
+        'PATCH',
+        `/api/team-locations/racks/${existingProtoRack._id}`,
+        { name: 'Tampered' },
+        tokens[nonAdminRole]
+      );
+      assert(forbidPatch.status === 403, `Expected 403 patching rack as ${nonAdminRole}, got ${forbidPatch.status}`);
+
+      const forbidDelete = await apiCall(
+        'DELETE',
+        `/api/team-locations/racks/${existingProtoRack._id}`,
+        null,
+        tokens[nonAdminRole]
+      );
+      assert(forbidDelete.status === 403, `Expected 403 deleting rack as ${nonAdminRole}, got ${forbidDelete.status}`);
+
+      const crossTeamTarget = nonAdminRole === 'FLA' ? 'WIP_PROTO' : 'FLA';
+      const forbidCrossRead = await apiCall(
+        'GET',
+        `/api/team-locations?team=${crossTeamTarget}`,
+        null,
+        tokens[nonAdminRole]
+      );
+      assert(forbidCrossRead.status === 403, `Expected 403 cross-team rack read as ${nonAdminRole} -> ${crossTeamTarget}, got ${forbidCrossRead.status}`);
+    }
+
+    // 19b. ADMIN creates active team-specific racks across FLA, PROTO, VIPRA, WARRANTY + an inactive FLA rack
+    const flaNewRackRes = await apiCall(
+      'POST',
+      '/api/team-locations/racks',
+      { team: 'FLA', name: 'Rack N', active: true, pins: ['BIN-N1', 'BIN-N2'] },
+      tokens.ADMIN
+    );
+    assert(flaNewRackRes.status === 201 && flaNewRackRes.data.rack?.name === 'Rack N', 'ADMIN must create active FLA Rack N');
+
+    const flaInactiveRackRes = await apiCall(
+      'POST',
+      '/api/team-locations/racks',
+      { team: 'FLA', name: 'Rack Inactive-Z', active: false, pins: ['BIN-Z1'] },
+      tokens.ADMIN
+    );
+    assert(flaInactiveRackRes.status === 201 && flaInactiveRackRes.data.rack?.active === false, 'ADMIN must create inactive FLA rack');
+
+    const protoNewRackRes = await apiCall(
+      'POST',
+      '/api/team-locations/racks',
+      { team: 'WIP_PROTO', name: 'Proto K Rack', active: true, pins: ['BIN-K1'] },
+      tokens.ADMIN
+    );
+    assert(protoNewRackRes.status === 201 && protoNewRackRes.data.rack?.name === 'Proto K Rack', 'ADMIN must create PROTO rack');
+
+    const vipraNewRackRes = await apiCall(
+      'POST',
+      '/api/team-locations/racks',
+      { team: 'WIP_VIPRA', name: 'VIPRA-RACK-9', active: true, pins: ['V9-P01'] },
+      tokens.ADMIN
+    );
+    assert(vipraNewRackRes.status === 201, 'ADMIN must create VIPRA rack');
+
+    const warNewRackRes = await apiCall(
+      'POST',
+      '/api/team-locations/racks',
+      { team: 'WIP_WARRANTY', name: 'WARRANTY-RACK-9', active: true, pins: ['W9-P01'] },
+      tokens.ADMIN
+    );
+    assert(warNewRackRes.status === 201, 'ADMIN must create WARRANTY rack');
+
+    // Verify each team sees ONLY its own active racks
+    const flaView = await apiCall('GET', '/api/team-locations?team=FLA&includeInactive=true', null, tokens.FLA);
+    assert(flaView.status === 200 && flaView.data.canEdit === false, 'FLA GET team-locations must return canEdit=false');
+    const flaNames = (flaView.data.racks || []).map((r) => r.name);
+    assert(flaNames.includes('Rack N') && !flaNames.includes('Rack Inactive-Z') && !flaNames.includes('Proto K Rack') && !flaNames.includes('VIPRA-RACK-9') && !flaNames.includes('WARRANTY-RACK-9'), `FLA rack isolation failed: ${flaNames.join(', ')}`);
+
+    const protoView = await apiCall('GET', '/api/team-locations?team=WIP_PROTO', null, tokens.WIP_PROTO);
+    const protoNames = (protoView.data.racks || []).map((r) => r.name);
+    assert(protoNames.includes('Proto K Rack') && !protoNames.includes('Rack N') && !protoNames.includes('VIPRA-RACK-9') && !protoNames.includes('WARRANTY-RACK-9'), `PROTO rack isolation failed: ${protoNames.join(', ')}`);
+
+    const vipraView = await apiCall('GET', '/api/team-locations?team=WIP_VIPRA', null, tokens.WIP_VIPRA);
+    const vipraNames = (vipraView.data.racks || []).map((r) => r.name);
+    assert(vipraNames.includes('VIPRA-RACK-9') && !vipraNames.includes('Rack N') && !vipraNames.includes('Proto K Rack') && !vipraNames.includes('WARRANTY-RACK-9'), `VIPRA rack isolation failed: ${vipraNames.join(', ')}`);
+
+    const warView = await apiCall('GET', '/api/team-locations?team=WIP_WARRANTY', null, tokens.WIP_WARRANTY);
+    const warNames = (warView.data.racks || []).map((r) => r.name);
+    assert(warNames.includes('WARRANTY-RACK-9') && !warNames.includes('Rack N') && !warNames.includes('Proto K Rack') && !warNames.includes('VIPRA-RACK-9'), `WARRANTY rack isolation failed: ${warNames.join(', ')}`);
+
+    // FLA can inward into active Admin-created Rack N, but NOT into Inactive Rack Inactive-Z
+    const inwardInactiveReject = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-INACTIVE-RACK',
+        mpn: 'MPN-IR-1',
+        destination: 'WIP PROTO',
+        quantity: 5,
+        minStockThreshold: 2,
+        rack: 'Rack Inactive-Z',
+        bin: 'BIN-Z1',
+      },
+      tokens.FLA
+    );
+    assert(inwardInactiveReject.status === 400, `Expected 400 for inactive FLA rack, got ${inwardInactiveReject.status}`);
+
+    const inwardCustomRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-RACK-N-01',
+        mpn: 'MPN-RN-01',
+        destination: 'WIP PROTO',
+        quantity: 12,
+        minStockThreshold: 3,
+        rack: 'Rack N',
+        bin: 'BIN-N1',
+      },
+      tokens.FLA
+    );
+    assert(inwardCustomRes.status === 201 && inwardCustomRes.data.item?.rack === 'RACK N', 'FLA Inward succeeded using Admin-created active Rack N');
+
+    // Occupied rack deletion must be blocked (400), while deactivation succeeds and keeps stock intact
+    const delOccupiedRes = await apiCall('DELETE', `/api/team-locations/racks/${flaNewRackRes.data.rack._id}`, null, tokens.ADMIN);
+    assert(delOccupiedRes.status === 400, `Expected 400 deleting occupied FLA Rack N, got ${delOccupiedRes.status}`);
+
+    const deactivateOccupiedRes = await apiCall(
+      'PATCH',
+      `/api/team-locations/racks/${flaNewRackRes.data.rack._id}`,
+      { active: false },
+      tokens.ADMIN
+    );
+    assert(deactivateOccupiedRes.status === 200 && deactivateOccupiedRes.data.rack?.active === false, 'ADMIN deactivation of occupied rack must succeed while preserving stock');
+
+    const partAfterDeact = await apiCall('GET', `/api/inventory/${inwardCustomRes.data.item._id}`, null, tokens.FLA);
+    assert(partAfterDeact.status === 200 && partAfterDeact.data.item?.rack === 'RACK N' && partAfterDeact.data.item?.availableQuantity === 12, 'Deactivating rack must preserve existing part assignment & quantity');
+
+    // Deleting an empty rack as ADMIN succeeds
+    const delEmptyRes = await apiCall('DELETE', `/api/team-locations/racks/${flaInactiveRackRes.data.rack._id}`, null, tokens.ADMIN);
+    assert(delEmptyRes.status === 200 && delEmptyRes.data.success, 'ADMIN deleting empty rack must succeed');
+
+    console.log('[PASS] 19. Admin-only Rack Customization, active/inactive status, occupied delete protection, and strict team isolation verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (19/19 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

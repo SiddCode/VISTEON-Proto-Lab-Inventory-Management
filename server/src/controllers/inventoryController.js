@@ -16,17 +16,7 @@ const {
   resolveProgramSelection,
   resolveWipDestination,
 } = require('../utils/programHelper');
-
-const isValidFlaRack = async (cleanRack) => {
-  if (!cleanRack) return false;
-  if (ALLOWED_RACKS_UPPER.includes(cleanRack)) return true;
-  const customFlaRack = await TeamStorageLocation.exists({
-    owningTeam: 'FLA',
-    normalizedName: cleanRack,
-    active: true,
-  });
-  return Boolean(customFlaRack);
-};
+const { isValidFlaRack, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const { createTeamNotification } = require('./notificationController');
 
 // Generate unique transaction ID
@@ -361,9 +351,10 @@ const createPart = async (req, res, next) => {
     }
 
     if (!(await isValidFlaRack(cleanRack))) {
+      const allowedLabels = await getActiveFlaRackLabels();
       return res.status(400).json({
         success: false,
-        message: `Invalid Rack '${cleanRack || 'Missing'}'. Allowed racks include: ${PREDEFINED_RACKS.join(', ')}.`,
+        message: `Invalid or inactive Rack '${cleanRack || 'Missing'}'. Allowed active FLA racks: ${allowedLabels.join(', ')}.`,
       });
     }
 
@@ -583,9 +574,10 @@ const updatePart = async (req, res, next) => {
     if (rack) {
       const cleanRack = rack.trim().toUpperCase();
       if (cleanRack !== item.rack && !(await isValidFlaRack(cleanRack))) {
+        const allowedLabels = await getActiveFlaRackLabels();
         return res.status(400).json({
           success: false,
-          message: `Invalid Rack '${cleanRack}'. Allowed racks include: ${PREDEFINED_RACKS.join(', ')}.`,
+          message: `Invalid or inactive Rack '${cleanRack}'. Allowed active FLA racks: ${allowedLabels.join(', ')}.`,
         });
       }
       item.rack = cleanRack;

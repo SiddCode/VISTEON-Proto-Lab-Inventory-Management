@@ -98,6 +98,36 @@ const notificationSchema = new mongoose.Schema(
       trim: true,
       default: 'FLA Central Inventory',
     },
+    destinationTeam: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    destinationTeamLabel: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    supplierName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    supplierLocation: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    storageBox: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    remarks: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     transferId: {
       type: String,
       trim: true,

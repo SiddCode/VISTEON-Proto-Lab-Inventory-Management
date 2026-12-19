@@ -15,6 +15,7 @@ import {
   X,
   Layers,
   Bell,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { notificationService } from '../../services/notificationService';
@@ -31,6 +32,7 @@ const NAV_BY_ROLE = {
     { name: 'Notifications', path: '/notifications', icon: Bell, isNotifications: true },
     { name: 'Issue History', path: '/issue-history', icon: History },
     { name: 'Reports', path: '/reports', icon: FileSpreadsheet },
+    { name: 'Rack Customization', path: '/rack-customization', icon: SlidersHorizontal },
     { name: 'User Management', path: '/users', icon: Users },
     { name: 'Settings', path: '/settings', icon: Settings },
   ],

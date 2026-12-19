@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { notificationService } from '../services/notificationService';
 import { availabilityService } from '../services/availabilityService';
 import { useAuth } from '../context/AuthContext';
@@ -9,6 +9,7 @@ import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
 import SubmitRequestModal from '../components/requests/SubmitRequestModal';
+import TransactionDetailsModal from '../components/reports/TransactionDetailsModal';
 import { formatDateTimeIST } from '../utils/dateTime';
 import {
   TABLE_SCROLL_CONTAINER,
@@ -26,12 +27,14 @@ import {
   Clock,
   FileText,
   Send,
+  Eye,
 } from 'lucide-react';
 
 export default function NotificationsPage() {
   const { user } = useAuth();
   const { notifySuccess, notifyError } = useNotification();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const isAdmin = user?.role === 'ADMIN';
   const isWip = ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'].includes(user?.role);
@@ -48,6 +51,8 @@ export default function NotificationsPage() {
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestComponent, setRequestComponent] = useState(null);
   const [loadingRequestId, setLoadingRequestId] = useState(null);
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+  const [selectedTransaction, setSelectedTransaction] = useState(null);
 
   const broadcastUpdate = () => {
     window.dispatchEvent(new CustomEvent('visteon:notifications-updated'));
@@ -106,6 +111,49 @@ export default function NotificationsPage() {
       notifyError(err.response?.data?.message || 'Failed to mark notification as read.');
     }
   };
+
+  const buildTransactionFromNotification = (n) => ({
+    _id: n._id,
+    transactionId: n.transactionId || n.transferId || n._id,
+    type: n.type === 'WIP_FG_STORE_OUTWARD' ? 'OUTWARD' : 'INWARD',
+    program: n.program || 'Not Assigned',
+    transactionDate: n.transactionDate || n.createdAt,
+    partNumber: n.partNumber || '—',
+    mpn: n.mpn || '—',
+    trackingId: n.trackingId || '—',
+    storageBox: n.storageBox || 'N/A',
+    quantity: n.quantity ?? 0,
+    sourceTeam: n.createdByTeam || '',
+    sourceTeamLabel: n.createdByTeamLabel || n.createdByTeam?.replace('_', ' ') || '',
+    recipient: n.destinationTeamLabel || n.recipientTeamLabel || 'FG Store',
+    poNumber: n.poNumber || '',
+    supplierName: n.supplierName || '',
+    supplierLocation: n.supplierLocation || '',
+    referenceNumber: n.transferId || n.requestId || n.poNumber || 'N/A',
+    processedByName: n.createdByName || n.createdByTeamLabel || 'System',
+    remarks: n.remarks || n.message || '',
+  });
+
+  const handleOpenNotificationDetails = async (notif) => {
+    if (!notif) return;
+    if (!notif.read) {
+      await handleMarkAsRead(notif);
+    }
+    setSelectedTransaction(buildTransactionFromNotification(notif));
+    setDetailsModalOpen(true);
+  };
+
+  useEffect(() => {
+    const openId = searchParams.get('open');
+    if (!openId || loading || notifications.length === 0) return;
+    const match = notifications.find((n) => String(n._id) === String(openId));
+    if (match) {
+      handleOpenNotificationDetails(match);
+      const next = new URLSearchParams(searchParams);
+      next.delete('open');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, notifications, loading]);
 
   const handleMarkAllRead = async () => {
     try {
@@ -336,7 +384,18 @@ export default function NotificationsPage() {
                                 Mark Read
                               </button>
                             )}
-                            {isWip && (n.partNumber || n.trackingId || n.inventoryRecord) && (
+                            {(n.transactionId || n.transferId || n.type === 'WIP_FG_STORE_OUTWARD' || n.type === 'TEAM_OUTWARD_RECEIVED') && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenNotificationDetails(n)}
+                                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-[#20252B] hover:bg-gray-800 text-white text-[11px] font-bold shadow-2xs transition-colors"
+                                title="Open notification & view transaction details"
+                              >
+                                <Eye className="w-3 h-3 text-[#F58220]" />
+                                View Details
+                              </button>
+                            )}
+                            {isWip && n.type !== 'WIP_FG_STORE_OUTWARD' && (n.partNumber || n.trackingId || n.inventoryRecord) && (
                               <button
                                 type="button"
                                 disabled={loadingRequestId === n._id}
@@ -377,6 +436,24 @@ export default function NotificationsPage() {
                           <div>
                             <div className="font-bold text-[#20252B] text-xs">{n.title || 'Inventory Update'}</div>
                             <p className="text-gray-700 mt-0.5 leading-snug">{n.message}</p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {n.transactionId && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-800 border border-gray-200 font-mono text-[10px] font-bold">
+                                  TXN: {n.transactionId}
+                                </span>
+                              )}
+                              {n.trackingId && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200 font-mono text-[10px] font-bold">
+                                  TRK: {n.trackingId}
+                                </span>
+                              )}
+                            </div>
+                            {(n.supplierName || n.supplierLocation) && (
+                              <span className="text-[11px] text-gray-600 block mt-0.5">
+                                Supplier: <strong className="text-gray-800">{n.supplierName || '—'}</strong>
+                                {n.supplierLocation ? ` (${n.supplierLocation})` : ''}
+                              </span>
+                            )}
                             {n.requestId && (
                               <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold">
                                 Request: {n.requestId}
@@ -404,7 +481,7 @@ export default function NotificationsPage() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <TeamBadge team={n.createdByTeamLabel || n.createdByTeam || 'FLA'} />
                           <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
-                          <TeamBadge team={n.recipientTeamLabel || n.recipientTeam} />
+                          <TeamBadge team={n.destinationTeamLabel || n.recipientTeamLabel || n.recipientTeam} />
                         </div>
                         <div className="text-[10px] text-gray-500 mt-1">
                           By {n.createdByName || 'System'}
@@ -449,6 +526,15 @@ export default function NotificationsPage() {
         onSuccess={() => {
           fetchNotifications();
         }}
+      />
+
+      <TransactionDetailsModal
+        isOpen={detailsModalOpen}
+        onClose={() => {
+          setDetailsModalOpen(false);
+          setSelectedTransaction(null);
+        }}
+        transaction={selectedTransaction}
       />
     </div>
   );

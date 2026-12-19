@@ -161,8 +161,8 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2 text-amber-900">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
               <div>
-                No active Racks configured for {balance.owningTeam.replace('_', ' ')}. Open the{' '}
-                <strong>Storage Locations (Rack &amp; {subLocLabel})</strong> tab to add Racks and {subLocPlural} first.
+                No active Racks configured for {balance.owningTeam.replace('_', ' ')}. Contact your{' '}
+                <strong>ADMIN</strong> to configure active Racks and {subLocPlural} under Rack Customization.
               </div>
             </div>
           ) : (

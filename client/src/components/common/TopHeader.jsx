@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { notificationService } from '../../services/notificationService';
+import { formatDateTimeIST } from '../../utils/dateTime';
 import VisteonLogo from './VisteonLogo';
 
 export default function TopHeader({ onToggleSidebar }) {
@@ -106,7 +107,11 @@ export default function TopHeader({ onToggleSidebar }) {
         }
       }
       setNotifOpen(false);
-      navigate('/notifications');
+      navigate(
+        notif.transactionId || notif.type === 'WIP_FG_STORE_OUTWARD'
+          ? `/notifications?open=${encodeURIComponent(notif._id)}`
+          : '/notifications'
+      );
     } catch {
       // noop
     }
@@ -234,20 +239,27 @@ export default function TopHeader({ onToggleSidebar }) {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-[#20252B] truncate">
-                            {n.message}
+                            {n.title || n.message}
                           </span>
                           {!n.read && (
                             <span className="w-2 h-2 rounded-full bg-[#F58220] shrink-0" title="Unread" />
                           )}
                         </div>
+                        {n.title && (
+                          <div className="text-[11px] text-gray-700 mt-0.5 truncate">
+                            {n.message}
+                          </div>
+                        )}
                         <div className="text-[11px] text-gray-600 mt-0.5 truncate">
                           <span className="font-mono font-semibold">{n.partNumber}</span>
                           {n.mpn ? ` · MPN: ${n.mpn}` : ''}
                           {n.quantity !== undefined ? ` · Qty: ${n.quantity}` : ''}
                         </div>
-                        <div className="text-[10px] text-gray-400 mt-1 flex items-center justify-between">
-                          <span>By {n.createdByName || 'FLA'} → {n.recipientTeamLabel}</span>
-                          <span>{n.createdAt ? new Date(n.createdAt).toLocaleString() : ''}</span>
+                        <div className="text-[10px] text-gray-400 mt-1 flex items-center justify-between gap-2">
+                          <span className="truncate">
+                            {n.createdByTeamLabel || n.createdByName || 'FLA'} → {n.destinationTeamLabel || n.recipientTeamLabel}
+                          </span>
+                          <span className="shrink-0">{formatDateTimeIST(n.transactionDate || n.createdAt)}</span>
                         </div>
                       </div>
                     </button>

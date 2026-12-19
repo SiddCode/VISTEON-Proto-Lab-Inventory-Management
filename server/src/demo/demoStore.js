@@ -147,6 +147,9 @@ const createInitialDemoData = () => {
     { _id: newObjectId(), owningTeam: 'FLA', name: 'Rack B', normalizedName: 'RACK B', active: true, pins: makePins(['BIN-01', 'BIN-02', 'B-01']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
     { _id: newObjectId(), owningTeam: 'FLA', name: 'Rack C', normalizedName: 'RACK C', active: true, pins: makePins(['BIN-01', 'BIN-02', 'C-01']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
     { _id: newObjectId(), owningTeam: 'FLA', name: 'Rack D', normalizedName: 'RACK D', active: true, pins: makePins(['BIN-01', 'BIN-02', 'D-01']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
+    { _id: newObjectId(), owningTeam: 'FLA', name: 'FG-K Rack', normalizedName: 'FG-K RACK', active: true, pins: makePins(['BIN-01', 'BIN-02', 'BIN-03']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
+    { _id: newObjectId(), owningTeam: 'FLA', name: 'FG-L Rack', normalizedName: 'FG-L RACK', active: true, pins: makePins(['BIN-01', 'BIN-02', 'BIN-03']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
+    { _id: newObjectId(), owningTeam: 'FLA', name: 'FG-M Rack', normalizedName: 'FG-M RACK', active: true, pins: makePins(['BIN-01', 'BIN-02', 'BIN-03']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
     // WIP PROTO Independent Racks (Proto E Rack .. Proto J Rack)
     ...PROTO_RACKS.map((r) => ({
       _id: newObjectId(),

@@ -17,20 +17,18 @@ import {
 } from 'lucide-react';
 
 const TEAM_TABS = [
-  { key: 'FLA', label: 'FLA Central Inventory' },
-  { key: 'WIP_PROTO', label: 'WIP PROTO Inventory' },
-  { key: 'WIP_VIPRA', label: 'WIP VIPRA Inventory' },
-  { key: 'WIP_WARRANTY', label: 'WIP WARRANTY Inventory' },
+  { key: 'FLA', label: 'FLA' },
+  { key: 'WIP_PROTO', label: 'PROTO' },
+  { key: 'WIP_VIPRA', label: 'VIPRA' },
+  { key: 'WIP_WARRANTY', label: 'WARRANTY' },
 ];
 
 export default function TeamStorageConfigPanel({ forcedTeam = null }) {
   const { user } = useAuth();
   const { notifySuccess, notifyError } = useNotification();
 
-  const isWip = ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'].includes(user?.role);
-  const [selectedTeam, setSelectedTeam] = useState(
-    forcedTeam || (isWip ? user.role : 'FLA')
-  );
+  const isAdmin = user?.role === 'ADMIN';
+  const [selectedTeam, setSelectedTeam] = useState(forcedTeam || 'FLA');
 
   const [racks, setRacks] = useState([]);
   const [canEdit, setCanEdit] = useState(false);
@@ -38,6 +36,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
 
   // Add Rack state
   const [newRackName, setNewRackName] = useState('');
+  const [newRackStatus, setNewRackStatus] = useState('ACTIVE');
   const [newRackPins, setNewRackPins] = useState('');
   const [creatingRack, setCreatingRack] = useState(false);
 
@@ -54,12 +53,18 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
 
-  const activeTeam = forcedTeam || (isWip ? user.role : selectedTeam);
+  const activeTeam = forcedTeam || selectedTeam;
   const isProto = activeTeam === 'WIP_PROTO';
   const subLocLabel = isProto ? 'Bin' : 'Pin';
   const subLocPlural = isProto ? 'Bins' : 'Pins';
 
   const fetchLocations = async () => {
+    if (!isAdmin) {
+      setLoading(false);
+      setCanEdit(false);
+      setRacks([]);
+      return;
+    }
     setLoading(true);
     try {
       const res = await teamInventoryService.getTeamLocations({
@@ -80,11 +85,11 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
   useEffect(() => {
     setCurrentPage(1);
     fetchLocations();
-  }, [activeTeam]);
+  }, [activeTeam, isAdmin]);
 
   const handleCreateRack = async (e) => {
     e.preventDefault();
-    if (!newRackName.trim() || creatingRack) return;
+    if (!isAdmin || !newRackName.trim() || creatingRack) return;
 
     const pinsArray = newRackPins
       .split(',')
@@ -96,12 +101,14 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
       const res = await teamInventoryService.createRack({
         team: activeTeam,
         name: newRackName.trim(),
+        active: newRackStatus === 'ACTIVE',
         pins: pinsArray,
       });
       if (res.success) {
         notifySuccess(res.message);
         setNewRackName('');
         setNewRackPins('');
+        setNewRackStatus('ACTIVE');
         fetchLocations();
       }
     } catch (err) {
@@ -211,19 +218,33 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
     }
   };
 
+  if (!isAdmin) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 flex items-center gap-3 text-xs text-amber-900">
+        <Lock className="w-5 h-5 text-amber-700 shrink-0" />
+        <div>
+          <p className="font-bold text-sm">Admin-Only Rack Customization</p>
+          <p className="mt-0.5 text-amber-800">
+            Only System Administrators (ADMIN) can create, rename, activate, deactivate, or delete Racks &amp; Bins/Pins.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Header + Team Switcher (for ADMIN & FLA) */}
+      {/* Header + Team Switcher (ADMIN only) */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <MapPin className="w-5 h-5 text-[#F58220]" />
             <div>
               <h3 className="text-sm font-black text-[#20252B]">
-                Independent Team Storage Location Configuration (Rack &amp; {subLocLabel})
+                Admin Rack Customization ({activeTeam === 'FLA' ? 'FLA' : activeTeam.replace('WIP_', '')} Racks &amp; {subLocPlural})
               </h3>
               <p className="text-[11px] text-gray-500">
-                Each team manages its own physical Racks and {subLocPlural} independently. Components with stock cannot be deleted or disabled until relocated.
+                Create, rename, and activate/deactivate team-specific Racks. Racks containing stock cannot be deleted — deactivate them instead to hide them from new selections while preserving existing stock.
               </p>
             </div>
           </div>
@@ -241,7 +262,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
           </div>
         </div>
 
-        {!isWip && !forcedTeam && (
+        {!forcedTeam && (
           <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
             {TEAM_TABS.map((t) => (
               <button
@@ -254,61 +275,84 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                 }`}
               >
-                {t.label}
+                {t.label} Racks
               </button>
             ))}
           </div>
         )}
-
-        {!canEdit && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-900 flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            <span>
-              <strong>View-Only Administrative Mode:</strong> Only {activeTeam.replace('_', ' ')} or ADMIN can add, edit, disable, or delete {activeTeam.replace('_', ' ')} Racks &amp; {subLocPlural}.
-            </span>
-          </div>
-        )}
       </div>
 
-      {/* Add Rack Form */}
+      {/* Add Rack Form (ADMIN) */}
       {canEdit && (
         <form
           onSubmit={handleCreateRack}
-          className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+          className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
         >
-          <div>
+          <div className="sm:col-span-2">
             <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
-              New Rack Name ({activeTeam.replace('_', ' ')}) <span className="text-red-500">*</span>
+              Team <span className="text-red-500">*</span>
+            </label>
+            <select
+              value={activeTeam}
+              onChange={(e) => setSelectedTeam(e.target.value)}
+              disabled={Boolean(forcedTeam)}
+              className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
+            >
+              {TEAM_TABS.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:col-span-3">
+            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
+              Rack Name <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
               required
               value={newRackName}
               onChange={(e) => setNewRackName(e.target.value)}
-              placeholder={isProto ? 'e.g. Proto K Rack' : 'e.g. RACK-3'}
+              placeholder={activeTeam === 'FLA' ? 'e.g. Rack N or FG-K Rack' : isProto ? 'e.g. Proto K Rack' : 'e.g. RACK-3'}
               className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
             />
           </div>
           <div className="sm:col-span-2">
             <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
-              Initial {subLocPlural} (Comma-Separated, Optional)
+              Status <span className="text-red-500">*</span>
+            </label>
+            <select
+              value={newRackStatus}
+              onChange={(e) => setNewRackStatus(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
+            >
+              <option value="ACTIVE">Active</option>
+              <option value="INACTIVE">Inactive</option>
+            </select>
+          </div>
+          <div className="sm:col-span-3">
+            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
+              Initial {subLocPlural} (Optional)
             </label>
             <input
               type="text"
               value={newRackPins}
               onChange={(e) => setNewRackPins(e.target.value)}
-              placeholder={isProto ? 'e.g. BIN-01, BIN-02, BIN-03' : 'e.g. PR3-P01, PR3-P02, PR3-P03'}
+              placeholder={isProto || activeTeam === 'FLA' ? 'e.g. BIN-01, BIN-02' : 'e.g. P-01, P-02'}
               className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
             />
           </div>
-          <button
-            type="submit"
-            disabled={creatingRack}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-2xs"
-          >
-            <Plus className="w-4 h-4" />
-            {creatingRack ? 'Adding Rack...' : 'Add Rack'}
-          </button>
+          <div className="sm:col-span-2">
+            <button
+              type="submit"
+              disabled={creatingRack}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-lg shadow-2xs"
+            >
+              <Plus className="w-4 h-4" />
+              {creatingRack ? 'Saving...' : 'Create Rack'}
+            </button>
+          </div>
         </form>
       )}
 
@@ -369,7 +413,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                           : 'bg-gray-200 text-gray-600 border-gray-300'
                       }`}
                     >
-                      {rack.active ? 'Active' : 'Disabled'}
+                      {rack.active ? 'Active' : 'Inactive'}
                     </span>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-50 text-[#C96311] border border-orange-200">
                       {rack.componentCount || 0} SKU(s) stored
@@ -386,23 +430,28 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                         setEditRackName(rack.name);
                       }}
                       className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded"
-                      title="Edit Rack Name"
+                      title="Rename Rack"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleToggleRackActive(rack)}
-                      className="p-1.5 text-gray-500 hover:text-amber-700 hover:bg-amber-50 rounded"
-                      title={rack.active ? 'Disable Unused Rack' : 'Enable Rack'}
+                      className={`px-2 py-1 text-[10px] font-bold rounded border transition-colors ${
+                        rack.active
+                          ? 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100'
+                          : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                      title={rack.active ? 'Deactivate Rack' : 'Activate Rack'}
                     >
-                      <Power className="w-3.5 h-3.5" />
+                      {rack.active ? 'Deactivate' : 'Activate'}
                     </button>
                     <button
                       type="button"
+                      disabled={(rack.componentCount || 0) > 0}
                       onClick={() => handleDeleteRack(rack)}
-                      className="p-1.5 text-gray-500 hover:text-rose-700 hover:bg-rose-50 rounded"
-                      title="Delete Empty Rack"
+                      className="p-1.5 text-gray-500 hover:text-rose-700 hover:bg-rose-50 rounded disabled:opacity-35 disabled:cursor-not-allowed"
+                      title={(rack.componentCount || 0) > 0 ? 'Contains stock — deactivate instead' : 'Delete Empty Rack'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

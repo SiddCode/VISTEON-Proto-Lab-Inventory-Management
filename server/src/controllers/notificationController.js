@@ -31,10 +31,16 @@ const createTeamNotification = async ({
   inventoryRecord,
   actorUser,
   sourceTeam = 'FLA',
+  recipientTeam,
+  recipientTeamLabel,
   destinationTeam,
   destinationTeamLabel,
   quantity,
   poNumber = '',
+  supplierName = '',
+  supplierLocation = '',
+  storageBox = '',
+  remarks = '',
   transferId = '',
   requestId = '',
   cancellationReason = '',
@@ -45,26 +51,29 @@ const createTeamNotification = async ({
   dedupeKey,
   customMessage,
 }) => {
-  if (!destinationTeam || !BALANCE_OWNING_TEAMS.includes(destinationTeam)) return null;
+  const targetRecipient = recipientTeam || destinationTeam;
+  if (!targetRecipient || !BALANCE_OWNING_TEAMS.includes(targetRecipient)) return null;
 
-  const targetLabel = destinationTeamLabel || ROLE_TO_TEAM[destinationTeam] || destinationTeam;
+  const targetRecipientLabel = recipientTeamLabel || ROLE_TO_TEAM[targetRecipient] || targetRecipient;
+  const displayDestTeam = destinationTeam || targetRecipient;
+  const displayDestLabel = destinationTeamLabel || ROLE_TO_TEAM[displayDestTeam] || displayDestTeam;
   const srcKey = sourceTeam || actorUser?.role || 'FLA';
   const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
 
-  const recipientUser = USER_ROLES.includes(destinationTeam)
-    ? await User.findOne({ role: destinationTeam, active: true }).select('_id name role team')
+  const recipientUser = USER_ROLES.includes(targetRecipient)
+    ? await User.findOne({ role: targetRecipient, active: true }).select('_id name role team')
     : null;
   const itemName = (inventoryRecord?.remarks && inventoryRecord.remarks.trim()) || inventoryRecord?.partNumber || '';
   const qtyNum = quantity !== undefined ? Number(quantity) : (inventoryRecord?.availableQuantity || 0);
   const cleanPo = String(poNumber || inventoryRecord?.poNumber || '').trim().toUpperCase();
-  const message = customMessage || `${srcLabel} added a new item for ${targetLabel}.`;
+  const message = customMessage || `${srcLabel} added a new item for ${displayDestLabel}.`;
 
   const payload = {
-    recipientTeam: destinationTeam,
-    recipientTeamLabel: targetLabel,
+    recipientTeam: targetRecipient,
+    recipientTeamLabel: targetRecipientLabel,
     recipientUser: recipientUser?._id || null,
     type,
-    title: title || `New Item for ${targetLabel}`,
+    title: title || `New Item for ${displayDestLabel}`,
     message,
     inventoryRecord: inventoryRecord?._id || null,
     itemName,
@@ -79,6 +88,12 @@ const createTeamNotification = async ({
     createdByName: actorUser?.name || srcLabel,
     createdByTeam: srcKey,
     createdByTeamLabel: srcLabel,
+    destinationTeam: displayDestTeam,
+    destinationTeamLabel: displayDestLabel,
+    supplierName: supplierName ? String(supplierName).trim() : '',
+    supplierLocation: supplierLocation ? String(supplierLocation).trim() : '',
+    storageBox: storageBox ? String(storageBox).trim() : '',
+    remarks: remarks ? String(remarks).trim() : '',
     transferId: transferId || '',
     requestId: requestId || '',
     cancellationReason: cancellationReason || '',
@@ -142,6 +157,11 @@ const getNotifications = async (req, res, next) => {
         { barcode: rx },
         { poNumber: rx },
         { requestId: rx },
+        { transactionId: rx },
+        { transferId: rx },
+        { supplierName: rx },
+        { supplierLocation: rx },
+        { destinationTeamLabel: rx },
         { cancellationReason: rx },
         { createdByTeamLabel: rx },
         { recipientTeamLabel: rx },

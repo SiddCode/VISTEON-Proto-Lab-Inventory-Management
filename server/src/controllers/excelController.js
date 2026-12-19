@@ -1,7 +1,5 @@
-const ExcelJS = require('exceljs');
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
-const TeamStorageLocation = require('../models/TeamStorageLocation');
 const StockTransaction = require('../models/StockTransaction');
 const Settings = require('../models/Settings');
 const {
@@ -9,10 +7,10 @@ const {
   DEFAULT_PROGRAM,
   PREDEFINED_PROGRAMS,
   PREDEFINED_RACKS,
-  ALLOWED_RACKS_UPPER,
   TRACKING_MODES,
   WIP_TEAMS,
 } = require('../config/constants');
+const { getActiveFlaRackNamesSet, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const {
   mergeKnownPrograms,
   resolveProgramSelection,
@@ -189,17 +187,14 @@ const previewImport = async (req, res, next) => {
     }
 
     // Existing database identifiers, saved programs, and active custom FLA racks
-    const [existingRecords, settingsDoc, customFlaRacks] = await Promise.all([
+    const [existingRecords, settingsDoc, activeFlaRacksSet, activeFlaRackLabels] = await Promise.all([
       InventoryRecord.find(
         { active: true },
         'trackingId barcode partNumber mpn availableQuantity minStockThreshold rack bin storageBox'
       ),
       Settings.findOne().select('allowedPrograms').lean(),
-      TeamStorageLocation.find({ owningTeam: 'FLA', active: true }, 'normalizedName').lean(),
-    ]);
-    const activeFlaRacksSet = new Set([
-      ...ALLOWED_RACKS_UPPER,
-      ...customFlaRacks.map((r) => r.normalizedName).filter(Boolean),
+      getActiveFlaRackNamesSet(),
+      getActiveFlaRackLabels(),
     ]);
     const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, settingsDoc?.allowedPrograms || []);
     const existingTrackingMap = new Map();
@@ -263,9 +258,9 @@ const previewImport = async (req, res, next) => {
         rowErrors.push(`Invalid Tracking Mode '${row.trackingMode}'. Allowed: ${Object.values(TRACKING_MODES).join(', ')}`);
       }
 
-      // Rack validation (Rack A-D, FG-K/L/M Rack, and configured FLA racks)
+      // Rack validation (active configured FLA racks)
       if (!row.rack || !activeFlaRacksSet.has(row.rack)) {
-        rowErrors.push(`Invalid Rack '${row.rack || 'Missing'}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}`);
+        rowErrors.push(`Invalid or inactive Rack '${row.rack || 'Missing'}'. Allowed options: ${activeFlaRackLabels.join(', ')}`);
       }
 
       // Quantity validation
@@ -368,14 +363,11 @@ const executeImport = async (req, res, next) => {
     }
 
     // Load existing barcodes, saved programs, and active FLA custom racks
-    const [existingBarcodesDocs, settingsDoc, customFlaRacks] = await Promise.all([
+    const [existingBarcodesDocs, settingsDoc, activeFlaRacksSet, activeFlaRackLabels] = await Promise.all([
       InventoryRecord.find({}, 'barcode'),
       Settings.findOne().select('allowedPrograms').lean(),
-      TeamStorageLocation.find({ owningTeam: 'FLA', active: true }, 'normalizedName').lean(),
-    ]);
-    const activeFlaRacksSet = new Set([
-      ...ALLOWED_RACKS_UPPER,
-      ...customFlaRacks.map((r) => r.normalizedName).filter(Boolean),
+      getActiveFlaRackNamesSet(),
+      getActiveFlaRackLabels(),
     ]);
     const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, settingsDoc?.allowedPrograms || []);
     const usedBarcodes = new Set(
@@ -423,7 +415,7 @@ const executeImport = async (req, res, next) => {
           failureDetails.push({
             rowNumber: row.rowNumber,
             trackingId: cleanTrackingId,
-            reason: `Invalid Rack '${cleanRack || 'Missing'}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}`,
+            reason: `Invalid or inactive Rack '${cleanRack || 'Missing'}'. Allowed options: ${activeFlaRackLabels.join(', ')}`,
           });
           continue;
         }

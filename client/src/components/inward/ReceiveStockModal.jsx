@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../common/Modal';
 import { stockService } from '../../services/stockService';
+import { teamInventoryService } from '../../services/teamInventoryService';
 import { useNotification } from '../../context/NotificationContext';
 import { ProgramBadge } from '../common/Badge';
+import { buildFlaRackOptions, getBinsForFlaRack, CUSTOM_BIN_OPTION } from '../../utils/flaInwardConfig';
 import { ArrowDownToLine, Package, MapPin } from 'lucide-react';
 
 export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) {
@@ -12,24 +14,63 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
   const [quantity, setQuantity] = useState('');
   const [rack, setRack] = useState('');
   const [bin, setBin] = useState('');
+  const [customBin, setCustomBin] = useState('');
+  const [flaRacks, setFlaRacks] = useState(null);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [remarks, setRemarks] = useState('');
   const [inwardDate, setInwardDate] = useState(getTodayDate());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    teamInventoryService
+      .getTeamLocations({ team: 'FLA', includeInactive: 'false' })
+      .then((res) => {
+        if (active && res?.success && Array.isArray(res.racks)) {
+          setFlaRacks(res.racks);
+        }
+      })
+      .catch(() => {
+        if (active) setFlaRacks(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
+
+  const rackOptions = useMemo(
+    () => buildFlaRackOptions(flaRacks, part?.rack),
+    [flaRacks, part?.rack]
+  );
+
+  const filteredBins = useMemo(
+    () => getBinsForFlaRack(rack, flaRacks, part?.bin),
+    [rack, flaRacks, part?.bin]
+  );
+
   React.useEffect(() => {
     if (part) {
-      setRack(part.rack || 'RACK-01');
-      setBin(part.bin || 'BIN-01');
+      const displayRack =
+        rackOptions.find((r) => r.value.toUpperCase() === String(part.rack || '').trim().toUpperCase())
+          ?.value ||
+        part.rack ||
+        rackOptions[0]?.value ||
+        'Rack A';
+      setRack(displayRack);
+      setBin((part.bin || 'BIN-01').toUpperCase());
+      setCustomBin('');
       setQuantity('');
       setReferenceNumber('');
       setRemarks('');
       setError('');
     }
-  }, [part]);
+  }, [part, rackOptions]);
 
   if (!part) return null;
+
+  const effectiveBin = bin === CUSTOM_BIN_OPTION ? customBin.trim().toUpperCase() : bin.trim().toUpperCase();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -38,17 +79,26 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
       setError('Please enter a valid received quantity greater than 0');
       return;
     }
+    if (!rack.trim()) {
+      setError('Please select an active FLA Rack');
+      return;
+    }
+    if (!effectiveBin) {
+      setError('Please select or enter a valid Bin ID');
+      return;
+    }
 
     setSubmitting(true);
     setError('');
 
     try {
+      const cleanRackUpper = rack.trim().toUpperCase();
       const payload = {
         inventoryRecordId: part._id,
         quantity: parsedQty,
-        rack: rack.trim().toUpperCase(),
-        bin: bin.trim().toUpperCase(),
-        storageBox: `${rack.trim().toUpperCase()} / ${bin.trim().toUpperCase()}`,
+        rack: cleanRackUpper,
+        bin: effectiveBin,
+        storageBox: `${cleanRackUpper} / ${effectiveBin}`,
         referenceNumber: referenceNumber.trim(),
         remarks: remarks.trim(),
         inwardDate,
@@ -137,28 +187,57 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
           {/* Rack & Bin */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Rack ID
+              FLA Rack
             </label>
-            <input
-              type="text"
-              placeholder="e.g. RACK-01"
+            <select
               value={rack}
-              onChange={(e) => setRack(e.target.value)}
-              className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-            />
+              onChange={(e) => {
+                const nextRack = e.target.value;
+                const nextBins = getBinsForFlaRack(nextRack, flaRacks);
+                setRack(nextRack);
+                if (!nextBins.includes(bin)) {
+                  setBin(nextBins[0] || 'BIN-01');
+                  setCustomBin('');
+                }
+              }}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            >
+              {rackOptions.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
               Bin ID
             </label>
-            <input
-              type="text"
-              placeholder="e.g. BIN-04"
+            <select
               value={bin}
-              onChange={(e) => setBin(e.target.value)}
-              className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-            />
+              onChange={(e) => {
+                setBin(e.target.value);
+                if (e.target.value !== CUSTOM_BIN_OPTION) setCustomBin('');
+              }}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            >
+              {filteredBins.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+              <option value={CUSTOM_BIN_OPTION}>{CUSTOM_BIN_OPTION}</option>
+            </select>
+            {bin === CUSTOM_BIN_OPTION && (
+              <input
+                type="text"
+                placeholder="Enter Custom Bin ID (e.g. BIN-12)"
+                value={customBin}
+                onChange={(e) => setCustomBin(e.target.value)}
+                className="w-full mt-2 px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220]"
+              />
+            )}
           </div>
         </div>
 

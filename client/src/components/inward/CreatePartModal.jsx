@@ -39,7 +39,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
 
   const [formData, setFormData] = useState(buildInitialForm);
   const [programsList, setProgramsList] = useState(FALLBACK_PROGRAMS);
-  const [flaRacks, setFlaRacks] = useState([]);
+  const [flaRacks, setFlaRacks] = useState(null);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -65,6 +65,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
       }
     } catch {
       // Fallback safely to fixed FLA rack & bin definitions
+      setFlaRacks(null);
     }
   };
 

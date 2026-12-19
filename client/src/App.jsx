@@ -19,6 +19,7 @@ import IssueHistoryPage from './pages/IssueHistoryPage';
 import NotificationsPage from './pages/NotificationsPage';
 import MyTransactionsPage from './pages/MyTransactionsPage';
 import ReportsPage from './pages/ReportsPage';
+import RackCustomizationPage from './pages/RackCustomizationPage';
 import UserManagementPage from './pages/UserManagementPage';
 import SettingsPage from './pages/SettingsPage';
 
@@ -200,6 +201,14 @@ export default function App() {
                 element={
                   <RoleRoute allowedRoles={['ADMIN', 'FLA']}>
                     <ReportsPage />
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="rack-customization"
+                element={
+                  <RoleRoute allowedRoles={['ADMIN']}>
+                    <RackCustomizationPage />
                   </RoleRoute>
                 }
               />

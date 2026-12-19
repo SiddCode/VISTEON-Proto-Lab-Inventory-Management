@@ -1,6 +1,7 @@
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
-const { PREDEFINED_PROGRAMS, PREDEFINED_RACKS, WIP_ROLES } = require('../config/constants');
+const { PREDEFINED_PROGRAMS, WIP_ROLES } = require('../config/constants');
+const { getActiveFlaRackNamesSet } = require('../utils/flaRackHelper');
 
 /**
  * Compute normalized Availability label from quantity & threshold:
@@ -144,6 +145,7 @@ const checkAvailability = async (req, res, next) => {
     });
 
     const totalPages = Math.ceil(totalItems / limitNum) || 1;
+    const activeFlaRackSet = await getActiveFlaRackNamesSet();
 
     res.json({
       success: true,
@@ -156,7 +158,7 @@ const checkAvailability = async (req, res, next) => {
       },
       filters: {
         availablePrograms: PREDEFINED_PROGRAMS,
-        availableRacks: Array.from(new Set([...PREDEFINED_RACKS.map((r) => r.toUpperCase()), ...distinctRacks.filter(Boolean)])).sort(),
+        availableRacks: Array.from(new Set([...activeFlaRackSet, ...distinctRacks.filter(Boolean)])).sort(),
         availableBins: distinctBins.filter(Boolean).sort(),
       },
     });

@@ -385,17 +385,19 @@ export default function MyInventoryPage() {
               <Boxes className="w-3.5 h-3.5" />
               Team Stock Balances
             </button>
-            <button
-              onClick={() => setActiveTab('LOCATIONS')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
-                activeTab === 'LOCATIONS'
-                  ? 'bg-[#20252B] text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              <MapPin className="w-3.5 h-3.5 text-[#F58220]" />
-              Storage Locations (Rack &amp; {(user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'Bin' : 'Pin'})
-            </button>
+            {user?.role === 'ADMIN' && (
+              <button
+                onClick={() => setActiveTab('LOCATIONS')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  activeTab === 'LOCATIONS'
+                    ? 'bg-[#20252B] text-white'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#F58220]" />
+                Rack Customization
+              </button>
+            )}
             <button
               onClick={() => setActiveTab('HISTORY')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
@@ -509,7 +511,7 @@ export default function MyInventoryPage() {
       </div>
 
       {/* Content */}
-      {activeTab === 'LOCATIONS' ? (
+      {activeTab === 'LOCATIONS' && user?.role === 'ADMIN' ? (
         <TeamStorageConfigPanel />
       ) : activeTab === 'INVENTORY' ? (
         <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">

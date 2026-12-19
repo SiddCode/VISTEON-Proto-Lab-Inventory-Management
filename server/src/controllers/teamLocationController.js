@@ -10,42 +10,58 @@ const {
 
 /**
  * Enforces strict team storage location authorization:
- * - WIP_PROTO / WIP_VIPRA / WIP_WARRANTY: locked strictly to own team (both read & write)
- * - FLA: can read all 4 team configs for oversight, can write ONLY 'FLA'
- * - ADMIN: full read & write across all 4 teams
+ * - WIP_PROTO / WIP_VIPRA / WIP_WARRANTY: read ONLY own active racks (`403` on cross-team query); write forbidden (`403`)
+ * - FLA: read ONLY active FLA racks (`403` on cross-team query); write forbidden (`403`)
+ * - ADMIN: full read & write across all 4 teams (FLA, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY)
  */
 const resolveLocationTeamScope = (req, requestedTeam, { isWrite = false } = {}) => {
   const role = req.user?.role;
-  const isWip = WIP_ROLES.includes(role);
   const normalizedReq = requestedTeam
     ? TEAM_DISPLAY_TO_KEY[String(requestedTeam).trim()] || String(requestedTeam).trim().toUpperCase()
     : null;
 
-  if (isWip) {
-    if (normalizedReq && normalizedReq !== role) {
-      const err = new Error(`Access denied. ${role} cannot access or modify ${normalizedReq} storage locations.`);
+  if (isWrite) {
+    if (role !== 'ADMIN') {
+      const err = new Error(
+        'Access denied. Only ADMIN can create, rename, activate, deactivate, or delete Rack configurations.'
+      );
       err.statusCode = 403;
       throw err;
     }
-    return role;
+    const targetTeam = normalizedReq || 'FLA';
+    if (!INVENTORY_TEAMS.includes(targetTeam)) {
+      const err = new Error(`Invalid inventory team '${targetTeam}'.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    return targetTeam;
   }
 
-  const targetTeam = normalizedReq || (role === 'FLA' ? 'FLA' : 'WIP_PROTO');
-  if (!INVENTORY_TEAMS.includes(targetTeam)) {
-    const err = new Error(`Invalid inventory team '${targetTeam}'.`);
-    err.statusCode = 400;
+  if (role === 'ADMIN') {
+    const targetTeam = normalizedReq || 'FLA';
+    if (!INVENTORY_TEAMS.includes(targetTeam)) {
+      const err = new Error(`Invalid inventory team '${targetTeam}'.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    return targetTeam;
+  }
+
+  // Non-ADMIN (FLA or WIP_*) can ONLY read their own team's active racks
+  const expectedOwnTeam = WIP_ROLES.includes(role) ? role : role === 'FLA' ? 'FLA' : null;
+  if (!expectedOwnTeam) {
+    const err = new Error('Access denied.');
+    err.statusCode = 403;
     throw err;
   }
-
-  if (isWrite && role === 'FLA' && targetTeam !== 'FLA') {
+  if (normalizedReq && normalizedReq !== expectedOwnTeam) {
     const err = new Error(
-      `Access denied. FLA can view ${targetTeam} storage locations for administration, but only ${targetTeam} or ADMIN can modify them.`
+      `Access denied. ${expectedOwnTeam} can only view active ${expectedOwnTeam} storage racks.`
     );
     err.statusCode = 403;
     throw err;
   }
-
-  return targetTeam;
+  return expectedOwnTeam;
 };
 
 // Helper: count active components stored per (rackUpper, pinUpper) for one team
@@ -78,9 +94,10 @@ const getTeamLocations = async (req, res, next) => {
   try {
     const { team, includeInactive = 'true' } = req.query;
     const owningTeam = resolveLocationTeamScope(req, team, { isWrite: false });
+    const effectiveIncludeInactive = req.user.role === 'ADMIN' && includeInactive === 'true';
 
     const query = { owningTeam };
-    if (includeInactive !== 'true') {
+    if (!effectiveIncludeInactive) {
       query.active = true;
     }
 
@@ -91,10 +108,9 @@ const getTeamLocations = async (req, res, next) => {
 
     const racks = racksRaw.map((r) => {
       const rKey = r.normalizedName || String(r.name || '').trim().toUpperCase();
-      const filteredPins =
-        includeInactive === 'true'
-          ? r.pins || []
-          : (r.pins || []).filter((p) => p.active !== false);
+      const filteredPins = effectiveIncludeInactive
+        ? r.pins || []
+        : (r.pins || []).filter((p) => p.active !== false);
 
       return {
         ...r,
@@ -112,9 +128,7 @@ const getTeamLocations = async (req, res, next) => {
     res.json({
       success: true,
       owningTeam,
-      canEdit:
-        req.user.role === 'ADMIN' ||
-        req.user.role === owningTeam,
+      canEdit: req.user.role === 'ADMIN',
       racks,
     });
   } catch (err) {
@@ -127,11 +141,12 @@ const getTeamLocations = async (req, res, next) => {
 
 // @desc    Add a new Rack for a team
 // @route   POST /api/team-locations/racks
-// @access  Private (Team owner or ADMIN)
+// @access  Private (ADMIN only)
 const createRack = async (req, res, next) => {
   try {
-    const { team, name, description = '', pins = [] } = req.body || {};
+    const { team, name, description = '', pins = [], active = true } = req.body || {};
     const owningTeam = resolveLocationTeamScope(req, team, { isWrite: true });
+    const isActive = active === false || active === 'false' || active === 0 || active === '0' ? false : true;
 
     const cleanName = name ? String(name).trim() : '';
     if (!cleanName || cleanName.toUpperCase() === 'LOCATION PENDING') {
@@ -176,7 +191,7 @@ const createRack = async (req, res, next) => {
       normalizedName: cleanName.toUpperCase(),
       description: String(description || '').trim(),
       pins: cleanPins,
-      active: true,
+      active: isActive,
       createdBy: req.user._id,
       updatedBy: req.user._id,
     });
@@ -202,7 +217,7 @@ const createRack = async (req, res, next) => {
 
 // @desc    Edit Rack name or toggle active state
 // @route   PATCH /api/team-locations/racks/:rackId
-// @access  Private (Team owner or ADMIN)
+// @access  Private (ADMIN only)
 const updateRack = async (req, res, next) => {
   try {
     const rackDoc = await TeamStorageLocation.findById(req.params.rackId);
@@ -214,21 +229,10 @@ const updateRack = async (req, res, next) => {
 
     const { name, description, active } = req.body || {};
     const oldName = rackDoc.name;
-    const oldNorm = rackDoc.normalizedName;
 
-    // Prevent disabling a Rack that still holds components
-    if (active === false && rackDoc.active !== false) {
-      const { rackCounts } = await getOccupancyMaps(rackDoc.owningTeam);
-      const count = rackCounts.get(oldNorm) || 0;
-      if (count > 0) {
-        return res.status(400).json({
-          success: false,
-          message: `Cannot disable Rack '${oldName}': ${count} component balance(s) are currently stored here. Relocate them first.`,
-        });
-      }
-      rackDoc.active = false;
-    } else if (active === true) {
-      rackDoc.active = true;
+    // Deactivation is permitted even when stock exists (existing assignments & stock remain intact)
+    if (active !== undefined) {
+      rackDoc.active = !(active === false || active === 'false' || active === 0 || active === '0');
     }
 
     if (description !== undefined) {

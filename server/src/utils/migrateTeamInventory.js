@@ -2,7 +2,8 @@ const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const TeamStorageLocation = require('../models/TeamStorageLocation');
 const StockTransaction = require('../models/StockTransaction');
-const { TRANSACTION_TYPES, PROTO_RACKS } = require('../config/constants');
+const Settings = require('../models/Settings');
+const { TRANSACTION_TYPES, PROTO_RACKS, FIXED_ADDITIONAL_FLA_RACKS } = require('../config/constants');
 
 const DEFAULT_TEAM_STORAGE_CONFIG = {
   FLA: [
@@ -10,6 +11,7 @@ const DEFAULT_TEAM_STORAGE_CONFIG = {
     { name: 'Rack B', pins: ['BIN-01', 'BIN-02', 'BIN-03', 'B-01', 'B-02'] },
     { name: 'Rack C', pins: ['BIN-01', 'BIN-02', 'BIN-03', 'C-01', 'C-02'] },
     { name: 'Rack D', pins: ['BIN-01', 'BIN-02', 'BIN-03', 'D-01', 'D-02'] },
+    ...FIXED_ADDITIONAL_FLA_RACKS.map((name) => ({ name, pins: ['BIN-01', 'BIN-02', 'BIN-03'] })),
   ],
   WIP_PROTO: PROTO_RACKS.map((r) => ({ name: r.name, pins: r.bins })),
   WIP_VIPRA: [
@@ -48,6 +50,40 @@ const migrateTeamInventoryBalances = async () => {
       }
       console.log(`[Migration] Initialized ${racks.length} independent storage Rack(s) for ${teamKey}.`);
     }
+  }
+
+  // 1a. One-time safe provisioning of FG-K/L/M Rack for existing DBs that already had FLA racks
+  try {
+    const settingsDoc = await Settings.findOne();
+    if (!settingsDoc || !settingsDoc.flaFixedRacksProvisioned) {
+      for (const fixedName of FIXED_ADDITIONAL_FLA_RACKS) {
+        const exists = await TeamStorageLocation.findOne({
+          owningTeam: 'FLA',
+          normalizedName: fixedName.toUpperCase(),
+        });
+        if (!exists) {
+          await TeamStorageLocation.create({
+            owningTeam: 'FLA',
+            name: fixedName,
+            normalizedName: fixedName.toUpperCase(),
+            pins: ['BIN-01', 'BIN-02', 'BIN-03'].map((code) => ({
+              code,
+              normalizedCode: code.toUpperCase(),
+              active: true,
+            })),
+            active: true,
+          });
+        }
+      }
+      if (settingsDoc) {
+        settingsDoc.flaFixedRacksProvisioned = true;
+        await settingsDoc.save();
+      } else {
+        await Settings.create({ flaFixedRacksProvisioned: true });
+      }
+    }
+  } catch (flaSeedErr) {
+    console.warn('[Migration] FG-K/L/M Rack notice:', flaSeedErr.message);
   }
 
   // 1b. Safely ensure WIP_PROTO uses the 6 Proto E-J Racks without losing any occupied legacy stock locations

@@ -40,11 +40,13 @@ const toDisplayRackName = (val) => {
 };
 
 /**
- * Merges active FLA racks loaded from storage config with existing predefined racks
- * and the three fixed additions (FG-K Rack, FG-L Rack, FG-M Rack) without removing or
- * resetting existing racks.
+ * Builds active FLA Rack options for dropdowns.
+ * - When apiRacks is loaded (Array), uses the active configured FLA racks from the backend
+ *   (so Admin-created racks appear immediately and Admin-deactivated racks are excluded).
+ * - When apiRacks is null (initial pre-fetch or network fallback), falls back to PREDEFINED_FLA_RACKS.
+ * - Always preserves currentRack on Edit/Receive so historical records stay intact.
  */
-export const buildFlaRackOptions = (apiRacks = [], currentRack = '') => {
+export const buildFlaRackOptions = (apiRacks = null, currentRack = '') => {
   const seen = new Set();
   const options = [];
 
@@ -58,19 +60,19 @@ export const buildFlaRackOptions = (apiRacks = [], currentRack = '') => {
     }
   };
 
-  // Preserve configured active FLA racks first
-  for (const r of apiRacks) {
-    if (r?.active !== false && r?.name) {
-      addOption(r.name);
+  if (Array.isArray(apiRacks)) {
+    for (const r of apiRacks) {
+      if (r?.active !== false && r?.name) {
+        addOption(r.name);
+      }
+    }
+  } else {
+    for (const fixedRack of PREDEFINED_FLA_RACKS) {
+      addOption(fixedRack);
     }
   }
 
-  // Ensure all existing predefined racks & fixed additions are always present
-  for (const fixedRack of PREDEFINED_FLA_RACKS) {
-    addOption(fixedRack);
-  }
-
-  // Preserve any historical value on an edited record
+  // Preserve any historical value on an existing record (even if later deactivated)
   if (currentRack) {
     addOption(currentRack);
   }
@@ -80,13 +82,14 @@ export const buildFlaRackOptions = (apiRacks = [], currentRack = '') => {
 
 /**
  * Returns active Bin options filtered strictly for the selected FLA Rack.
- * Falls back to rack-specific defaults when a fixed rack has no custom pins saved yet.
+ * Falls back to rack-specific defaults when a rack has no custom pins saved yet.
  */
 export const getBinsForFlaRack = (selectedRack, apiRacks = [], currentBin = '') => {
   const cleanRack = String(selectedRack || '').trim().toUpperCase();
   if (!cleanRack) return [];
 
-  const matchedApiRack = apiRacks.find(
+  const safeApiRacks = Array.isArray(apiRacks) ? apiRacks : [];
+  const matchedApiRack = safeApiRacks.find(
     (r) => String(r?.normalizedName || r?.name || '').trim().toUpperCase() === cleanRack
   );
 

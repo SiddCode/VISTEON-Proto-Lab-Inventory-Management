@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../common/Modal';
 import { stockService } from '../../services/stockService';
 import { useAuth } from '../../context/AuthContext';
@@ -20,20 +20,9 @@ const TEAM_DESTINATION_OPTIONS = {
     { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
     { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
   ],
-  WIP_PROTO: [
-    { value: 'FG_STORE', label: 'FG Store' },
-    { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
-  ],
-  WIP_VIPRA: [
-    { value: 'FG_STORE', label: 'FG Store' },
-    { value: 'WIP_PROTO', label: 'WIP PROTO' },
-    { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
-  ],
-  WIP_WARRANTY: [
-    { value: 'FG_STORE', label: 'FG Store' },
-    { value: 'WIP_PROTO', label: 'WIP PROTO' },
-    { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
-  ],
+  WIP_PROTO: [{ value: 'FG_STORE', label: 'FG Store' }],
+  WIP_VIPRA: [{ value: 'FG_STORE', label: 'FG Store' }],
+  WIP_WARRANTY: [{ value: 'FG_STORE', label: 'FG Store' }],
 };
 
 const createIdempotencyKey = () =>
@@ -64,21 +53,23 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const submitLockRef = useRef(false);
 
   const isWipSource = ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'].includes(effectiveSourceTeam);
 
   useEffect(() => {
     if (part && isOpen) {
       setQuantity('');
-      setDestination('');
+      setDestination(isWipSource ? 'FG_STORE' : '');
       setPoNumber(part.poNumber || '');
       setSupplierName('');
       setSupplierLocation('');
       setRemarks('');
       setIdempotencyKey(createIdempotencyKey());
       setError('');
+      submitLockRef.current = false;
     }
-  }, [part, isOpen, effectiveSourceTeam]);
+  }, [part, isOpen, effectiveSourceTeam, isWipSource]);
 
   if (!part) return null;
 
@@ -104,7 +95,7 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
 
   const handleConfirmDispatch = async (e) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitLockRef.current || submitting) return;
     setError('');
 
     if (!isQtyPositiveInt) {
@@ -122,6 +113,7 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const payload = {
@@ -152,6 +144,7 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
       setError(msg);
       notifyError(msg);
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };

@@ -69,6 +69,15 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
             </span>
           </div>
 
+          {(transaction.sourceTeamLabel || transaction.sourceTeam) && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Source Team:</span>
+              <span className="font-semibold text-gray-900">
+                {transaction.sourceTeamLabel || transaction.sourceTeam.replace('_', ' ')}
+              </span>
+            </div>
+          )}
+
           <div className="flex justify-between py-1 border-b border-gray-100">
             <span className="text-gray-500">Destination / Recipient:</span>
             <span className="font-semibold text-gray-900">{transaction.recipient || 'N/A'}</span>

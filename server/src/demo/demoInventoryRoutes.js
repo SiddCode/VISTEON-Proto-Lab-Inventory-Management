@@ -10,6 +10,8 @@ const {
   TRANSACTION_TYPES,
   USER_ROLES,
   WIP_ROLES,
+  FG_STORE_KEY,
+  FG_STORE_LABEL,
   ROLE_TO_TEAM,
   REQUEST_STATUSES,
   INVENTORY_TEAMS,
@@ -54,10 +56,18 @@ const parseLocation = (locStr) => {
 
 const isAllowedDemoFlaRack = (store, rackUpper) => {
   if (!rackUpper) return false;
-  if (ALLOWED_RACKS_UPPER.includes(rackUpper)) return true;
-  return (store.teamLocations || []).some(
-    (l) => l.owningTeam === 'FLA' && l.active !== false && l.normalizedName === rackUpper
+  const match = (store.teamLocations || []).find(
+    (l) => l.owningTeam === 'FLA' && l.normalizedName === rackUpper
   );
+  if (match) return match.active !== false;
+  return ALLOWED_RACKS_UPPER.includes(rackUpper);
+};
+
+const getActiveDemoFlaRackLabels = (store) => {
+  const activeDocs = (store.teamLocations || [])
+    .filter((l) => l.owningTeam === 'FLA' && l.active !== false)
+    .sort((a, b) => String(a.normalizedName).localeCompare(String(b.normalizedName)));
+  return activeDocs.length > 0 ? activeDocs.map((d) => d.name) : PREDEFINED_RACKS;
 };
 
 const normalizeHeader = (h) => (h ? String(h).trim().toLowerCase().replace(/[\s._-]+/g, '') : '');
@@ -301,7 +311,9 @@ const createDemoInventoryRouters = () => {
             }
 
             if (!isAllowedDemoFlaRack(store, rack)) {
-              rowErrors.push(`Invalid Rack '${rack || 'empty'}'. Allowed: ${PREDEFINED_RACKS.join(', ')}`);
+              rowErrors.push(
+                `Invalid or inactive Rack '${rack || 'empty'}'. Allowed: ${getActiveDemoFlaRackLabels(store).join(', ')}`
+              );
             }
             const qty = qtyRaw !== '' ? Number(qtyRaw) : 0;
             if (!Number.isFinite(qty) || qty < 0) rowErrors.push('Quantity must be a non-negative number');
@@ -801,7 +813,7 @@ const createDemoInventoryRouters = () => {
     if (!isAllowedDemoFlaRack(store, rackUpper)) {
       return res.status(400).json({
         success: false,
-        message: `Invalid Rack '${rack}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}.`,
+        message: `Invalid or inactive Rack '${rack}'. Allowed options: ${getActiveDemoFlaRackLabels(store).join(', ')}.`,
       });
     }
 
@@ -1025,10 +1037,10 @@ const createDemoInventoryRouters = () => {
     }
     if (rack !== undefined) {
       const rUpper = String(rack).trim().toUpperCase();
-      if (!isAllowedDemoFlaRack(store, rUpper)) {
+      if (rUpper !== record.rack && !isAllowedDemoFlaRack(store, rUpper)) {
         return res.status(400).json({
           success: false,
-          message: `Invalid Rack '${rack}'. Allowed: ${PREDEFINED_RACKS.join(', ')}.`,
+          message: `Invalid or inactive Rack '${rack}'. Allowed: ${getActiveDemoFlaRackLabels(store).join(', ')}.`,
         });
       }
       record.rack = rUpper;
@@ -1094,8 +1106,11 @@ const createDemoInventoryRouters = () => {
 
     if (rack && rack.trim()) {
       const rUpper = rack.trim().toUpperCase();
-      if (!ALLOWED_RACKS_UPPER.includes(rUpper)) {
-        return res.status(400).json({ success: false, message: `Invalid Rack '${rack}'.` });
+      if (rUpper !== record.rack && !isAllowedDemoFlaRack(store, rUpper)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid or inactive Rack '${rack}'. Allowed: ${getActiveDemoFlaRackLabels(store).join(', ')}.`,
+        });
       }
       record.rack = rUpper;
     }
@@ -1349,21 +1364,33 @@ const createDemoInventoryRouters = () => {
     if (!transferResult.alreadyProcessed) {
       const srcLabel = ROLE_TO_TEAM[sourceTeam] || sourceTeam;
       const dstLabel = destInfo.destinationTeamLabel;
+      const isWipToFgStore = WIP_ROLES.includes(sourceTeam) && destInfo.destinationTeam === FG_STORE_KEY;
+
       createDemoTeamNotification({
         inventoryRecord: record,
         actorUser: req.user,
         sourceTeam,
+        recipientTeam: isWipToFgStore ? 'FLA' : destInfo.destinationTeam,
+        recipientTeamLabel: isWipToFgStore ? ROLE_TO_TEAM.FLA : dstLabel,
         destinationTeam: destInfo.destinationTeam,
         destinationTeamLabel: dstLabel,
         quantity: parsedQty,
         poNumber: effectivePo,
+        supplierName: supplierName ? String(supplierName).trim() : '',
+        supplierLocation: supplierLocation ? String(supplierLocation).trim() : '',
+        storageBox: transferResult.sourceBalance?.assignedLocation || record.storageBox || '',
+        remarks: remarks ? String(remarks).trim() : '',
         transferId: transferResult.transferId,
         transactionId: transferResult.outwardTransaction?.transactionId || '',
-        transactionDate: transferResult.outwardTransaction?.transactionDate || new Date(),
-        type: 'TEAM_OUTWARD_RECEIVED',
-        title: `Components Received from ${srcLabel}`,
-        customMessage: `${dstLabel} received ${parsedQty} units of ${record.partNumber} from ${srcLabel}.`,
-        dedupeKey: `outward:${transferResult.transferId}:${destInfo.destinationTeam}`,
+        transactionDate: transferResult.outwardTransaction?.transactionDate || actualTransactionTimestamp,
+        type: isWipToFgStore ? 'WIP_FG_STORE_OUTWARD' : 'TEAM_OUTWARD_RECEIVED',
+        title: isWipToFgStore ? 'Stock Outward to FG Store' : `Components Received from ${srcLabel}`,
+        customMessage: isWipToFgStore
+          ? `${srcLabel} issued ${parsedQty} units of ${record.partNumber} to ${FG_STORE_LABEL}.`
+          : `${dstLabel} received ${parsedQty} units of ${record.partNumber} from ${srcLabel}.`,
+        dedupeKey: isWipToFgStore
+          ? `outward-fg-fla:${transferResult.transferId}`
+          : `outward:${transferResult.transferId}:${destInfo.destinationTeam}`,
       });
     }
 
@@ -1734,7 +1761,12 @@ const createDemoInventoryRouters = () => {
       filters: {
         availablePrograms: mergedPrograms,
         availableRacks: Array.from(
-          new Set([...PREDEFINED_RACKS.map((r) => r.toUpperCase()), ...activeAll.map((r) => r.rack).filter(Boolean)])
+          new Set([
+            ...(store.teamLocations || [])
+              .filter((l) => l.owningTeam === 'FLA' && l.active !== false)
+              .map((l) => l.normalizedName),
+            ...activeAll.map((r) => r.rack).filter(Boolean),
+          ])
         ).sort(),
         availableBins: Array.from(new Set(activeAll.map((r) => r.bin).filter(Boolean))).sort(),
       },
