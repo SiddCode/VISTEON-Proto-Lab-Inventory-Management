@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../common/Modal';
 import { stockService } from '../../services/stockService';
 import { teamInventoryService } from '../../services/teamInventoryService';
@@ -15,12 +15,16 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
   const [rack, setRack] = useState('');
   const [bin, setBin] = useState('');
   const [customBin, setCustomBin] = useState('');
+  const [supplierName, setSupplierName] = useState('');
+  const [supplierDetails, setSupplierDetails] = useState('');
   const [flaRacks, setFlaRacks] = useState(null);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [remarks, setRemarks] = useState('');
   const [inwardDate, setInwardDate] = useState(getTodayDate());
+  const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -51,7 +55,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
   );
 
   React.useEffect(() => {
-    if (part) {
+    if (part && isOpen) {
       const displayRack =
         rackOptions.find((r) => r.value.toUpperCase() === String(part.rack || '').trim().toUpperCase())
           ?.value ||
@@ -61,12 +65,20 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
       setRack(displayRack);
       setBin((part.bin || 'BIN-01').toUpperCase());
       setCustomBin('');
+      setSupplierName(part.supplierName || '');
+      setSupplierDetails(part.supplierDetails || '');
       setQuantity('');
       setReferenceNumber('');
       setRemarks('');
       setError('');
+      setIdempotencyKey(
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `rcv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      );
+      submitLockRef.current = false;
     }
-  }, [part, rackOptions]);
+  }, [part, isOpen, rackOptions]);
 
   if (!part) return null;
 
@@ -74,6 +86,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     const parsedQty = Number(quantity);
     if (!quantity || isNaN(parsedQty) || parsedQty <= 0) {
       setError('Please enter a valid received quantity greater than 0');
@@ -88,6 +101,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     setError('');
 
@@ -99,9 +113,12 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
         rack: cleanRackUpper,
         bin: effectiveBin,
         storageBox: `${cleanRackUpper} / ${effectiveBin}`,
+        supplierName: supplierName.trim(),
+        supplierDetails: supplierDetails.trim(),
         referenceNumber: referenceNumber.trim(),
         remarks: remarks.trim(),
         inwardDate,
+        idempotencyKey,
       };
 
       const res = await stockService.receiveStock(payload);
@@ -118,6 +135,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
       notifyError(msg);
     } finally {
       setSubmitting(false);
+      submitLockRef.current = false;
     }
   };
 
@@ -238,6 +256,34 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
                 className="w-full mt-2 px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220]"
               />
             )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Supplier Name & Supplier Details */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              Supplier Name <span className="text-gray-400 font-normal">(Optional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. Bosch Automotive"
+              value={supplierName}
+              onChange={(e) => setSupplierName(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+              Supplier Details <span className="text-gray-400 font-normal">(Optional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. Plant / Contact / Invoice"
+              value={supplierDetails}
+              onChange={(e) => setSupplierDetails(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+            />
           </div>
         </div>
 

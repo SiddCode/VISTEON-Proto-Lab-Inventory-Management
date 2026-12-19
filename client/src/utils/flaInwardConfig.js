@@ -18,6 +18,12 @@ export const FALLBACK_PROGRAMS = [
 
 export const DESTINATION_TEAMS = ['WIP PROTO', 'WIP VIPRA', 'WIP WARRANTY'];
 
+export const TEAM_KEY_TO_DISPLAY = {
+  WIP_PROTO: 'WIP PROTO',
+  WIP_VIPRA: 'WIP VIPRA',
+  WIP_WARRANTY: 'WIP WARRANTY',
+};
+
 export const EXISTING_FLA_RACKS = ['Rack A', 'Rack B', 'Rack C', 'Rack D'];
 export const FIXED_ADDITIONAL_FLA_RACKS = ['FG-K Rack', 'FG-L Rack', 'FG-M Rack'];
 export const PREDEFINED_FLA_RACKS = [...EXISTING_FLA_RACKS, ...FIXED_ADDITIONAL_FLA_RACKS];

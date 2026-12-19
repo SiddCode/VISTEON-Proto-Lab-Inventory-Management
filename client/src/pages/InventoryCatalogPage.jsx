@@ -14,6 +14,8 @@ import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
 import BarcodeModal from '../components/inward/BarcodeModal';
 import PartDetailsModal from '../components/inward/PartDetailsModal';
+import EditPartModal from '../components/inward/EditPartModal';
+import DeletePartModal from '../components/inward/DeletePartModal';
 import AssignTeamLocationModal from '../components/inventory/AssignTeamLocationModal';
 import TeamStorageConfigPanel from '../components/inventory/TeamStorageConfigPanel';
 import RecentlyIssuedSection from '../components/inventory/RecentlyIssuedSection';
@@ -34,6 +36,9 @@ import {
   RefreshCw,
   Download,
   Eye,
+  Edit,
+  Trash2,
+  Printer,
   Barcode,
   ArrowDownToLine,
   ArrowRightLeft,
@@ -92,7 +97,35 @@ export default function InventoryCatalogPage() {
   const [detailsPartId, setDetailsPartId] = useState(null);
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
   const [barcodePart, setBarcodePart] = useState(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editPart, setEditPart] = useState(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletePartTarget, setDeletePartTarget] = useState(null);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
+
+  const handleOpenEditById = async (item) => {
+    try {
+      const res = await inventoryService.getInventoryById(item._id);
+      if (res?.success && res.item) {
+        setEditPart(res.item);
+        setEditModalOpen(true);
+      }
+    } catch (err) {
+      notifyError(err.response?.data?.message || 'Failed to load part details for editing.');
+    }
+  };
+
+  const handleOpenDeleteById = async (item) => {
+    if (!isAdmin) return;
+    try {
+      const res = await inventoryService.getInventoryById(item._id);
+      setDeletePartTarget(res?.item || item);
+      setDeleteModalOpen(true);
+    } catch {
+      setDeletePartTarget(item);
+      setDeleteModalOpen(true);
+    }
+  };
   const [locationBalance, setLocationBalance] = useState(null);
   const [issueRefreshKey, setIssueRefreshKey] = useState(0);
 
@@ -341,25 +374,59 @@ export default function InventoryCatalogPage() {
                       </td>
                       <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
                         <div className="inline-flex items-center gap-1">
+                          {/* 1. View Content */}
                           <button
-                            onClick={() => {
-                              setBarcodePart(item);
-                              setBarcodeModalOpen(true);
-                            }}
-                            className="p-1.5 text-gray-500 hover:text-[#F58220] hover:bg-orange-50 rounded"
-                            title="View Barcode"
-                          >
-                            <Barcode className="w-4 h-4" />
-                          </button>
-                          <button
+                            type="button"
                             onClick={() => {
                               setDetailsPartId(item._id);
                               setDetailsModalOpen(true);
                             }}
                             className="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded"
-                            title="View Details"
+                            title="View Content"
+                            aria-label="View Content"
                           >
-                            <Eye className="w-4 h-4" />
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 2. Edit */}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditById(item)}
+                            className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded"
+                            title="Edit"
+                            aria-label="Edit"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 3. Delete */}
+                          <button
+                            type="button"
+                            disabled={!isAdmin}
+                            onClick={() => handleOpenDeleteById(item)}
+                            className={`p-1.5 rounded ${
+                              isAdmin
+                                ? 'text-gray-500 hover:text-rose-700 hover:bg-rose-50'
+                                : 'text-gray-300 cursor-not-allowed'
+                            }`}
+                            title={isAdmin ? 'Delete' : 'Delete (ADMIN only)'}
+                            aria-label="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 4. Print */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBarcodePart(item);
+                              setBarcodeModalOpen(true);
+                            }}
+                            className="p-1.5 text-[#F58220] hover:text-[#DF7215] hover:bg-orange-50 rounded"
+                            title="Print"
+                            aria-label="Print"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
@@ -585,6 +652,26 @@ export default function InventoryCatalogPage() {
           setBarcodePart(p);
           setBarcodeModalOpen(true);
         }}
+      />
+
+      <EditPartModal
+        isOpen={editModalOpen}
+        onClose={() => {
+          setEditModalOpen(false);
+          setEditPart(null);
+        }}
+        part={editPart}
+        onSuccess={() => fetchData()}
+      />
+
+      <DeletePartModal
+        isOpen={deleteModalOpen}
+        onClose={() => {
+          setDeleteModalOpen(false);
+          setDeletePartTarget(null);
+        }}
+        part={deletePartTarget}
+        onSuccess={() => fetchData()}
       />
     </div>
   );

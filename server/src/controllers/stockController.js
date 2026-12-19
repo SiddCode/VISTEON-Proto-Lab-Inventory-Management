@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
@@ -10,14 +11,18 @@ const {
   ROLE_TO_TEAM,
 } = require('../config/constants');
 const { generateTxnId } = require('./inventoryController');
-const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
-const { resolveOutwardDestination, resolveInwardTimestamp } = require('../utils/programHelper');
+const { executeAtomicTeamTransfer, supportsMongoTransactions } = require('../utils/atomicTransfer');
+const {
+  resolveOutwardDestination,
+  resolveWipDestination,
+  resolveInwardTimestamp,
+} = require('../utils/programHelper');
 const { isValidFlaRack, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const { createTeamNotification } = require('./notificationController');
 
-// @desc    Receive additional stock for an existing part (Inward Receipt)
+// @desc    Receive additional stock for an existing part (Inward Receipt / Request Additional Quantity)
 // @route   POST /api/stock/inward
-// @access  Private
+// @access  Private (ADMIN, FLA)
 const receiveStock = async (req, res, next) => {
   try {
     const {
@@ -26,12 +31,19 @@ const receiveStock = async (req, res, next) => {
       rack,
       bin,
       storageBox,
+      supplierName,
+      supplierDetails,
+      trackingId,
+      poNumber,
+      destination,
+      minStockThreshold,
       remarks,
       referenceNumber,
       inwardDate,
+      idempotencyKey,
     } = req.body;
 
-    if (!inventoryRecordId || !quantity) {
+    if (!inventoryRecordId || quantity === undefined || quantity === null || quantity === '') {
       return res.status(400).json({
         success: false,
         message: 'Please provide Inventory Record ID and Quantity',
@@ -39,38 +51,26 @@ const receiveStock = async (req, res, next) => {
     }
 
     const parsedQty = Number(quantity);
-    if (isNaN(parsedQty) || parsedQty <= 0) {
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
       return res.status(400).json({
         success: false,
         message: 'Received quantity must be a positive number greater than zero',
       });
     }
 
-    const effectiveDate = resolveInwardTimestamp(inwardDate);
-
-    // Atomic update to prevent race conditions
-    const updateFields = {
-      $inc: { availableQuantity: parsedQty },
-      $set: {
-        lastInwardDate: effectiveDate,
-        updatedBy: req.user?._id,
-      },
-    };
-
-    // If rack/bin updated
-    if (rack && rack.trim()) {
-      updateFields.$set.rack = rack.trim().toUpperCase();
-    }
-    if (bin && bin.trim()) {
-      updateFields.$set.bin = bin.trim().toUpperCase();
-    }
-    if (storageBox && storageBox.trim() && (!rack || !bin)) {
-      if (storageBox.includes('/')) {
-        const parts = storageBox.split('/');
-        updateFields.$set.rack = parts[0].trim().toUpperCase();
-        updateFields.$set.bin = parts[1].trim().toUpperCase();
-      } else {
-        updateFields.$set.bin = storageBox.trim().toUpperCase();
+    // Idempotency protection prevents double stock addition on repeat confirms
+    const cleanIdempotencyKey = idempotencyKey ? String(idempotencyKey).trim() : '';
+    if (cleanIdempotencyKey) {
+      const existingTxn = await StockTransaction.findOne({ idempotencyKey: cleanIdempotencyKey }).lean();
+      if (existingTxn) {
+        const existingItem = await InventoryRecord.findById(existingTxn.inventoryRecord).lean();
+        return res.status(200).json({
+          success: true,
+          alreadyProcessed: true,
+          message: `Inward receipt already recorded (${existingTxn.transactionId}).`,
+          item: existingItem,
+          transaction: existingTxn,
+        });
       }
     }
 
@@ -82,77 +82,211 @@ const receiveStock = async (req, res, next) => {
       });
     }
 
-    if (updateFields.$set.rack && updateFields.$set.rack !== existingRecord.rack) {
-      if (!(await isValidFlaRack(updateFields.$set.rack))) {
+    const effectiveDate = resolveInwardTimestamp(inwardDate);
+
+    // Build non-destructive updates (preserve existing rack/bin defaults unless explicitly changed)
+    const setFields = {
+      lastInwardDate: effectiveDate,
+      updatedBy: req.user?._id,
+    };
+
+    if (rack && rack.trim()) {
+      setFields.rack = rack.trim().toUpperCase();
+    }
+    if (bin && bin.trim()) {
+      setFields.bin = bin.trim().toUpperCase();
+    }
+    if (storageBox && storageBox.trim() && (!rack || !bin)) {
+      if (storageBox.includes('/')) {
+        const parts = storageBox.split('/');
+        setFields.rack = parts[0].trim().toUpperCase();
+        setFields.bin = parts[1].trim().toUpperCase();
+      } else {
+        setFields.bin = storageBox.trim().toUpperCase();
+      }
+    }
+
+    if (setFields.rack && setFields.rack !== existingRecord.rack) {
+      if (!(await isValidFlaRack(setFields.rack))) {
         const allowedLabels = await getActiveFlaRackLabels();
         return res.status(400).json({
           success: false,
-          message: `Invalid or inactive Rack '${updateFields.$set.rack}'. Allowed active FLA racks: ${allowedLabels.join(', ')}.`,
+          message: `Invalid or inactive Rack '${setFields.rack}'. Allowed active FLA racks: ${allowedLabels.join(', ')}.`,
         });
       }
     }
 
-    const finalRack = updateFields.$set.rack || existingRecord.rack || 'RACK-01';
-    const finalBin = updateFields.$set.bin || existingRecord.bin || 'BIN-01';
-    updateFields.$set.storageBox = `${finalRack} / ${finalBin}`;
+    if (supplierName !== undefined && String(supplierName).trim()) {
+      setFields.supplierName = String(supplierName).trim();
+    }
+    if (supplierDetails !== undefined && String(supplierDetails).trim()) {
+      setFields.supplierDetails = String(supplierDetails).trim();
+    }
+    if (poNumber !== undefined && String(poNumber).trim()) {
+      setFields.poNumber = String(poNumber).trim().toUpperCase();
+    }
+    if (minStockThreshold !== undefined && minStockThreshold !== '') {
+      const parsedThresh = Number(minStockThreshold);
+      if (isNaN(parsedThresh) || parsedThresh < 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Minimum Stock Threshold must be a non-negative number',
+        });
+      }
+      setFields.minStockThreshold = parsedThresh;
+    }
+    if (destination !== undefined && String(destination).trim()) {
+      try {
+        const destInfo = resolveWipDestination(destination, { required: false });
+        if (destInfo.destinationTeam) {
+          setFields.destinationTeam = destInfo.destinationTeam;
+          setFields.destinationTeamLabel = destInfo.destinationTeamLabel;
+        }
+      } catch (destErr) {
+        return res.status(destErr.statusCode || 400).json({ success: false, message: destErr.message });
+      }
+    }
+    if (trackingId && String(trackingId).trim() && !existingRecord.trackingId) {
+      const cleanTrk = String(trackingId).trim().toUpperCase();
+      const trkTaken = await InventoryRecord.findOne({
+        trackingId: cleanTrk,
+        _id: { $ne: existingRecord._id },
+      }).lean();
+      if (trkTaken) {
+        return res.status(409).json({
+          success: false,
+          message: `Tracking ID '${cleanTrk}' is already registered in the system.`,
+        });
+      }
+      setFields.trackingId = cleanTrk;
+    }
 
-    const updatedRecord = await InventoryRecord.findOneAndUpdate(
-      { _id: inventoryRecordId, active: true },
-      updateFields,
-      { new: true }
-    );
+    const finalRack = setFields.rack || existingRecord.rack || 'RACK-01';
+    const finalBin = setFields.bin || existingRecord.bin || 'BIN-01';
+    setFields.storageBox = `${finalRack} / ${finalBin}`;
 
-    // Sync FLA Central Inventory balance in TeamInventory
-    await TeamInventory.findOneAndUpdate(
-      { inventoryRecord: updatedRecord._id, owningTeam: 'FLA' },
-      {
-        $inc: { receivedQuantity: parsedQty },
-        $set: {
-          availableQuantity: updatedRecord.availableQuantity,
-          rack: updatedRecord.rack,
-          bin: updatedRecord.bin,
-          assignedLocation: updatedRecord.storageBox,
-          receivedDate: effectiveDate,
-          lastTransferredBy: req.user?._id,
-          active: true,
+    const updateFields = {
+      $inc: { availableQuantity: parsedQty },
+      $set: setFields,
+    };
+
+    const runInwardWrite = async (session = null) => {
+      const opts = session ? { new: false, session } : { new: false };
+      const preUpdateDoc = await InventoryRecord.findOneAndUpdate(
+        { _id: inventoryRecordId, active: true },
+        updateFields,
+        opts
+      );
+      if (!preUpdateDoc) {
+        const notFoundErr = new Error('Inventory record not found or inactive');
+        notFoundErr.statusCode = 404;
+        throw notFoundErr;
+      }
+
+      const previousQuantity = Number(preUpdateDoc.availableQuantity) || 0;
+      const newQuantity = previousQuantity + parsedQty;
+      const updatedRecord = await InventoryRecord.findById(preUpdateDoc._id, null, session ? { session } : {});
+
+      await TeamInventory.findOneAndUpdate(
+        { inventoryRecord: updatedRecord._id, owningTeam: 'FLA' },
+        {
+          $inc: { receivedQuantity: parsedQty },
+          $set: {
+            availableQuantity: newQuantity,
+            rack: updatedRecord.rack,
+            pin: updatedRecord.bin,
+            bin: updatedRecord.bin,
+            assignedLocation: updatedRecord.storageBox,
+            receivedDate: effectiveDate,
+            lastTransferredBy: req.user?._id,
+            active: true,
+          },
+          $setOnInsert: {
+            inventoryRecord: updatedRecord._id,
+            owningTeam: 'FLA',
+          },
         },
-        $setOnInsert: {
-          inventoryRecord: updatedRecord._id,
-          owningTeam: 'FLA',
-        },
-      },
-      { upsert: true, new: true }
-    );
+        session ? { upsert: true, new: true, session } : { upsert: true, new: true }
+      );
 
-    // Create immutable stock transaction
-    const transaction = await StockTransaction.create({
-      transactionId: generateTxnId(TRANSACTION_TYPES.INWARD),
-      type: TRANSACTION_TYPES.INWARD,
-      inventoryRecord: updatedRecord._id,
-      partNumber: updatedRecord.partNumber,
-      mpn: updatedRecord.mpn,
-      trackingId: updatedRecord.trackingId,
-      barcode: updatedRecord.barcode,
-      program: updatedRecord.program,
-      rack: updatedRecord.rack,
-      bin: updatedRecord.bin,
-      storageBox: updatedRecord.storageBox,
-      quantity: parsedQty,
-      transactionDate: effectiveDate,
-      destinationTeam: 'FLA',
-      referenceNumber: referenceNumber ? referenceNumber.trim() : '',
-      remarks: remarks ? remarks.trim() : 'Stock Inward Receipt',
-      processedBy: req.user?._id,
-      processedByName: req.user?.name || 'System Operator',
-    });
+      const effectiveSupplierName =
+        (supplierName !== undefined ? String(supplierName).trim() : '') || updatedRecord.supplierName || '';
+      const effectiveSupplierDetails =
+        (supplierDetails !== undefined ? String(supplierDetails).trim() : '') || updatedRecord.supplierDetails || '';
+      const effectivePo = setFields.poNumber || updatedRecord.poNumber || '';
+
+      const txnPayload = {
+        transactionId: generateTxnId(TRANSACTION_TYPES.INWARD),
+        type: TRANSACTION_TYPES.INWARD,
+        inventoryRecord: updatedRecord._id,
+        partNumber: updatedRecord.partNumber,
+        mpn: updatedRecord.mpn,
+        trackingId: updatedRecord.trackingId || '',
+        barcode: updatedRecord.barcode,
+        program: updatedRecord.program,
+        rack: updatedRecord.rack,
+        bin: updatedRecord.bin,
+        storageBox: updatedRecord.storageBox,
+        quantity: parsedQty,
+        previousQuantity,
+        newQuantity,
+        transactionDate: effectiveDate,
+        destinationTeam: 'FLA',
+        recipient: 'FLA Central Inventory',
+        supplierName: effectiveSupplierName,
+        supplierDetails: effectiveSupplierDetails,
+        poNumber: effectivePo,
+        referenceNumber: referenceNumber ? String(referenceNumber).trim() : effectivePo || '',
+        remarks: remarks ? String(remarks).trim() : 'Additional Inward Receipt',
+        processedBy: req.user?._id,
+        processedByName: req.user?.name || 'System Operator',
+        ...(cleanIdempotencyKey ? { idempotencyKey: cleanIdempotencyKey } : {}),
+      };
+
+      const createdDocs = session
+        ? await StockTransaction.create([txnPayload], { session })
+        : [await StockTransaction.create(txnPayload)];
+
+      return { updatedRecord, transaction: createdDocs[0] };
+    };
+
+    let result;
+    if (supportsMongoTransactions()) {
+      const session = await mongoose.startSession();
+      try {
+        await session.withTransaction(async () => {
+          result = await runInwardWrite(session);
+        });
+      } finally {
+        await session.endSession();
+      }
+    } else {
+      result = await runInwardWrite(null);
+    }
 
     res.status(201).json({
       success: true,
-      message: `Successfully received ${parsedQty} units for Part ${updatedRecord.partNumber}. New available stock: ${updatedRecord.availableQuantity}.`,
-      item: updatedRecord,
-      transaction,
+      message: `Successfully received ${parsedQty} units for Part ${result.updatedRecord.partNumber}. New available stock: ${result.updatedRecord.availableQuantity}.`,
+      item: result.updatedRecord,
+      transaction: result.transaction,
     });
   } catch (err) {
+    if (err.code === 11000 && err.keyPattern?.idempotencyKey && req.body?.idempotencyKey) {
+      const existingTxn = await StockTransaction.findOne({ idempotencyKey: String(req.body.idempotencyKey).trim() }).lean();
+      if (existingTxn) {
+        const existingItem = await InventoryRecord.findById(existingTxn.inventoryRecord).lean();
+        return res.status(200).json({
+          success: true,
+          alreadyProcessed: true,
+          message: `Inward receipt already recorded (${existingTxn.transactionId}).`,
+          item: existingItem,
+          transaction: existingTxn,
+        });
+      }
+    }
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
     next(err);
   }
 };

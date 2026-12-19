@@ -13,6 +13,7 @@ const {
   createPart,
   updatePart,
   deletePart,
+  deactivatePart,
 } = require('../controllers/inventoryController');
 
 const {
@@ -43,10 +44,12 @@ router.route('/')
   .get(protect, authorize('ADMIN', 'FLA'), getInventory)
   .post(protect, authorize('ADMIN', 'FLA'), createPart);
 
-// Single record routes — Restricted to ADMIN and FLA (delete ADMIN only)
+// Single record routes — Restricted to ADMIN and FLA (delete/deactivate ADMIN only)
 router.route('/:id')
   .get(protect, authorize('ADMIN', 'FLA'), getInventoryById)
   .patch(protect, authorize('ADMIN', 'FLA'), updatePart)
   .delete(protect, authorize('ADMIN'), deletePart);
+
+router.patch('/:id/deactivate', protect, authorize('ADMIN'), deactivatePart);
 
 module.exports = router;

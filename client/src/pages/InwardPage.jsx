@@ -12,6 +12,8 @@ import BulkBarcodePrintModal from '../components/inward/BulkBarcodePrintModal';
 import ReceiveStockModal from '../components/inward/ReceiveStockModal';
 import PartDetailsModal from '../components/inward/PartDetailsModal';
 import EditPartModal from '../components/inward/EditPartModal';
+import DeletePartModal from '../components/inward/DeletePartModal';
+import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import {
   TABLE_SCROLL_CONTAINER,
@@ -34,6 +36,7 @@ import {
   RefreshCw,
   Barcode,
   Printer,
+  Trash2,
   ChevronDown,
   Layers,
   MapPin,
@@ -45,6 +48,8 @@ export default function InwardPage() {
   const [searchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') || '';
   const initialStockStatus = searchParams.get('stockStatus') || 'ALL';
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const { notifySuccess, notifyError } = useNotification();
 
   const [items, setItems] = useState([]);
@@ -89,6 +94,8 @@ export default function InwardPage() {
   const [detailsPartId, setDetailsPartId] = useState(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editPart, setEditPart] = useState(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletePartTarget, setDeletePartTarget] = useState(null);
 
   const fetchInventory = async () => {
     setLoading(true);
@@ -523,7 +530,7 @@ export default function InwardPage() {
                         )}
                       </td>
 
-                      {/* Col 2 Frozen: Actions */}
+                      {/* Col 2 Frozen: Actions (1. View Content, 2. Edit, 3. Delete, 4. Print) */}
                       <td
                         className={`${TD_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center ${
                           isSelected
@@ -532,53 +539,66 @@ export default function InwardPage() {
                         }`}
                       >
                         <div className="inline-flex items-center gap-1">
-                          {/* Receive Stock */}
+                          {/* 1. View Content */}
                           <button
-                            onClick={() => {
-                              setSelectedPart(part);
-                              setReceiveModalOpen(true);
-                            }}
-                            className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] rounded-md shadow-2xs transition-colors"
-                            title="Receive additional stock"
-                          >
-                            <ArrowDownToLine className="w-3 h-3" />
-                            <span className="hidden sm:inline">Receive</span>
-                          </button>
-
-                          {/* Print Barcode Label */}
-                          <button
-                            onClick={() => {
-                              setBarcodePart(part);
-                              setBarcodeModalOpen(true);
-                            }}
-                            className="p-1 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded"
-                            title="View / Print Barcode Label"
-                          >
-                            <Printer className="w-3.5 h-3.5 text-[#F58220]" />
-                          </button>
-
-                          {/* View Details */}
-                          <button
+                            type="button"
                             onClick={() => {
                               setDetailsPartId(part._id);
                               setDetailsModalOpen(true);
                             }}
-                            className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded"
-                            title="View Details"
+                            className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
+                            title="View Content"
+                            aria-label="View Content"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
 
-                          {/* Edit Metadata */}
+                          {/* 2. Edit */}
                           <button
+                            type="button"
                             onClick={() => {
                               setEditPart(part);
                               setEditModalOpen(true);
                             }}
-                            className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded"
-                            title="Edit Metadata (Rack / Bin / Threshold)"
+                            className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded"
+                            title="Edit"
+                            aria-label="Edit"
                           >
                             <Edit className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 3. Delete */}
+                          <button
+                            type="button"
+                            disabled={!isAdmin}
+                            onClick={() => {
+                              if (!isAdmin) return;
+                              setDeletePartTarget(part);
+                              setDeleteModalOpen(true);
+                            }}
+                            className={`p-1.5 rounded ${
+                              isAdmin
+                                ? 'text-gray-500 hover:text-rose-700 hover:bg-rose-50'
+                                : 'text-gray-300 cursor-not-allowed'
+                            }`}
+                            title={isAdmin ? 'Delete' : 'Delete (ADMIN only)'}
+                            aria-label="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* 4. Print */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBarcodePart(part);
+                              setBarcodeModalOpen(true);
+                            }}
+                            className="p-1.5 text-[#F58220] hover:text-[#DF7215] hover:bg-orange-50 rounded"
+                            title="Print"
+                            aria-label="Print"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
@@ -761,6 +781,16 @@ export default function InwardPage() {
           setEditPart(null);
         }}
         part={editPart}
+        onSuccess={() => fetchInventory()}
+      />
+
+      <DeletePartModal
+        isOpen={deleteModalOpen}
+        onClose={() => {
+          setDeleteModalOpen(false);
+          setDeletePartTarget(null);
+        }}
+        part={deletePartTarget}
         onSuccess={() => fetchInventory()}
       />
     </div>

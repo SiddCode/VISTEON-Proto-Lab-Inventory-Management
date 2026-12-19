@@ -1622,6 +1622,28 @@ const runSuite = async () => {
     const warNames = (warView.data.racks || []).map((r) => r.name);
     assert(warNames.includes('WARRANTY-RACK-9') && !warNames.includes('Rack N') && !warNames.includes('Proto K Rack') && !warNames.includes('VIPRA-RACK-9'), `WARRANTY rack isolation failed: ${warNames.join(', ')}`);
 
+    // Verify new active racks appear immediately in inventory filter dropdowns ONLY for the owning team
+    const flaInvFiltersRes = await apiCall('GET', '/api/inventory?limit=5', null, tokens.FLA);
+    assert(
+      flaInvFiltersRes.status === 200 &&
+        flaInvFiltersRes.data.filters.availableRacks.includes('RACK N') &&
+        !flaInvFiltersRes.data.filters.availableRacks.includes('RACK INACTIVE-Z') &&
+        !flaInvFiltersRes.data.filters.availableRacks.includes('PROTO K RACK'),
+      `FLA inventory availableRacks mismatch: ${JSON.stringify(flaInvFiltersRes.data.filters?.availableRacks)}`
+    );
+    for (const [roleKey, expectedRack] of [
+      ['WIP_PROTO', 'Proto K Rack'],
+      ['WIP_VIPRA', 'VIPRA-RACK-9'],
+      ['WIP_WARRANTY', 'WARRANTY-RACK-9'],
+    ]) {
+      const teamInvRes = await apiCall('GET', '/api/team-inventory?limit=5', null, tokens[roleKey]);
+      const rList = teamInvRes.data.filters?.availableRacks || [];
+      assert(
+        teamInvRes.status === 200 && rList.includes(expectedRack) && !rList.includes('Rack N'),
+        `${roleKey} team-inventory availableRacks mismatch: ${JSON.stringify(rList)}`
+      );
+    }
+
     // FLA can inward into active Admin-created Rack N, but NOT into Inactive Rack Inactive-Z
     const inwardInactiveReject = await apiCall(
       'POST',
@@ -1676,7 +1698,182 @@ const runSuite = async () => {
 
     console.log('[PASS] 19. Admin-only Rack Customization, active/inactive status, occupied delete protection, and strict team isolation verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (19/19 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 20. Duplicate Part Detection, Additional Quantity History & Protected Delete
+    // -------------------------------------------------------------------------
+    // Reactivate Rack A/B or use active Rack A for clean inward creation
+    const aggCreateRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-AGG-50',
+        mpn: 'MPN-AGG-50',
+        supplierName: 'Bosch Original',
+        supplierDetails: 'Nashik Plant Batch-1',
+        destination: 'WIP PROTO',
+        program: 'Skoda',
+        quantity: 50,
+        minStockThreshold: 10,
+        rack: 'Rack A',
+        bin: 'BIN-01',
+        remarks: 'First registration batch',
+      },
+      tokens.FLA
+    );
+    assert(aggCreateRes.status === 201 && aggCreateRes.data.item?.availableQuantity === 50, 'Failed creating PART-AGG-50 (qty 50)');
+    const aggPartId = aggCreateRes.data.item._id;
+    const aggOrigCreatedAt = aggCreateRes.data.item.createdAt;
+
+    // Different MPN / Program / distinct Tracking ID sharing Part Number must NOT combine
+    const diffMpnRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-AGG-50',
+        mpn: 'MPN-AGG-DIFFERENT',
+        destination: 'WIP PROTO',
+        program: 'Skoda',
+        quantity: 10,
+        minStockThreshold: 2,
+        rack: 'Rack B',
+        bin: 'BIN-01',
+      },
+      tokens.FLA
+    );
+    assert(diffMpnRes.status === 201, `Distinct MPN sharing Part Number must create separate component, got ${diffMpnRes.status}`);
+
+    // Submitting identical identity (PART-AGG-50 + MPN-AGG-50 + Skoda) MUST trigger 409 PART_ALREADY_EXISTS
+    const dupDetectRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-AGG-50',
+        mpn: 'MPN-AGG-50',
+        supplierName: 'Bosch Repeat',
+        destination: 'WIP PROTO',
+        program: 'Skoda',
+        quantity: 30,
+        minStockThreshold: 10,
+        rack: 'Rack A',
+        bin: 'BIN-01',
+      },
+      tokens.FLA
+    );
+    assert(
+      dupDetectRes.status === 409 &&
+        dupDetectRes.data.code === 'PART_ALREADY_EXISTS' &&
+        String(dupDetectRes.data.existingPart?._id) === String(aggPartId),
+      `Expected 409 PART_ALREADY_EXISTS, got ${dupDetectRes.status}: ${JSON.stringify(dupDetectRes.data)}`
+    );
+
+    // Cancel scenario: inventory remains 50 and only 1 component record matches MPN-AGG-50
+    const beforeAddList = await apiCall('GET', `/api/inventory?q=${encodeURIComponent('MPN-AGG-50')}`, null, tokens.FLA);
+    assert(beforeAddList.data.items.length === 1 && beforeAddList.data.items[0].availableQuantity === 50, 'Cancel on duplicate must leave stock at 50 and 1 record');
+
+    // Confirm Additional Inward (+30 -> 80) with idempotency protection
+    await new Promise((r) => setTimeout(r, 20));
+    const addInwIdemp = 'demo-inw-idemp-agg-30';
+    const addQtyRes = await apiCall(
+      'POST',
+      '/api/stock/inward',
+      {
+        inventoryRecordId: aggPartId,
+        quantity: 30,
+        supplierName: 'Continental India',
+        supplierDetails: 'Bengaluru Lot #2',
+        rack: 'Rack A',
+        bin: 'BIN-01',
+        remarks: 'Second inward lot',
+        idempotencyKey: addInwIdemp,
+      },
+      tokens.FLA
+    );
+    assert(addQtyRes.status === 201 && addQtyRes.data.item?.availableQuantity === 80, `Additional inward expected total 80, got ${addQtyRes.data.item?.availableQuantity}`);
+    assert(
+      addQtyRes.data.transaction?.previousQuantity === 50 &&
+        addQtyRes.data.transaction?.quantity === 30 &&
+        addQtyRes.data.transaction?.newQuantity === 80 &&
+        addQtyRes.data.transaction?.supplierName === 'Continental India' &&
+        addQtyRes.data.transaction?.supplierDetails === 'Bengaluru Lot #2',
+      `Additional inward transaction missing history snapshots: ${JSON.stringify(addQtyRes.data.transaction)}`
+    );
+
+    // Re-submit with same idempotencyKey -> must NOT double add (stays 80)
+    const addQtyDupRes = await apiCall(
+      'POST',
+      '/api/stock/inward',
+      {
+        inventoryRecordId: aggPartId,
+        quantity: 30,
+        supplierName: 'Continental India',
+        idempotencyKey: addInwIdemp,
+      },
+      tokens.FLA
+    );
+    assert(
+      addQtyDupRes.status === 200 &&
+        addQtyDupRes.data.alreadyProcessed === true &&
+        addQtyDupRes.data.item?.availableQuantity === 80,
+      'Duplicate confirm with same idempotencyKey must not double-add stock'
+    );
+
+    // Verify View Content details show 2 separate inward history records & original createdAt preserved
+    const aggDetailsRes = await apiCall('GET', `/api/inventory/${aggPartId}`, null, tokens.FLA);
+    assert(
+      aggDetailsRes.status === 200 &&
+        String(aggDetailsRes.data.item.createdAt) === String(aggOrigCreatedAt) &&
+        aggDetailsRes.data.transactions.length === 2 &&
+        aggDetailsRes.data.transactions[0].previousQuantity === 50 &&
+        aggDetailsRes.data.transactions[0].quantity === 30 &&
+        aggDetailsRes.data.transactions[0].newQuantity === 80 &&
+        aggDetailsRes.data.transactions[1].previousQuantity === 0 &&
+        aggDetailsRes.data.transactions[1].quantity === 50 &&
+        aggDetailsRes.data.transactions[1].newQuantity === 50,
+      `Expected 2 separate inward history entries (0->50, 50->80), got ${JSON.stringify(aggDetailsRes.data.transactions)}`
+    );
+
+    // Verify newest-first sorting places PART-AGG-50 at top of inventory list
+    const newestTopRes = await apiCall('GET', '/api/inventory?limit=5&page=1', null, tokens.FLA);
+    assert(String(newestTopRes.data.items[0]._id) === String(aggPartId), `Expected PART-AGG-50 at top after re-inward, got ${newestTopRes.data.items[0]?.partNumber}`);
+
+    // Delete protections: FLA gets 403; ADMIN gets 400 (cannot delete with stock/history -> deactivate instead)
+    const flaDelForbidden = await apiCall('DELETE', `/api/inventory/${aggPartId}`, null, tokens.FLA);
+    assert(flaDelForbidden.status === 403, `Expected 403 DELETE as FLA, got ${flaDelForbidden.status}`);
+
+    const adminDelUnsafe = await apiCall('DELETE', `/api/inventory/${aggPartId}`, null, tokens.ADMIN);
+    assert(
+      adminDelUnsafe.status === 400 && adminDelUnsafe.data.canDeactivateInstead === true,
+      `Expected 400 DELETE protection with canDeactivateInstead, got ${adminDelUnsafe.status}: ${JSON.stringify(adminDelUnsafe.data)}`
+    );
+
+    // ADMIN deactivates safely (history retained)
+    const adminDeactRes = await apiCall('PATCH', `/api/inventory/${aggPartId}/deactivate`, null, tokens.ADMIN);
+    assert(adminDeactRes.status === 200 && adminDeactRes.data.item?.active === false, 'ADMIN deactivate must succeed');
+    const histAfterDeact = await apiCall('GET', `/api/stock/transactions?q=${encodeURIComponent('PART-AGG-50')}`, null, tokens.FLA);
+    assert(histAfterDeact.status === 200 && histAfterDeact.data.transactions.length >= 2, 'Audit history must remain intact after deactivation');
+
+    // Clean unused component (0 stock, 0 transactions) CAN be deleted permanently by ADMIN
+    const emptyUnusedRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'PART-EMPTY-DEL',
+        mpn: 'MPN-EMPTY-DEL',
+        destination: 'WIP PROTO',
+        quantity: 0,
+        minStockThreshold: 1,
+        rack: 'Rack A',
+        bin: 'BIN-01',
+      },
+      tokens.FLA
+    );
+    assert(emptyUnusedRes.status === 201, 'Created 0-qty clean part for delete test');
+    const cleanDelRes = await apiCall('DELETE', `/api/inventory/${emptyUnusedRes.data.item._id}`, null, tokens.ADMIN);
+    assert(cleanDelRes.status === 200 && cleanDelRes.data.success, `Expected 200 deleting 0-stock 0-history component, got ${cleanDelRes.status}`);
+
+    console.log('[PASS] 20. Duplicate part detection, Request Additional Quantity atomic inward history, and protected Delete/Deactivate verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (20/20 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

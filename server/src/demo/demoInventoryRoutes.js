@@ -731,7 +731,14 @@ const createDemoInventoryRouters = () => {
       pagination,
       filters: {
         availablePrograms: mergedPrograms,
-        availableRacks: Array.from(new Set(activeAll.map((r) => r.rack).filter(Boolean))).sort(),
+        availableRacks: Array.from(
+          new Set([
+            ...(store.teamLocations || [])
+              .filter((l) => l.owningTeam === 'FLA' && l.active !== false)
+              .map((l) => l.normalizedName),
+            ...activeAll.map((r) => r.rack).filter(Boolean),
+          ])
+        ).sort(),
         availableBins: Array.from(new Set(binSource.map((r) => r.bin).filter(Boolean))).sort(),
         availableBoxes: Array.from(new Set(activeAll.map((r) => r.storageBox).filter(Boolean))).sort(),
       },
@@ -768,6 +775,7 @@ const createDemoInventoryRouters = () => {
       partNumber,
       mpn,
       supplierName = '',
+      supplierDetails = '',
       trackingId = '',
       program,
       customProgram,
@@ -824,12 +832,43 @@ const createDemoInventoryRouters = () => {
 
     const trackingUpper = trackingId ? String(trackingId).trim().toUpperCase() : '';
     const partUpper = String(partNumber).trim().toUpperCase();
+    const mpnUpper = String(mpn).trim().toUpperCase();
+    const cleanTrackingMode = trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY';
+
     if (trackingUpper) {
-      const duplicate = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
-      if (duplicate) {
+      const duplicateByTrk = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
+      if (duplicateByTrk) {
+        if (duplicateByTrk.partNumber === partUpper && duplicateByTrk.mpn === mpnUpper) {
+          return res.status(409).json({
+            success: false,
+            code: 'PART_ALREADY_EXISTS',
+            message: 'Part Number Already Exists',
+            existingPart: duplicateByTrk,
+          });
+        }
         return res.status(409).json({
           success: false,
-          message: `Tracking ID '${trackingUpper}' already exists in inventory.`,
+          message: `Tracking ID '${trackingUpper}' already exists in inventory (${duplicateByTrk.partNumber}).`,
+        });
+      }
+    }
+
+    if (cleanTrackingMode !== 'SERIALIZED') {
+      const matchedExisting = store.inventoryRecords.find(
+        (r) =>
+          r.active &&
+          r.partNumber === partUpper &&
+          r.mpn === mpnUpper &&
+          String(r.program || '') === String(resolvedProgram.program || '') &&
+          (r.trackingMode || 'QUANTITY') === 'QUANTITY' &&
+          (!trackingUpper || !r.trackingId || r.trackingId === trackingUpper)
+      );
+      if (matchedExisting) {
+        return res.status(409).json({
+          success: false,
+          code: 'PART_ALREADY_EXISTS',
+          message: 'Part Number Already Exists',
+          existingPart: matchedExisting,
         });
       }
     }
@@ -843,15 +882,16 @@ const createDemoInventoryRouters = () => {
     const newRecord = {
       _id: newObjectId(),
       partNumber: partUpper,
-      mpn: String(mpn).trim().toUpperCase(),
+      mpn: mpnUpper,
       supplierName: String(supplierName || '').trim(),
+      supplierDetails: String(supplierDetails || '').trim(),
       trackingId: trackingUpper,
       barcode,
       program: resolvedProgram.program,
       destinationTeam: destInfo.destinationTeam,
       destinationTeamLabel: destInfo.destinationTeamLabel,
       poNumber: poNumber ? String(poNumber).trim().toUpperCase() : '',
-      trackingMode: trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY',
+      trackingMode: cleanTrackingMode,
       availableQuantity: parsedQty,
       minStockThreshold: Number(minStockThreshold) >= 0 ? Number(minStockThreshold) : 10,
       rack: rackUpper,
@@ -911,8 +951,12 @@ const createDemoInventoryRouters = () => {
         bin: binUpper,
         storageBox: newRecord.storageBox,
         quantity: parsedQty,
+        previousQuantity: 0,
+        newQuantity: parsedQty,
         transactionDate: effectiveDate,
         recipient: 'FLA Central Inventory',
+        supplierName: newRecord.supplierName || '',
+        supplierDetails: newRecord.supplierDetails || '',
         poNumber: newRecord.poNumber || '',
         referenceNumber: newRecord.poNumber || 'NEW-PART',
         remarks: newRecord.remarks || 'Initial part registration',
@@ -961,6 +1005,7 @@ const createDemoInventoryRouters = () => {
       partNumber,
       mpn,
       supplierName,
+      supplierDetails,
       trackingId,
       trackingMode,
       program,
@@ -989,6 +1034,9 @@ const createDemoInventoryRouters = () => {
     }
     if (supplierName !== undefined) {
       record.supplierName = supplierName ? String(supplierName).trim() : '';
+    }
+    if (supplierDetails !== undefined) {
+      record.supplierDetails = supplierDetails ? String(supplierDetails).trim() : '';
     }
     if (trackingId !== undefined) {
       const cleanTrkVal = trackingId ? String(trackingId).trim().toUpperCase() : '';
@@ -1075,16 +1123,64 @@ const createDemoInventoryRouters = () => {
     res.json({ success: true, item: record, message: 'Inventory metadata updated.' });
   });
 
-  // DELETE /api/inventory/:id (ADMIN only)
+  // DELETE /api/inventory/:id (ADMIN only; block if stock or transaction/request history exists)
   inventoryRouter.delete('/:id', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
     const store = ensureDemoInitialized();
-    const record = store.inventoryRecords.find((r) => String(r._id) === String(req.params.id) && r.active);
+    const idx = store.inventoryRecords.findIndex((r) => String(r._id) === String(req.params.id));
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found' });
+    }
+    const record = store.inventoryRecords[idx];
+    const teamBalances = store.teamInventories.filter((b) => String(b.inventoryRecord) === String(record._id));
+    const teamStock = teamBalances.reduce((sum, b) => sum + Math.max(0, Number(b.availableQuantity) || 0), 0);
+    const totalStock = Math.max(Number(record.availableQuantity) || 0, teamStock);
+    const txnCount = store.transactions.filter((t) => String(t.inventoryRecord) === String(record._id)).length;
+    const reqCount = (store.requests || []).filter(
+      (rq) =>
+        String(rq.inventoryRecord) === String(record._id) ||
+        (rq.items || []).some((it) => String(it.inventoryRecord) === String(record._id))
+    ).length;
+
+    if (totalStock > 0 || txnCount > 0 || reqCount > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'DELETE_UNSAFE_USE_DEACTIVATE',
+        canDeactivateInstead: true,
+        stockQuantity: totalStock,
+        transactionCount: txnCount,
+        requestCount: reqCount,
+        message: `Cannot permanently delete '${record.partNumber}': this component has ${totalStock} unit(s) of stock and/or ${txnCount} stock movement transaction(s) that must be retained for audit history. Please deactivate this component instead.`,
+      });
+    }
+
+    store.teamInventories = store.teamInventories.filter((b) => String(b.inventoryRecord) !== String(record._id));
+    store.inventoryRecords.splice(idx, 1);
+    res.json({
+      success: true,
+      message: `Component ${record.partNumber} deleted permanently (no stock or audit history existed).`,
+    });
+  });
+
+  // PATCH /api/inventory/:id/deactivate (ADMIN only — preserves audit history)
+  inventoryRouter.patch('/:id/deactivate', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
+    const store = ensureDemoInitialized();
+    const record = store.inventoryRecords.find((r) => String(r._id) === String(req.params.id));
     if (!record) {
       return res.status(404).json({ success: false, message: 'Inventory record not found' });
     }
     record.active = false;
+    record.updatedBy = req.user._id;
     record.updatedAt = new Date();
-    res.json({ success: true, message: 'Inventory record archived.' });
+    store.teamInventories.forEach((b) => {
+      if (String(b.inventoryRecord) === String(record._id)) {
+        b.active = false;
+      }
+    });
+    res.json({
+      success: true,
+      item: record,
+      message: `Component ${record.partNumber} deactivated while preserving audit history.`,
+    });
   });
 
   // =========================================================================
@@ -1094,16 +1190,48 @@ const createDemoInventoryRouters = () => {
 
   stockRouter.post('/inward', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
-    const { inventoryRecordId, quantity, rack, bin, remarks = '', referenceNumber = '', inwardDate } = req.body;
+    const {
+      inventoryRecordId,
+      quantity,
+      rack,
+      bin,
+      supplierName,
+      supplierDetails,
+      trackingId,
+      poNumber,
+      destination,
+      minStockThreshold,
+      remarks = '',
+      referenceNumber = '',
+      inwardDate,
+      idempotencyKey,
+    } = req.body;
     const parsedQty = Number(quantity);
     if (!inventoryRecordId || !Number.isFinite(parsedQty) || parsedQty <= 0) {
       return res.status(400).json({ success: false, message: 'Valid Inventory Record ID and positive quantity required.' });
     }
+
+    const cleanIdemp = idempotencyKey ? String(idempotencyKey).trim() : '';
+    if (cleanIdemp) {
+      const dupTxn = store.transactions.find((t) => t.idempotencyKey && t.idempotencyKey === cleanIdemp);
+      if (dupTxn) {
+        const rec = store.inventoryRecords.find((r) => String(r._id) === String(dupTxn.inventoryRecord));
+        return res.status(200).json({
+          success: true,
+          alreadyProcessed: true,
+          item: rec,
+          transaction: dupTxn,
+          message: `Inward receipt already recorded (${dupTxn.transactionId}).`,
+        });
+      }
+    }
+
     const record = store.inventoryRecords.find((r) => String(r._id) === String(inventoryRecordId) && r.active);
     if (!record) {
       return res.status(404).json({ success: false, message: 'Inventory record not found.' });
     }
 
+    let nextRack = record.rack;
     if (rack && rack.trim()) {
       const rUpper = rack.trim().toUpperCase();
       if (rUpper !== record.rack && !isAllowedDemoFlaRack(store, rUpper)) {
@@ -1112,14 +1240,55 @@ const createDemoInventoryRouters = () => {
           message: `Invalid or inactive Rack '${rack}'. Allowed: ${getActiveDemoFlaRackLabels(store).join(', ')}.`,
         });
       }
-      record.rack = rUpper;
+      nextRack = rUpper;
     }
+
+    if (destination !== undefined && String(destination).trim()) {
+      try {
+        const destInfo = resolveWipDestination(destination, { required: false });
+        if (destInfo.destinationTeam) {
+          record.destinationTeam = destInfo.destinationTeam;
+          record.destinationTeamLabel = destInfo.destinationTeamLabel;
+        }
+      } catch (destErr) {
+        return res.status(destErr.statusCode || 400).json({ success: false, message: destErr.message });
+      }
+    }
+
+    if (trackingId && String(trackingId).trim() && !record.trackingId) {
+      const cleanTrk = String(trackingId).trim().toUpperCase();
+      if (store.inventoryRecords.some((r) => String(r._id) !== String(record._id) && r.trackingId === cleanTrk)) {
+        return res.status(409).json({ success: false, message: `Tracking ID '${cleanTrk}' already exists in inventory.` });
+      }
+      record.trackingId = cleanTrk;
+    }
+
+    if (supplierName !== undefined && String(supplierName).trim()) {
+      record.supplierName = String(supplierName).trim();
+    }
+    if (supplierDetails !== undefined && String(supplierDetails).trim()) {
+      record.supplierDetails = String(supplierDetails).trim();
+    }
+    if (poNumber !== undefined && String(poNumber).trim()) {
+      record.poNumber = String(poNumber).trim().toUpperCase();
+    }
+    if (minStockThreshold !== undefined && minStockThreshold !== '') {
+      const parsedThresh = Number(minStockThreshold);
+      if (isNaN(parsedThresh) || parsedThresh < 0) {
+        return res.status(400).json({ success: false, message: 'Minimum Stock Threshold must be non-negative.' });
+      }
+      record.minStockThreshold = parsedThresh;
+    }
+
+    record.rack = nextRack;
     if (bin && bin.trim()) record.bin = bin.trim().toUpperCase();
     record.storageBox = `${record.rack} / ${record.bin}`;
 
     const now = new Date();
     const effectiveDate = resolveInwardTimestamp(inwardDate);
-    record.availableQuantity += parsedQty;
+    const previousQuantity = Number(record.availableQuantity) || 0;
+    const newQuantity = previousQuantity + parsedQty;
+    record.availableQuantity = newQuantity;
     record.lastInwardDate = effectiveDate;
     record.updatedBy = req.user._id;
     record.updatedAt = now;
@@ -1128,7 +1297,7 @@ const createDemoInventoryRouters = () => {
       (b) => String(b.inventoryRecord) === String(record._id) && b.owningTeam === 'FLA'
     );
     if (flaBal) {
-      flaBal.availableQuantity = record.availableQuantity;
+      flaBal.availableQuantity = newQuantity;
       flaBal.receivedQuantity = (flaBal.receivedQuantity || 0) + parsedQty;
       flaBal.receivedDate = effectiveDate;
       flaBal.rack = record.rack;
@@ -1145,21 +1314,27 @@ const createDemoInventoryRouters = () => {
       inventoryRecord: record._id,
       partNumber: record.partNumber,
       mpn: record.mpn,
-      trackingId: record.trackingId,
+      trackingId: record.trackingId || '',
       barcode: record.barcode,
       program: record.program,
       rack: record.rack,
       bin: record.bin,
       storageBox: record.storageBox,
       quantity: parsedQty,
+      previousQuantity,
+      newQuantity,
       transactionDate: effectiveDate,
       recipient: 'FLA Central Inventory',
-      referenceNumber: referenceNumber || 'INWARD-RECEIPT',
-      remarks: remarks || 'Additional stock received',
+      supplierName: (supplierName !== undefined ? String(supplierName).trim() : '') || record.supplierName || '',
+      supplierDetails: (supplierDetails !== undefined ? String(supplierDetails).trim() : '') || record.supplierDetails || '',
+      poNumber: record.poNumber || '',
+      referenceNumber: referenceNumber ? String(referenceNumber).trim() : record.poNumber || 'INWARD-RECEIPT',
+      remarks: remarks ? String(remarks).trim() : 'Additional Inward Receipt',
       processedBy: req.user._id,
       processedByName: req.user.name,
       sourceTeam: '',
       destinationTeam: 'FLA',
+      ...(cleanIdemp ? { idempotencyKey: cleanIdemp } : {}),
       createdAt: now,
       updatedAt: now,
     };

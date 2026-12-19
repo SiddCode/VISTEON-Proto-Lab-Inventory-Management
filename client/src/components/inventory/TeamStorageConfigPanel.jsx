@@ -293,6 +293,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
               Team <span className="text-red-500">*</span>
             </label>
             <select
+              required
               value={activeTeam}
               onChange={(e) => setSelectedTeam(e.target.value)}
               disabled={Boolean(forcedTeam)}
@@ -323,6 +324,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
               Status <span className="text-red-500">*</span>
             </label>
             <select
+              required
               value={newRackStatus}
               onChange={(e) => setNewRackStatus(e.target.value)}
               className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"

@@ -7,8 +7,15 @@ import { FileText, Calendar, Hash, MapPin, Package, User, Building, QrCode } fro
 export default function TransactionDetailsModal({ isOpen, onClose, transaction }) {
   if (!isOpen || !transaction) return null;
 
+  const isInward = transaction.type === 'INWARD' || transaction.type === 'TEAM_RECEIPT' || transaction.type === 'TRANSFER_IN';
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Outward Transaction Audit Record" maxWidth="max-w-xl">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={isInward ? 'Inward Transaction Audit Record' : 'Outward Transaction Audit Record'}
+      maxWidth="max-w-xl"
+    >
       <div className="space-y-4 text-xs">
         {/* Top Status Header */}
         <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
@@ -63,11 +70,25 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
           </h4>
 
           <div className="flex justify-between py-1 border-b border-gray-100">
-            <span className="text-gray-500">Outward Quantity:</span>
+            <span className="text-gray-500">{isInward ? 'Inward Quantity:' : 'Outward Quantity:'}</span>
             <span className="font-extrabold text-base text-[#F58220]">
               {transaction.quantity} units
             </span>
           </div>
+
+          {transaction.previousQuantity !== null && transaction.previousQuantity !== undefined && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Previous Quantity:</span>
+              <span className="font-mono font-semibold text-gray-800">{transaction.previousQuantity} units</span>
+            </div>
+          )}
+
+          {transaction.newQuantity !== null && transaction.newQuantity !== undefined && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Updated Total Quantity:</span>
+              <span className="font-mono font-bold text-emerald-700">{transaction.newQuantity} units</span>
+            </div>
+          )}
 
           {(transaction.sourceTeamLabel || transaction.sourceTeam) && (
             <div className="flex justify-between py-1 border-b border-gray-100">
@@ -94,6 +115,13 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
             <div className="flex justify-between py-1 border-b border-gray-100">
               <span className="text-gray-500">Supplier Name:</span>
               <span className="font-semibold text-gray-900">{transaction.supplierName}</span>
+            </div>
+          )}
+
+          {transaction.supplierDetails && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Supplier Details:</span>
+              <span className="font-medium text-gray-800">{transaction.supplierDetails}</span>
             </div>
           )}
 

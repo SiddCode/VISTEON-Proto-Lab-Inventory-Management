@@ -1,7 +1,9 @@
+const crypto = require('crypto');
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const TeamStorageLocation = require('../models/TeamStorageLocation');
 const StockTransaction = require('../models/StockTransaction');
+const ComponentRequest = require('../models/ComponentRequest');
 const Settings = require('../models/Settings');
 const {
   TRANSACTION_TYPES,
@@ -16,15 +18,19 @@ const {
   resolveProgramSelection,
   resolveWipDestination,
 } = require('../utils/programHelper');
-const { isValidFlaRack, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
+const {
+  isValidFlaRack,
+  getActiveFlaRackNamesSet,
+  getActiveFlaRackLabels,
+} = require('../utils/flaRackHelper');
 const { createTeamNotification } = require('./notificationController');
 
 // Generate unique transaction ID
 const generateTxnId = (type) => {
   const prefix = type === TRANSACTION_TYPES.INWARD ? 'TXN-INW' : 'TXN-OUT';
   const timestamp = Date.now().toString().slice(-6);
-  const random = Math.floor(1000 + Math.random() * 9000);
-  return `${prefix}-${timestamp}-${random}`;
+  const entropy = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `${prefix}-${timestamp}-${entropy}`;
 };
 
 // Generate unique barcode identifier (Code 128 compliant)
@@ -161,7 +167,7 @@ const getInventory = async (req, res, next) => {
       binQuery.rack = rack.toUpperCase().trim();
     }
 
-    const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc] = await Promise.all([
+    const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc, activeFlaRacksSet] = await Promise.all([
       InventoryRecord.find(query)
         .sort(sortOptions)
         .skip(skip)
@@ -174,6 +180,7 @@ const getInventory = async (req, res, next) => {
       InventoryRecord.distinct('bin', binQuery),
       InventoryRecord.distinct('storageBox', { active: true }),
       Settings.findOne().select('allowedPrograms').lean(),
+      getActiveFlaRackNamesSet(),
     ]);
 
     const mergedPrograms = mergeKnownPrograms(
@@ -195,7 +202,7 @@ const getInventory = async (req, res, next) => {
       },
       filters: {
         availablePrograms: mergedPrograms,
-        availableRacks: distinctRacks.filter(Boolean).sort(),
+        availableRacks: Array.from(new Set([...activeFlaRacksSet, ...distinctRacks.filter(Boolean)])).sort(),
         availableBins: distinctBins.filter(Boolean).sort(),
         availableBoxes: distinctBoxes.filter(Boolean).sort(),
       },
@@ -272,6 +279,7 @@ const createPart = async (req, res, next) => {
       partNumber,
       mpn,
       supplierName,
+      supplierDetails,
       trackingId,
       program,
       customProgram,
@@ -364,8 +372,10 @@ const createPart = async (req, res, next) => {
     const cleanPartNumber = partNumber.trim().toUpperCase();
     const cleanMpn = mpn.trim().toUpperCase();
     const cleanSupplierName = supplierName ? String(supplierName).trim() : '';
+    const cleanSupplierDetails = supplierDetails ? String(supplierDetails).trim() : '';
     const cleanTrackingId = trackingId ? String(trackingId).trim().toUpperCase() : '';
     const cleanPoNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
+    const cleanTrackingMode = trackingMode === 'SERIALIZED' ? 'SERIALIZED' : 'QUANTITY';
     // Always generate a unique Code 128 barcode safely on the backend (manual entry disallowed)
     const cleanBarcode = await generateGuaranteedUniqueBarcode();
     const parsedQty = Number(initialQty);
@@ -387,13 +397,49 @@ const createPart = async (req, res, next) => {
       });
     }
 
-    // Check Tracking ID uniqueness when supplied
+    // 1. Check Tracking ID uniqueness / duplicate component match when supplied
     if (cleanTrackingId) {
-      const existingTracking = await InventoryRecord.findOne({ trackingId: cleanTrackingId });
-      if (existingTracking) {
-        return res.status(400).json({
+      const existingByTracking = await InventoryRecord.findOne({ trackingId: cleanTrackingId }).lean();
+      if (existingByTracking) {
+        if (
+          existingByTracking.active &&
+          existingByTracking.partNumber === cleanPartNumber &&
+          existingByTracking.mpn === cleanMpn
+        ) {
+          return res.status(409).json({
+            success: false,
+            code: 'PART_ALREADY_EXISTS',
+            message: 'Part Number Already Exists',
+            existingPart: existingByTracking,
+          });
+        }
+        return res.status(409).json({
           success: false,
-          message: `Tracking ID '${cleanTrackingId}' is already registered in the system. Tracking IDs must be strictly unique.`,
+          message: `Tracking ID '${cleanTrackingId}' is already registered in the system (${existingByTracking.partNumber}). Tracking IDs must be strictly unique.`,
+        });
+      }
+    }
+
+    // 2. Existing component identity check (Part Number + MPN + Program + Tracking identity)
+    // Never combine separate components that differ by MPN, Program, Serialized mode, or distinct non-empty Tracking ID
+    if (cleanTrackingMode !== 'SERIALIZED') {
+      const identityMatches = await InventoryRecord.find({
+        active: true,
+        partNumber: cleanPartNumber,
+        mpn: cleanMpn,
+        program: resolvedProgram.program,
+        trackingMode: 'QUANTITY',
+      }).lean();
+
+      const matchedExisting = identityMatches.find(
+        (rec) => !cleanTrackingId || !rec.trackingId || rec.trackingId === cleanTrackingId
+      );
+      if (matchedExisting) {
+        return res.status(409).json({
+          success: false,
+          code: 'PART_ALREADY_EXISTS',
+          message: 'Part Number Already Exists',
+          existingPart: matchedExisting,
         });
       }
     }
@@ -406,13 +452,14 @@ const createPart = async (req, res, next) => {
       partNumber: cleanPartNumber,
       mpn: cleanMpn,
       supplierName: cleanSupplierName,
+      supplierDetails: cleanSupplierDetails,
       trackingId: cleanTrackingId,
       barcode: cleanBarcode,
       program: resolvedProgram.program,
       destinationTeam: destInfo.destinationTeam,
       destinationTeamLabel: destInfo.destinationTeamLabel,
       poNumber: cleanPoNumber,
-      trackingMode: trackingMode || 'QUANTITY',
+      trackingMode: cleanTrackingMode,
       availableQuantity: parsedQty,
       minStockThreshold: parsedThreshold,
       rack: cleanRack,
@@ -466,9 +513,14 @@ const createPart = async (req, res, next) => {
         bin: cleanBin,
         storageBox: combinedLocation,
         quantity: parsedQty,
+        previousQuantity: 0,
+        newQuantity: parsedQty,
         transactionDate: effectiveDate,
         destinationTeam: 'FLA',
+        recipient: 'FLA Central Inventory',
         poNumber: cleanPoNumber,
+        supplierName: cleanSupplierName,
+        supplierDetails: cleanSupplierDetails,
         referenceNumber: cleanPoNumber || '',
         remarks: remarks ? `Initial Registration: ${remarks.trim()}` : 'Initial Part Registration',
         processedBy: req.user?._id,
@@ -517,6 +569,7 @@ const updatePart = async (req, res, next) => {
       partNumber,
       mpn,
       supplierName,
+      supplierDetails,
       trackingId,
       trackingMode,
       rack,
@@ -548,6 +601,9 @@ const updatePart = async (req, res, next) => {
 
     if (supplierName !== undefined) {
       item.supplierName = supplierName ? String(supplierName).trim() : '';
+    }
+    if (supplierDetails !== undefined) {
+      item.supplierDetails = supplierDetails ? String(supplierDetails).trim() : '';
     }
 
     if (trackingId !== undefined) {
@@ -671,10 +727,55 @@ const updatePart = async (req, res, next) => {
   }
 };
 
-// @desc    Deactivate / Delete part (Admin only)
+// @desc    Delete component permanently ONLY if zero stock and zero transaction history exist (ADMIN only)
 // @route   DELETE /api/inventory/:id
 // @access  Private/Admin
 const deletePart = async (req, res, next) => {
+  try {
+    const item = await InventoryRecord.findById(req.params.id);
+    if (!item) {
+      return res.status(404).json({ success: false, message: 'Inventory record not found' });
+    }
+
+    const [teamBalances, txnCount, reqCount] = await Promise.all([
+      TeamInventory.find({ inventoryRecord: item._id }, 'availableQuantity owningTeam').lean(),
+      StockTransaction.countDocuments({ inventoryRecord: item._id }),
+      ComponentRequest.countDocuments({
+        $or: [{ inventoryRecord: item._id }, { 'items.inventoryRecord': item._id }],
+      }),
+    ]);
+
+    const teamStockTotal = teamBalances.reduce((sum, b) => sum + Math.max(0, Number(b.availableQuantity) || 0), 0);
+    const totalStock = Math.max(Number(item.availableQuantity) || 0, teamStockTotal);
+
+    if (totalStock > 0 || txnCount > 0 || reqCount > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'DELETE_UNSAFE_USE_DEACTIVATE',
+        canDeactivateInstead: true,
+        stockQuantity: totalStock,
+        transactionCount: txnCount,
+        requestCount: reqCount,
+        message: `Cannot permanently delete '${item.partNumber}': this component has ${totalStock} unit(s) of stock and/or ${txnCount} stock movement transaction(s) that must be preserved for audit history. Please deactivate this component instead.`,
+      });
+    }
+
+    await TeamInventory.deleteMany({ inventoryRecord: item._id });
+    await InventoryRecord.deleteOne({ _id: item._id });
+
+    res.json({
+      success: true,
+      message: `Component ${item.partNumber} deleted permanently (no stock or audit history existed).`,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Deactivate component cleanly while preserving all stock movement & audit history (ADMIN only)
+// @route   PATCH /api/inventory/:id/deactivate
+// @access  Private/Admin
+const deactivatePart = async (req, res, next) => {
   try {
     const item = await InventoryRecord.findById(req.params.id);
     if (!item) {
@@ -685,21 +786,15 @@ const deletePart = async (req, res, next) => {
     item.updatedBy = req.user?._id;
     await item.save();
 
-    // Keep FLA TeamInventory location metadata synced
-    await TeamInventory.updateOne(
-      { inventoryRecord: item._id, owningTeam: 'FLA' },
-      {
-        $set: {
-          rack: item.rack,
-          bin: item.bin,
-          assignedLocation: item.storageBox,
-        },
-      }
+    await TeamInventory.updateMany(
+      { inventoryRecord: item._id },
+      { $set: { active: false } }
     );
 
     res.json({
       success: true,
-      message: `Part ${item.partNumber} (${item.trackingId}) deactivated successfully`,
+      item,
+      message: `Component ${item.partNumber}${item.trackingId ? ` (${item.trackingId})` : ''} deactivated while preserving audit history.`,
     });
   } catch (err) {
     next(err);
@@ -713,6 +808,7 @@ module.exports = {
   createPart,
   updatePart,
   deletePart,
+  deactivatePart,
   generateTxnId,
   generateUniqueBarcode,
   generateGuaranteedUniqueBarcode,

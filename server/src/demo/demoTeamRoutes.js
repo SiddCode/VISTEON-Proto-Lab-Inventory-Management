@@ -184,15 +184,26 @@ const createDemoTeamRouters = () => {
       ? baseForFilters.filter((b) => String(b.rack || '').toUpperCase() === rack.trim().toUpperCase())
       : baseForFilters;
 
+    const activeTeamLocNames = (store.teamLocations || [])
+      .filter((l) => l.owningTeam === effectiveTeam && l.active !== false)
+      .map((l) => l.name)
+      .filter(Boolean);
+    const mergedTeamRacksMap = new Map();
+    for (const rName of [
+      ...activeTeamLocNames,
+      ...baseForFilters.map((b) => b.rack).filter((r) => r && r !== 'Location Pending'),
+    ]) {
+      const key = String(rName).trim().toUpperCase();
+      if (!mergedTeamRacksMap.has(key)) mergedTeamRacksMap.set(key, rName);
+    }
+
     const responsePayload = {
       success: true,
       owningTeam: effectiveTeam,
       items,
       summary,
       filters: {
-        availableRacks: Array.from(
-          new Set(baseForFilters.map((b) => b.rack).filter((r) => r && r !== 'Location Pending'))
-        ).sort(),
+        availableRacks: Array.from(mergedTeamRacksMap.values()).sort(),
         availablePins: Array.from(
           new Set(pinPool.map((b) => b.pin).filter((p) => p && p !== 'Location Pending'))
         ).sort(),

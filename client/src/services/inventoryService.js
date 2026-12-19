@@ -31,6 +31,11 @@ export const inventoryService = {
     return response.data;
   },
 
+  async deactivatePart(id) {
+    const response = await api.patch(`/inventory/${id}/deactivate`);
+    return response.data;
+  },
+
   async previewImport(formData) {
     const response = await api.post('/inventory/import/preview', formData, {
       headers: {

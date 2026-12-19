@@ -80,6 +80,14 @@ const stockTransactionSchema = new mongoose.Schema(
       required: true,
       min: [1, 'Quantity must be at least 1'],
     },
+    previousQuantity: {
+      type: Number,
+      default: null,
+    },
+    newQuantity: {
+      type: Number,
+      default: null,
+    },
     transactionDate: {
       type: Date,
       default: Date.now,
@@ -205,6 +213,11 @@ const stockTransactionSchema = new mongoose.Schema(
       trim: true,
       default: '',
       index: true,
+    },
+    supplierDetails: {
+      type: String,
+      trim: true,
+      default: '',
     },
     supplierLocation: {
       type: String,

@@ -51,6 +51,7 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                 {part.supplierName && (
                   <p className="text-xs text-gray-700 mt-0.5">
                     Supplier: <span className="font-semibold">{part.supplierName}</span>
+                    {part.supplierDetails ? <span className="text-gray-500"> ({part.supplierDetails})</span> : null}
                   </p>
                 )}
               </div>
@@ -147,16 +148,18 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                 <Clock className="w-4 h-4 text-[#F58220]" />
                 Recent Movement Audit History
               </h4>
-              <button
-                onClick={() => {
-                  onClose();
-                  onReceiveStock?.(part);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#F58220] bg-[#FFF3E8] hover:bg-[#F58220] hover:text-white rounded-lg transition-colors border border-[#F58220]/20"
-              >
-                <ArrowDownToLine className="w-3.5 h-3.5" />
-                Receive Additional Stock
-              </button>
+              {typeof onReceiveStock === 'function' && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onReceiveStock(part);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#F58220] bg-[#FFF3E8] hover:bg-[#F58220] hover:text-white rounded-lg transition-colors border border-[#F58220]/20"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                  Receive Additional Stock
+                </button>
+              )}
             </div>
 
             {transactions.length === 0 ? (
@@ -164,13 +167,18 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                 No recent transactions recorded for this item.
               </div>
             ) : (
-              <div className="border border-gray-200 rounded-lg overflow-hidden">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-semibold uppercase tracking-wider">
+              <div className="border border-gray-200 rounded-lg overflow-x-auto">
+                <table className="w-full text-left text-xs whitespace-nowrap">
+                  <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-semibold uppercase tracking-wider text-[10px]">
                     <tr>
                       <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Date</th>
-                      <th className="py-2.5 px-3 text-right">Quantity</th>
+                      <th className="py-2.5 px-3">Transaction ID</th>
+                      <th className="py-2.5 px-3">Date &amp; Time (IST)</th>
+                      <th className="py-2.5 px-3 text-right">Prev Qty</th>
+                      <th className="py-2.5 px-3 text-right">Change</th>
+                      <th className="py-2.5 px-3 text-right">Updated Qty</th>
+                      <th className="py-2.5 px-3">Supplier / Details</th>
+                      <th className="py-2.5 px-3">Rack / Bin</th>
                       <th className="py-2.5 px-3">Reference / Destination</th>
                       <th className="py-2.5 px-3">Processed By</th>
                     </tr>
@@ -181,13 +189,43 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                         <td className="py-2.5 px-3">
                           <TransactionTypeBadge type={tx.type} />
                         </td>
+                        <td className="py-2.5 px-3 font-mono font-semibold text-[#20252B]">
+                          {tx.transactionId}
+                        </td>
                         <td className="py-2.5 px-3 text-gray-600">
                           {formatDateTimeIST(tx.transactionDate, { includeSeconds: false })}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-gray-600">
+                          {tx.previousQuantity !== null && tx.previousQuantity !== undefined
+                            ? tx.previousQuantity
+                            : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right font-bold text-gray-900">
                           {tx.type === 'OUTWARD' ? `-${tx.quantity}` : `+${tx.quantity}`}
                         </td>
-                        <td className="py-2.5 px-3 text-gray-600 truncate max-w-[150px]">
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
+                          {tx.newQuantity !== null && tx.newQuantity !== undefined
+                            ? tx.newQuantity
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-700">
+                          {tx.supplierName || tx.supplierDetails || tx.supplierLocation ? (
+                            <div>
+                              <span className="font-semibold">{tx.supplierName || '—'}</span>
+                              {(tx.supplierDetails || tx.supplierLocation) && (
+                                <span className="block text-[10px] text-gray-500">
+                                  {tx.supplierDetails || tx.supplierLocation}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-gray-700">
+                          {tx.storageBox || (tx.rack || tx.bin ? `${tx.rack || '—'} / ${tx.bin || '—'}` : '—')}
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-600 truncate max-w-[170px]">
                           {tx.recipient || tx.referenceNumber || 'N/A'}
                         </td>
                         <td className="py-2.5 px-3 text-gray-500">

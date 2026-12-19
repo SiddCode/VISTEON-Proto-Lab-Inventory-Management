@@ -139,7 +139,7 @@ const getTeamInventory = async (req, res, next) => {
         : {}),
     };
 
-    const [items, totalItems, teamAgg, distinctRacks, distinctPins] = await Promise.all([
+    const [items, totalItems, teamAgg, distinctRacks, distinctPins, activeTeamLocations] = await Promise.all([
       TeamInventory.find(query)
         .sort(
           effectiveTeam === 'FLA'
@@ -182,6 +182,7 @@ const getTeamInventory = async (req, res, next) => {
       ]),
       TeamInventory.distinct('rack', baseTeamFilter),
       TeamInventory.distinct('pin', pinBaseFilter),
+      TeamStorageLocation.find({ owningTeam: effectiveTeam, active: true }, 'name').lean(),
     ]);
 
     const summary = {
@@ -190,13 +191,20 @@ const getTeamInventory = async (req, res, next) => {
       pendingLocations: teamAgg.length > 0 ? teamAgg[0].pendingLocations : 0,
     };
 
+    const activeConfigRackNames = activeTeamLocations.map((l) => l.name).filter(Boolean);
+    const mergedTeamRacksMap = new Map();
+    for (const rName of [...activeConfigRackNames, ...distinctRacks.filter((r) => r && r !== 'Location Pending')]) {
+      const key = String(rName).trim().toUpperCase();
+      if (!mergedTeamRacksMap.has(key)) mergedTeamRacksMap.set(key, rName);
+    }
+
     const responsePayload = {
       success: true,
       owningTeam: effectiveTeam,
       items,
       summary,
       filters: {
-        availableRacks: distinctRacks.filter((r) => r && r !== 'Location Pending').sort(),
+        availableRacks: Array.from(mergedTeamRacksMap.values()).sort(),
         availablePins: distinctPins.filter((p) => p && p !== 'Location Pending').sort(),
       },
       pagination: {
