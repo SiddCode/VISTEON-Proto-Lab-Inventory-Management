@@ -71,6 +71,7 @@ export default function InventoryCatalogPage() {
   const navigate = useNavigate();
 
   const isAdmin = String(user?.role || '').trim().toUpperCase() === 'ADMIN';
+  const canDelete = ['ADMIN', 'FLA'].includes(String(user?.role || '').trim().toUpperCase());
   const visibleTabs = isAdmin
     ? TEAM_TABS
     : TEAM_TABS.filter((t) => t.key !== 'LOCATIONS');
@@ -112,7 +113,7 @@ export default function InventoryCatalogPage() {
   };
 
   const handleOpenDeleteById = async (item) => {
-    if (!isAdmin) return;
+    if (!canDelete) return;
     try {
       const res = await inventoryService.getInventoryById(item._id);
       setDeletePartTarget(res?.item || item);
@@ -410,14 +411,14 @@ export default function InventoryCatalogPage() {
                           {/* 3. Delete */}
                           <button
                             type="button"
-                            disabled={!isAdmin}
+                            disabled={!canDelete}
                             onClick={() => handleOpenDeleteById(item)}
                             className={`p-1.5 rounded ${
-                              isAdmin
+                              canDelete
                                 ? 'text-gray-500 hover:text-rose-700 hover:bg-rose-50'
                                 : 'text-gray-300 cursor-not-allowed'
                             }`}
-                            title={isAdmin ? 'Delete' : 'Delete (ADMIN only)'}
+                            title={canDelete ? 'Delete' : 'Delete (ADMIN or FLA only)'}
                             aria-label="Delete"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

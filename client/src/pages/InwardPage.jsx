@@ -44,7 +44,7 @@ export default function InwardPage() {
   const initialQuery = searchParams.get('q') || '';
   const initialStockStatus = searchParams.get('stockStatus') || 'ALL';
   const { user } = useAuth();
-  const isAdmin = String(user?.role || '').trim().toUpperCase() === 'ADMIN';
+  const canDelete = ['ADMIN', 'FLA'].includes(String(user?.role || '').trim().toUpperCase());
   const { notifySuccess, notifyError } = useNotification();
 
   const [items, setItems] = useState([]);
@@ -587,18 +587,18 @@ export default function InwardPage() {
                           {/* 3. Delete */}
                           <button
                             type="button"
-                            disabled={!isAdmin}
+                            disabled={!canDelete}
                             onClick={() => {
-                              if (!isAdmin) return;
+                              if (!canDelete) return;
                               setDeletePartTarget(part);
                               setDeleteModalOpen(true);
                             }}
                             className={`p-1.5 rounded ${
-                              isAdmin
+                              canDelete
                                 ? 'text-gray-500 hover:text-rose-700 hover:bg-rose-50'
                                 : 'text-gray-300 cursor-not-allowed'
                             }`}
-                            title={isAdmin ? 'Delete' : 'Delete (ADMIN only)'}
+                            title={canDelete ? 'Delete' : 'Delete (ADMIN or FLA only)'}
                             aria-label="Delete"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

@@ -48,12 +48,12 @@ router.route('/')
   .get(protect, authorize('ADMIN', 'FLA'), getInventory)
   .post(protect, authorize('ADMIN', 'FLA'), createPart);
 
-// Single record routes — Restricted to ADMIN and FLA (delete/deactivate ADMIN only)
+// Single record routes — Restricted to ADMIN and FLA
 router.route('/:id')
   .get(protect, authorize('ADMIN', 'FLA'), getInventoryById)
   .patch(protect, authorize('ADMIN', 'FLA'), updatePart)
-  .delete(protect, authorize('ADMIN'), deletePart);
+  .delete(protect, authorize('ADMIN', 'FLA'), deletePart);
 
-router.patch('/:id/deactivate', protect, authorize('ADMIN'), deactivatePart);
+router.patch('/:id/deactivate', protect, authorize('ADMIN', 'FLA'), deactivatePart);
 
 module.exports = router;

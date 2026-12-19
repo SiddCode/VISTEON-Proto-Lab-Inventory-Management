@@ -1869,9 +1869,17 @@ const runSuite = async () => {
     const newestTopRes = await apiCall('GET', '/api/inventory?limit=5&page=1', null, tokens.FLA);
     assert(String(newestTopRes.data.items[0]._id) === String(aggPartId), `Expected PART-AGG-50 at top after re-inward, got ${newestTopRes.data.items[0]?.partNumber}`);
 
-    // Delete protections: FLA gets 403; ADMIN gets 400 (cannot delete with stock/history -> deactivate instead)
-    const flaDelForbidden = await apiCall('DELETE', `/api/inventory/${aggPartId}`, null, tokens.FLA);
-    assert(flaDelForbidden.status === 403, `Expected 403 DELETE as FLA, got ${flaDelForbidden.status}`);
+    // Delete protections: WIP roles get 403; ADMIN and FLA get 400 (cannot delete with stock/history -> deactivate instead)
+    for (const wipRole of ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY']) {
+      const wipDelForbidden = await apiCall('DELETE', `/api/inventory/${aggPartId}`, null, tokens[wipRole]);
+      assert(wipDelForbidden.status === 403, `Expected 403 DELETE as ${wipRole}, got ${wipDelForbidden.status}`);
+    }
+
+    const flaDelUnsafe = await apiCall('DELETE', `/api/inventory/${aggPartId}`, null, tokens.FLA);
+    assert(
+      flaDelUnsafe.status === 400 && flaDelUnsafe.data.canDeactivateInstead === true,
+      `Expected 400 DELETE protection with canDeactivateInstead for FLA, got ${flaDelUnsafe.status}: ${JSON.stringify(flaDelUnsafe.data)}`
+    );
 
     const adminDelUnsafe = await apiCall('DELETE', `/api/inventory/${aggPartId}`, null, tokens.ADMIN);
     assert(
@@ -1879,13 +1887,13 @@ const runSuite = async () => {
       `Expected 400 DELETE protection with canDeactivateInstead, got ${adminDelUnsafe.status}: ${JSON.stringify(adminDelUnsafe.data)}`
     );
 
-    // ADMIN deactivates safely (history retained)
-    const adminDeactRes = await apiCall('PATCH', `/api/inventory/${aggPartId}/deactivate`, null, tokens.ADMIN);
-    assert(adminDeactRes.status === 200 && adminDeactRes.data.item?.active === false, 'ADMIN deactivate must succeed');
+    // ADMIN / FLA deactivates safely (history retained)
+    const adminDeactRes = await apiCall('PATCH', `/api/inventory/${aggPartId}/deactivate`, null, tokens.FLA);
+    assert(adminDeactRes.status === 200 && adminDeactRes.data.item?.active === false, 'FLA deactivate must succeed');
     const histAfterDeact = await apiCall('GET', `/api/stock/transactions?q=${encodeURIComponent('PART-AGG-50')}`, null, tokens.FLA);
     assert(histAfterDeact.status === 200 && histAfterDeact.data.transactions.length >= 2, 'Audit history must remain intact after deactivation');
 
-    // Clean unused component (0 stock, 0 transactions) CAN be deleted permanently by ADMIN
+    // Clean unused component (0 stock, 0 transactions) CAN be deleted permanently by FLA (and ADMIN)
     const emptyUnusedRes = await apiCall(
       'POST',
       '/api/inventory',
@@ -1905,7 +1913,7 @@ const runSuite = async () => {
       'DELETE',
       `/api/inventory/${emptyUnusedRes.data.item._id}`,
       { confirmPartNumber: 'part-empty-del' },
-      tokens.ADMIN
+      tokens.FLA
     );
     assert(
       badCaseDelRes.status === 400 && badCaseDelRes.data.code === 'PART_NUMBER_CONFIRMATION_MISMATCH',
@@ -1915,9 +1923,9 @@ const runSuite = async () => {
       'DELETE',
       `/api/inventory/${emptyUnusedRes.data.item._id}`,
       { confirmPartNumber: 'PART-EMPTY-DEL' },
-      tokens.ADMIN
+      tokens.FLA
     );
-    assert(cleanDelRes.status === 200 && cleanDelRes.data.success, `Expected 200 deleting 0-stock 0-history component with exact Part Number match, got ${cleanDelRes.status}`);
+    assert(cleanDelRes.status === 200 && cleanDelRes.data.success, `Expected 200 deleting 0-stock 0-history component as FLA with exact Part Number match, got ${cleanDelRes.status}`);
 
     console.log('[PASS] 20. Duplicate part detection, Request Additional Quantity atomic inward history, and protected Delete/Deactivate verified.');
 

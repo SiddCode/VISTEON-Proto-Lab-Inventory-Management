@@ -782,9 +782,9 @@ const updatePart = async (req, res, next) => {
   }
 };
 
-// @desc    Delete component permanently ONLY if zero stock and zero transaction history exist (ADMIN only)
+// @desc    Delete component permanently ONLY if zero stock and zero transaction history exist (ADMIN & FLA)
 // @route   DELETE /api/inventory/:id
-// @access  Private/Admin
+// @access  Private/Admin, FLA
 const deletePart = async (req, res, next) => {
   try {
     const item = await InventoryRecord.findById(req.params.id);
@@ -839,9 +839,9 @@ const deletePart = async (req, res, next) => {
   }
 };
 
-// @desc    Deactivate component cleanly while preserving all stock movement & audit history (ADMIN only)
+// @desc    Deactivate component cleanly while preserving all stock movement & audit history (ADMIN & FLA)
 // @route   PATCH /api/inventory/:id/deactivate
-// @access  Private/Admin
+// @access  Private/Admin, FLA
 const deactivatePart = async (req, res, next) => {
   try {
     const item = await InventoryRecord.findById(req.params.id);

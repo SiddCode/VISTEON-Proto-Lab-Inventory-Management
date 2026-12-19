@@ -1162,8 +1162,8 @@ const createDemoInventoryRouters = () => {
     res.json({ success: true, item: record, message: 'Inventory metadata updated.' });
   });
 
-  // DELETE /api/inventory/:id (ADMIN only; block if stock or transaction/request history exists)
-  inventoryRouter.delete('/:id', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
+  // DELETE /api/inventory/:id (ADMIN and FLA; block if stock or transaction/request history exists)
+  inventoryRouter.delete('/:id', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
     const idx = store.inventoryRecords.findIndex((r) => String(r._id) === String(req.params.id));
     if (idx === -1) {
@@ -1211,8 +1211,8 @@ const createDemoInventoryRouters = () => {
     });
   });
 
-  // PATCH /api/inventory/:id/deactivate (ADMIN only — preserves audit history)
-  inventoryRouter.patch('/:id/deactivate', protectDemo, authorizeDemo('ADMIN'), (req, res) => {
+  // PATCH /api/inventory/:id/deactivate (ADMIN and FLA — preserves audit history)
+  inventoryRouter.patch('/:id/deactivate', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
     const store = ensureDemoInitialized();
     const record = store.inventoryRecords.find((r) => String(r._id) === String(req.params.id));
     if (!record) {
