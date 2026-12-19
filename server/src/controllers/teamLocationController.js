@@ -7,6 +7,7 @@ const {
   TEAM_DISPLAY_TO_KEY,
   TRANSACTION_TYPES,
 } = require('../config/constants');
+const { logInfo } = require('../config/logger');
 
 /**
  * Enforces strict team storage location authorization:
@@ -196,6 +197,14 @@ const createRack = async (req, res, next) => {
       updatedBy: req.user._id,
     });
 
+    logInfo('RACK_LOCATION', 'Storage rack created', {
+      operation: 'CREATE_RACK',
+      team: owningTeam,
+      rackName: created.name,
+      active: created.active,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.status(201).json({
       success: true,
       message: `Rack '${created.name}' created for ${owningTeam}.`,
@@ -301,6 +310,14 @@ const updateRack = async (req, res, next) => {
       );
     }
 
+    logInfo('RACK_LOCATION', 'Storage rack updated', {
+      operation: renamed ? 'RACK_RENAMED' : 'UPDATE_RACK',
+      team: rackDoc.owningTeam,
+      rackName: rackDoc.name,
+      active: rackDoc.active,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `Rack '${rackDoc.name}' updated cleanly.`,
@@ -336,6 +353,13 @@ const deleteRack = async (req, res, next) => {
     }
 
     await TeamStorageLocation.deleteOne({ _id: rackDoc._id });
+
+    logInfo('RACK_LOCATION', 'Empty storage rack deleted', {
+      operation: 'DELETE_RACK',
+      team: rackDoc.owningTeam,
+      rackName: rackDoc.name,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({
       success: true,
@@ -387,6 +411,14 @@ const addPin = async (req, res, next) => {
     });
     rackDoc.updatedBy = req.user._id;
     await rackDoc.save();
+
+    logInfo('RACK_LOCATION', 'Storage bin/pin added', {
+      operation: 'CREATE_PIN',
+      team: rackDoc.owningTeam,
+      rackName: rackDoc.name,
+      pinCode: cleanCode,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.status(201).json({
       success: true,
@@ -499,6 +531,15 @@ const updatePin = async (req, res, next) => {
       );
     }
 
+    logInfo('RACK_LOCATION', 'Storage bin/pin updated', {
+      operation: renamed ? 'PIN_RENAMED' : 'UPDATE_PIN',
+      team: rackDoc.owningTeam,
+      rackName: rackDoc.name,
+      pinCode: pinDoc.code,
+      active: pinDoc.active,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `${subLabel} '${pinDoc.code}' updated under ${rackDoc.name}.`,
@@ -542,6 +583,14 @@ const deletePin = async (req, res, next) => {
     pinDoc.deleteOne();
     rackDoc.updatedBy = req.user._id;
     await rackDoc.save();
+
+    logInfo('RACK_LOCATION', 'Storage bin/pin deleted', {
+      operation: 'DELETE_PIN',
+      team: rackDoc.owningTeam,
+      rackName: rackDoc.name,
+      pinCode: pinDoc.code,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({
       success: true,

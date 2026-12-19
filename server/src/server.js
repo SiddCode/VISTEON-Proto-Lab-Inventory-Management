@@ -1,6 +1,5 @@
 const express = require('express');
 const cors = require('cors');
-const morgan = require('morgan');
 const dotenv = require('dotenv');
 const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
@@ -8,8 +7,16 @@ const path = require('path');
 const fs = require('fs');
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
+const requestLogger = require('./middleware/requestLogger');
 const { isDemoMode } = require('./config/runtimeMode');
 const { validateJwtConfig } = require('./config/jwtConfig');
+const {
+  logInfo,
+  logWarn,
+  logError,
+  flushLogger,
+  getLoggerDiagnostics,
+} = require('./config/logger');
 
 // Load environment variables BEFORE checking runtime mode and security config
 dotenv.config();
@@ -18,9 +25,13 @@ dotenv.config();
 try {
   validateJwtConfig();
 } catch (jwtErr) {
-  console.error(`[Startup Error] ${jwtErr.message}`);
+  logError('STARTUP', 'JWT configuration validation failed during startup', {
+    errorName: jwtErr?.name || 'Error',
+    errorMessage: jwtErr?.message || 'Invalid JWT configuration',
+  });
   if (require.main === module) {
-    process.exit(1);
+    flushLogger().finally(() => process.exit(1));
+    return;
   }
   throw jwtErr;
 }
@@ -31,11 +42,17 @@ if (DEMO_ACTIVE) {
   try {
     const { ensureDemoInitialized } = require('./demo/demoStore');
     ensureDemoInitialized();
-    console.log('[Startup] DEMO_MODE=true active — MongoDB connection and seeding disabled (ephemeral in-memory mode).');
+    logInfo('STARTUP', 'DEMO_MODE=true active — MongoDB connection and seeding disabled (ephemeral in-memory mode)', {
+      mode: 'DEMO',
+    });
   } catch (demoErr) {
-    console.error(`[Startup Error] ${demoErr.message}`);
+    logError('STARTUP', 'Demo store initialization failed during startup', {
+      errorName: demoErr?.name || 'Error',
+      errorMessage: demoErr?.message || 'Failed demo store init',
+    });
     if (require.main === module) {
-      process.exit(1);
+      flushLogger().finally(() => process.exit(1));
+      return;
     }
     throw demoErr;
   }
@@ -47,10 +64,15 @@ if (DEMO_ACTIVE) {
       const seedDatabase = require('./utils/seedData');
       await seedDatabase({ forceReset: false });
     } catch (seedErr) {
-      console.warn('[Startup] Auto-seed check notice:', seedErr.message);
+      logWarn('STARTUP', 'Auto-seed check notice', {
+        errorMessage: seedErr?.message || 'Seed check warning',
+      });
     }
   }).catch((err) => {
-    console.error('[Startup] Failed to connect to DB initially:', err.message);
+    logError('DATABASE', 'Initial MongoDB connection failure at startup', {
+      errorName: err?.name || 'DatabaseError',
+      errorMessage: err?.message || 'Database connection failed',
+    });
   });
 }
 
@@ -99,24 +121,8 @@ if (DEMO_ACTIVE) {
   });
 }
 
-// Safe diagnostic logging middleware (Never logs passwords, tokens, or secret payloads)
-app.use((req, res, next) => {
-  const start = Date.now();
-  res.on('finish', () => {
-    const duration = Date.now() - start;
-    const contentType = res.getHeader('content-type') || 'none';
-    const contentLength = res.getHeader('content-length') || '-';
-    console.log(
-      `[HTTP Diagnostic] ${req.method} ${req.originalUrl} -> ` +
-      `Status: ${res.statusCode} | Content-Type: ${contentType} | Content-Length: ${contentLength} | ${duration}ms`
-    );
-  });
-  next();
-});
-
-if (process.env.NODE_ENV !== 'test') {
-  app.use(morgan('dev'));
-}
+// Centralized request ID, AsyncLocalStorage correlation & HTTP request logger
+app.use(requestLogger);
 
 const clientDistPath = path.join(__dirname, '../../client/dist');
 const clientIndexPath = path.join(clientDistPath, 'index.html');
@@ -246,16 +252,75 @@ app.use('/api/*', (req, res) => {
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
+let httpServer = null;
+let isShuttingDown = false;
+
+const gracefulShutdown = async (signal, exitCode = 0) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
+  logInfo('SHUTDOWN', `Initiating graceful server shutdown on ${signal}`, {
+    signal,
+    exitCode,
+  });
+
+  try {
+    if (httpServer) {
+      await new Promise((resolve) => {
+        httpServer.close(() => resolve());
+      });
+    }
+    if (!DEMO_ACTIVE && mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close();
+      logInfo('DATABASE', 'MongoDB connection closed cleanly during shutdown');
+    }
+  } catch (shutdownErr) {
+    logError('SHUTDOWN', 'Error encountered while closing resources during shutdown', {
+      errorName: shutdownErr?.name || 'Error',
+      errorMessage: shutdownErr?.message || 'Shutdown error',
+      stack: shutdownErr?.stack,
+    });
+  } finally {
+    await flushLogger();
+    process.exit(exitCode);
+  }
+};
 
 if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`[Server] VISTEON Inventory API running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  httpServer = app.listen(PORT, () => {
+    const loggerDiag = getLoggerDiagnostics();
+    logInfo('STARTUP', `VisteonInventoryAPI listening on port ${PORT}`, {
+      port: Number(PORT),
+      mode: DEMO_ACTIVE ? 'DEMO' : 'PRODUCTION',
+      nodeEnv: process.env.NODE_ENV || 'development',
+      platform: loggerDiag.platform,
+      eventSource: loggerDiag.eventSource,
+      windowsEventViewerActive: loggerDiag.windowsEventViewerActive,
+    });
   });
+
+  process.once('SIGINT', () => gracefulShutdown('SIGINT', 0));
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM', 0));
 }
 
-// Handle unhandled promise rejections
-process.on('unhandledRejection', (err) => {
-  console.error(`[Server Error]: ${err.message}`);
+process.on('unhandledRejection', (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason || 'Unhandled Promise Rejection'));
+  logError('ERROR', 'Unhandled Promise Rejection captured', {
+    errorName: err.name,
+    errorMessage: err.message,
+    stack: err.stack,
+  });
+});
+
+process.on('uncaughtException', (err) => {
+  logError('ERROR', 'Uncaught Exception captured', {
+    errorName: err?.name || 'Error',
+    errorMessage: err?.message || 'Uncaught exception',
+    stack: err?.stack,
+  });
+  if (require.main === module) {
+    gracefulShutdown('UNCAUGHT_EXCEPTION', 1);
+  }
 });
 
 module.exports = app;

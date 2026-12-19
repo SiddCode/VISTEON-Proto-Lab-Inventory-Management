@@ -4,6 +4,7 @@ const { createDemoInventoryRouters } = require('./demoInventoryRoutes');
 const { createDemoRequestRouter } = require('./demoRequestRoutes');
 const { createDemoTeamRouters } = require('./demoTeamRoutes');
 const { protectDemo, authorizeDemo } = require('./demoMiddleware');
+const { logInfo } = require('../config/logger');
 
 /**
  * Mounts all ephemeral in-memory DEMO mode API routes onto the Express app.
@@ -50,7 +51,9 @@ const mountDemoRoutes = (app, authLimiter) => {
     });
   });
 
-  console.log('[Startup] Mounted VISTEON DEMO Mode routes (ephemeral in-memory storage; zero database persistence).');
+  logInfo('STARTUP', 'Mounted VISTEON DEMO Mode routes (ephemeral in-memory storage; zero database persistence)', {
+    mode: 'DEMO',
+  });
 };
 
 module.exports = { mountDemoRoutes };

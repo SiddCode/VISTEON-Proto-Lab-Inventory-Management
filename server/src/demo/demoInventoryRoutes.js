@@ -28,6 +28,7 @@ const {
   createDemoTeamNotification,
   executeDemoTeamTransfer,
 } = require('./demoHelpers');
+const { logInfo, logWarn } = require('../config/logger');
 const {
   mergeKnownPrograms,
   resolveProgramSelection,
@@ -384,6 +385,16 @@ const createDemoInventoryRouters = () => {
         const validCount = parsedRows.filter((r) => r.isValid).length;
         const invalidCount = parsedRows.length - validCount;
 
+        if (invalidCount > 0) {
+          logWarn('EXCEL', 'Excel import preview completed with row validation warnings', {
+            operation: 'IMPORT_PREVIEW_VALIDATION_ISSUES',
+            totalRows: parsedRows.length,
+            validRows: validCount,
+            invalidRows: invalidCount,
+            actorId: req.user ? String(req.user._id) : null,
+          });
+        }
+
         res.json({
           success: true,
           worksheetTitle: sheet.name || 'Sheet1',
@@ -627,6 +638,26 @@ const createDemoInventoryRouters = () => {
         dedupeKey: `fla-inward:${trackingUpper || newRec._id}`,
       });
       importedCount += 1;
+    }
+
+    if (failed.length > 0) {
+      logWarn('EXCEL', 'Excel bulk import finished with partial failures', {
+        operation: 'IMPORT_CONFIRM',
+        importedCount,
+        updatedCount,
+        skippedCount,
+        failedCount: failed.length,
+        actorId: req.user ? String(req.user._id) : null,
+      });
+    } else {
+      logInfo('EXCEL', 'Excel bulk import completed', {
+        operation: 'IMPORT_CONFIRM',
+        importedCount,
+        updatedCount,
+        skippedCount,
+        failedCount: 0,
+        actorId: req.user ? String(req.user._id) : null,
+      });
     }
 
     res.json({
@@ -1011,6 +1042,19 @@ const createDemoInventoryRouters = () => {
       dedupeKey: `fla-inward:${trackingUpper || newRecord._id}`,
     });
 
+    logInfo('INVENTORY', 'Component registered in FLA inventory', {
+      operation: 'CREATE',
+      componentId: String(newRecord._id),
+      partNumber: newRecord.partNumber,
+      quantityChange: parsedQty,
+      newQuantity: parsedQty,
+      sourceTeam: 'EXTERNAL',
+      destinationTeam: 'FLA',
+      assignedTeam: destInfo.destinationTeam,
+      barcode: newRecord.barcode,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.status(201).json({
       success: true,
       item: newRecord,
@@ -1159,6 +1203,17 @@ const createDemoInventoryRouters = () => {
       flaBal.updatedAt = new Date();
     }
 
+    logInfo('INVENTORY', 'Component metadata updated', {
+      operation: 'UPDATE',
+      componentId: String(record._id),
+      partNumber: record.partNumber,
+      sourceTeam: 'FLA',
+      destinationTeam: record.destinationTeam || 'FLA',
+      rack: record.rack,
+      bin: record.bin,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({ success: true, item: record, message: 'Inventory metadata updated.' });
   });
 
@@ -1175,6 +1230,13 @@ const createDemoInventoryRouters = () => {
         ? req.body.confirmPartNumber
         : req.query?.confirmPartNumber;
     if (suppliedConfirm !== undefined && String(suppliedConfirm) !== String(record.partNumber)) {
+      logWarn('INVENTORY', 'Component deletion rejected: Part Number confirmation mismatch', {
+        operation: 'DELETE_BLOCKED',
+        componentId: String(record._id),
+        partNumber: record.partNumber,
+        reason: 'PART_NUMBER_CONFIRMATION_MISMATCH',
+        actorId: req.user ? String(req.user._id) : null,
+      });
       return res.status(400).json({
         success: false,
         code: 'PART_NUMBER_CONFIRMATION_MISMATCH',
@@ -1192,6 +1254,15 @@ const createDemoInventoryRouters = () => {
     ).length;
 
     if (totalStock > 0 || txnCount > 0 || reqCount > 0) {
+      logWarn('INVENTORY', 'Component deletion blocked: active stock or audit history present', {
+        operation: 'DELETE_BLOCKED',
+        componentId: String(record._id),
+        partNumber: record.partNumber,
+        stockQuantity: totalStock,
+        transactionCount: txnCount,
+        requestCount: reqCount,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       return res.status(400).json({
         success: false,
         code: 'DELETE_UNSAFE_USE_DEACTIVATE',
@@ -1205,6 +1276,16 @@ const createDemoInventoryRouters = () => {
 
     store.teamInventories = store.teamInventories.filter((b) => String(b.inventoryRecord) !== String(record._id));
     store.inventoryRecords.splice(idx, 1);
+
+    logInfo('INVENTORY', 'Component permanently deleted', {
+      operation: 'DELETE',
+      componentId: String(record._id),
+      partNumber: record.partNumber,
+      quantityChange: 0,
+      sourceTeam: 'FLA',
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `Component ${record.partNumber} deleted permanently (no stock or audit history existed).`,
@@ -1226,6 +1307,14 @@ const createDemoInventoryRouters = () => {
         b.active = false;
       }
     });
+    logInfo('INVENTORY', 'Component deactivated cleanly while retaining audit history', {
+      operation: 'DEACTIVATE',
+      componentId: String(record._id),
+      partNumber: record.partNumber,
+      sourceTeam: 'FLA',
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       item: record,
@@ -1406,6 +1495,18 @@ const createDemoInventoryRouters = () => {
       updatedAt: now,
     };
     store.transactions.push(txn);
+
+    logInfo('STOCK', 'Additional stock inward confirmed', {
+      operation: 'ADDITIONAL_INWARD',
+      componentId: String(record._id),
+      partNumber: record.partNumber,
+      quantityChange: parsedQty,
+      newQuantity: record.availableQuantity,
+      sourceTeam: 'EXTERNAL',
+      destinationTeam: 'FLA',
+      transactionId: txn.transactionId,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.status(201).json({
       success: true,
@@ -1633,6 +1734,21 @@ const createDemoInventoryRouters = () => {
         dedupeKey: isWipToFgStore
           ? `outward-fg-fla:${transferResult.transferId}`
           : `outward:${transferResult.transferId}:${destInfo.destinationTeam}`,
+      });
+    }
+
+    if (!transferResult.alreadyProcessed) {
+      logInfo('STOCK', 'Outward stock transfer confirmed', {
+        operation: 'OUTWARD_TRANSFER',
+        componentId: String(record._id),
+        partNumber: record.partNumber,
+        quantityChange: -parsedQty,
+        remainingQuantity: remainingSourceQty,
+        sourceTeam,
+        destinationTeam: destInfo.destinationTeam,
+        transferId: transferResult.transferId,
+        transactionId: transferResult.outwardTransaction?.transactionId || '',
+        actorId: req.user ? String(req.user._id) : null,
       });
     }
 

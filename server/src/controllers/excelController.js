@@ -21,6 +21,7 @@ const {
   generateTxnId,
   generateGuaranteedUniqueBarcode,
 } = require('./inventoryController');
+const { logInfo, logWarn, logError } = require('../config/logger');
 
 // Helper to parse location string into rack & bin
 const parseLocation = (locStr) => {
@@ -324,6 +325,16 @@ const previewImport = async (req, res, next) => {
         status,
         errors: rowErrors,
         isValid: rowErrors.length === 0,
+      });
+    }
+
+    if (rawRows.length - validRowsCount > 0) {
+      logWarn('EXCEL', 'Excel import preview completed with row validation warnings', {
+        operation: 'IMPORT_PREVIEW_VALIDATION_ISSUES',
+        totalRows: rawRows.length,
+        validRows: validRowsCount,
+        invalidRows: rawRows.length - validRowsCount,
+        actorId: req.user ? String(req.user._id) : null,
       });
     }
 
@@ -686,6 +697,26 @@ const executeImport = async (req, res, next) => {
           reason: rowErr.message,
         });
       }
+    }
+
+    if (failedCount > 0) {
+      logWarn('EXCEL', 'Excel bulk import finished with partial failures', {
+        operation: 'IMPORT_CONFIRM',
+        importedCount,
+        updatedCount,
+        skippedCount,
+        failedCount,
+        actorId: req.user ? String(req.user._id) : null,
+      });
+    } else {
+      logInfo('EXCEL', 'Excel bulk import completed', {
+        operation: 'IMPORT_CONFIRM',
+        importedCount,
+        updatedCount,
+        skippedCount,
+        failedCount,
+        actorId: req.user ? String(req.user._id) : null,
+      });
     }
 
     res.json({

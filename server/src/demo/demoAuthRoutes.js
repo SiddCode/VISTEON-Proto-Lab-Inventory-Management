@@ -7,6 +7,7 @@ const {
   getPublicDemoAccountsList,
 } = require('./demoStore');
 const { generateDemoToken, protectDemo, authorizeDemo } = require('./demoMiddleware');
+const { logInfo, logWarn, setRequestActorContext } = require('../config/logger');
 
 const createDemoCoreRouters = () => {
   // 1. /api/auth
@@ -18,6 +19,7 @@ const createDemoCoreRouters = () => {
     const cleanEmail = email ? String(email).toLowerCase().trim() : '';
 
     if (!cleanEmail || !password) {
+      logWarn('AUTH', 'Demo login rejected: missing email or password', { reason: 'MISSING_CREDENTIALS' });
       return res.status(400).json({
         success: false,
         message: 'Please provide email and password',
@@ -26,6 +28,7 @@ const createDemoCoreRouters = () => {
 
     const user = store.users.find((u) => u.email === cleanEmail);
     if (!user) {
+      logWarn('AUTH', 'Demo login failed: user not found', { email: cleanEmail, reason: 'USER_NOT_FOUND' });
       return res.status(401).json({
         success: false,
         message: 'Invalid login credentials. User not found.',
@@ -33,6 +36,12 @@ const createDemoCoreRouters = () => {
     }
 
     if (!user.active) {
+      logWarn('AUTH', 'Demo login failed: account deactivated', {
+        actorId: String(user._id),
+        role: user.role,
+        email: cleanEmail,
+        reason: 'ACCOUNT_DEACTIVATED',
+      });
       return res.status(403).json({
         success: false,
         message: 'This account has been deactivated. Contact ADMIN.',
@@ -48,6 +57,12 @@ const createDemoCoreRouters = () => {
 
     const isMatch = await bcrypt.compare(String(password), user.password);
     if (!isMatch) {
+      logWarn('AUTH', 'Demo login failed: incorrect password', {
+        actorId: String(user._id),
+        role: user.role,
+        email: cleanEmail,
+        reason: 'INVALID_PASSWORD',
+      });
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password.',
@@ -56,6 +71,15 @@ const createDemoCoreRouters = () => {
 
     const token = generateDemoToken(user);
     const resolvedTeam = user.team || ROLE_TO_TEAM[user.role];
+
+    setRequestActorContext({ _id: user._id, role: user.role, team: resolvedTeam });
+    logInfo('AUTH', 'User authenticated successfully', {
+      actorId: String(user._id),
+      role: user.role,
+      team: resolvedTeam,
+      email: cleanEmail,
+      mode: 'DEMO',
+    });
 
     return res.status(200).json({
       success: true,
@@ -232,6 +256,13 @@ const createDemoCoreRouters = () => {
     }
 
     targetUser.updatedAt = new Date();
+    logInfo('AUTH', 'Fixed team account updated by ADMIN', {
+      actorId: String(req.user._id),
+      targetUserId: String(targetUser._id),
+      targetRole: targetUser.role,
+      active: targetUser.active,
+      passwordReset: Boolean(newPassword && String(newPassword).trim() !== ''),
+    });
     return res.json({
       success: true,
       message: `Account ${targetUser.team} (${targetUser.email}) updated successfully.`,

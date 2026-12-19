@@ -20,6 +20,10 @@
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
+    "winston": "^3.19.0",
     "zod": "^3.24.1"
+  },
+  "optionalDependencies": {
+    "winston-winlog4": "^3.2.2"
   }
 }

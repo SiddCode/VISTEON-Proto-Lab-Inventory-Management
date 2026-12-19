@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const { logError } = require('../config/logger');
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const StockTransaction = require('../models/StockTransaction');
@@ -516,7 +517,11 @@ const executeAtomicTeamTransfer = async ({
           try {
             await undoActions[i]();
           } catch (undoErr) {
-            console.error('[AtomicTransfer Rollback Error]:', undoErr.message);
+            logError('TRANSFER', 'AtomicTransfer rollback error encountered', {
+              transferId,
+              errorName: undoErr?.name || 'Error',
+              errorMessage: undoErr?.message || 'Rollback error',
+            });
           }
         }
       }

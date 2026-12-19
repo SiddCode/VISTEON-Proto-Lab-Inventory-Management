@@ -19,6 +19,7 @@ const {
 } = require('../utils/programHelper');
 const { isValidFlaRack, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const { createTeamNotification } = require('./notificationController');
+const { logInfo } = require('../config/logger');
 
 // @desc    Receive additional stock for an existing part (Inward Receipt / Request Additional Quantity)
 // @route   POST /api/stock/inward
@@ -277,6 +278,18 @@ const receiveStock = async (req, res, next) => {
     } else {
       result = await runInwardWrite(null);
     }
+
+    logInfo('STOCK', 'Additional stock inward confirmed', {
+      operation: 'ADDITIONAL_INWARD',
+      componentId: String(result.updatedRecord._id),
+      partNumber: result.updatedRecord.partNumber,
+      quantityChange: parsedQty,
+      newQuantity: result.updatedRecord.availableQuantity,
+      sourceTeam: 'EXTERNAL',
+      destinationTeam: 'FLA',
+      transactionId: result.transaction?.transactionId || '',
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.status(201).json({
       success: true,
@@ -623,6 +636,21 @@ const issueStock = async (req, res, next) => {
         dedupeKey: isWipToFgStore
           ? `outward-fg-fla:${transferResult.transferId}`
           : `outward:${transferResult.transferId}:${destInfo.destinationTeam}`,
+      });
+    }
+
+    if (!transferResult.alreadyProcessed) {
+      logInfo('STOCK', 'Outward stock transfer confirmed', {
+        operation: 'OUTWARD_TRANSFER',
+        componentId: String(existingRecord._id),
+        partNumber: existingRecord.partNumber,
+        quantityChange: -parsedQty,
+        remainingQuantity: remainingSourceQty,
+        sourceTeam,
+        destinationTeam: destInfo.destinationTeam,
+        transferId: transferResult.transferId,
+        transactionId: transferResult.sourceTransaction?.transactionId || '',
+        actorId: req.user ? String(req.user._id) : null,
       });
     }
 

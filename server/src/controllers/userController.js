@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const { FIXED_TEAM_ACCOUNTS, USER_ROLES } = require('../config/constants');
+const { logInfo } = require('../config/logger');
 
 // @desc    Get the 5 fixed VISTEON team accounts (ADMIN only)
 // @route   GET /api/users
@@ -105,6 +106,14 @@ const updateFixedUser = async (req, res, next) => {
     }
 
     await targetUser.save();
+
+    logInfo('AUTH', 'Fixed team account updated by ADMIN', {
+      actorId: req.user ? String(req.user._id) : null,
+      targetUserId: String(targetUser._id),
+      targetRole: targetUser.role,
+      active: targetUser.active,
+      passwordReset: Boolean(newPassword && String(newPassword).trim() !== ''),
+    });
 
     res.json({
       success: true,

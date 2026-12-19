@@ -21,6 +21,7 @@ const {
   createDemoTeamNotification,
 } = require('./demoHelpers');
 const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
+const { logInfo } = require('../config/logger');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -585,6 +586,16 @@ const createDemoRequestRouter = () => {
         purpose,
         isBulkFlag: false,
       });
+      logInfo('REQUEST', 'Component request submitted', {
+        operation: 'CREATE_REQUEST',
+        requestId: created.requestId,
+        componentId: created.inventoryRecord ? String(created.inventoryRecord) : null,
+        partNumber: created.partNumber,
+        quantityChange: created.requestedQuantity,
+        sourceTeam: 'FLA',
+        destinationTeam: created.requestingTeam,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       res.status(201).json({
         success: true,
         message: `Component request ${created.requestId} submitted successfully.`,
@@ -608,6 +619,16 @@ const createDemoRequestRouter = () => {
         purpose,
         isBulkFlag: true,
         requestSource: 'CART',
+      });
+      logInfo('REQUEST', 'Bulk component request submitted', {
+        operation: 'CREATE_BULK_REQUEST',
+        requestId: created.requestId,
+        partNumber: created.partNumber,
+        itemCount: created.itemCount,
+        quantityChange: created.requestedQuantity,
+        sourceTeam: 'FLA',
+        destinationTeam: created.requestingTeam,
+        actorId: req.user ? String(req.user._id) : null,
       });
       res.status(201).json({
         success: true,
@@ -712,6 +733,16 @@ const createDemoRequestRouter = () => {
     requestDoc.updatedAt = now;
     recomputeDemoParentFromItems(requestDoc);
 
+    logInfo('REQUEST', 'Component request accepted', {
+      operation: 'ACCEPT_REQUEST',
+      requestId: requestDoc.requestId,
+      partNumber: requestDoc.partNumber,
+      quantityChange: requestDoc.acceptedQuantity,
+      sourceTeam: 'FLA',
+      destinationTeam: requestDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `Request ${requestDoc.requestId} accepted (no stock deducted until Issue Components).`,
@@ -759,6 +790,16 @@ const createDemoRequestRouter = () => {
     requestDoc.updatedAt = now;
     recomputeDemoParentFromItems(requestDoc);
 
+    logInfo('REQUEST', 'Component request line-item decision recorded', {
+      operation: act === 'ACCEPT' ? 'ACCEPT_REQUEST_ITEM' : 'REJECT_REQUEST_ITEM',
+      requestId: requestDoc.requestId,
+      partNumber: item.partNumber,
+      quantityChange: act === 'ACCEPT' ? item.acceptedQuantity : 0,
+      sourceTeam: 'FLA',
+      destinationTeam: requestDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({ success: true, message: `Item ${item.partNumber} updated.`, request: requestDoc });
   });
 
@@ -794,6 +835,15 @@ const createDemoRequestRouter = () => {
     requestDoc.reviewedAt = now;
     requestDoc.updatedAt = now;
     recomputeDemoParentFromItems(requestDoc);
+
+    logInfo('REQUEST', 'Component request rejected', {
+      operation: 'REJECT_REQUEST',
+      requestId: requestDoc.requestId,
+      partNumber: requestDoc.partNumber,
+      sourceTeam: 'FLA',
+      destinationTeam: requestDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({ success: true, message: `Request ${requestDoc.requestId} rejected.`, request: requestDoc });
   });
@@ -940,6 +990,18 @@ const createDemoRequestRouter = () => {
       requestDoc.updatedAt = issuedNow;
       recomputeDemoParentFromItems(requestDoc);
 
+      logInfo('TRANSFER', 'Request components physically issued between teams', {
+        operation: 'ISSUE_TRANSFER',
+        requestId: requestDoc.requestId,
+        transferId: transfers[0]?.transferId || '',
+        partNumber: transfers.map((t) => t.partNumber).filter(Boolean).join(', '),
+        quantityChange: transfers.reduce((s, t) => s + (Number(t.quantity) || 0), 0),
+        issuedItemCount: transfers.length,
+        sourceTeam: 'FLA',
+        destinationTeam: destTeamKey,
+        actorId: req.user ? String(req.user._id) : null,
+      });
+
       res.json({
         success: true,
         message: `Issued ${transfers.length} component(s) into ${destTeamDisplay} Inventory.`,
@@ -1054,6 +1116,15 @@ const createDemoRequestRouter = () => {
         title: notifInfo.title,
         dedupeKey: notifInfo.dedupeKey,
         customMessage: notifInfo.message,
+      });
+
+      logInfo('REQUEST', 'Component request cancelled', {
+        operation: 'CANCEL_REQUEST',
+        requestId: requestDoc.requestId,
+        partNumber: requestDoc.partNumber,
+        sourceTeam: 'FLA',
+        destinationTeam: requestDoc.requestingTeam,
+        actorId: req.user ? String(req.user._id) : null,
       });
 
       res.json({

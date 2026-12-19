@@ -17,6 +17,7 @@ const {
   generateDemoTransferId,
   generateDemoTxnId,
 } = require('./demoHelpers');
+const { logInfo } = require('../config/logger');
 
 const resolveTeamScope = (req, requestedTeam, { isWrite = false } = {}) => {
   const role = req.user?.role;
@@ -546,6 +547,16 @@ const createDemoTeamRouters = () => {
     // IMPORTANT: Never overwrite InventoryRecord.rack/bin or alter existing StockTransaction.transactionDate!
     const master = store.inventoryRecords.find((r) => String(r._id) === String(balance.inventoryRecord));
 
+    logInfo('RACK_LOCATION', 'Team component storage location assigned', {
+      operation: 'ASSIGN_TEAM_LOCATION',
+      componentId: master ? String(master._id) : null,
+      partNumber: master?.partNumber || '',
+      team: balance.owningTeam,
+      rackName: rackDoc.name,
+      pinCode: pinDoc.code,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `Assigned ${balance.owningTeam} location ${rackDoc.name} / ${pinDoc.code}.`,
@@ -671,6 +682,14 @@ const createDemoTeamRouters = () => {
       };
       store.teamLocations.push(created);
 
+      logInfo('RACK_LOCATION', 'Storage rack created', {
+        operation: 'CREATE_RACK',
+        team: owningTeam,
+        rackName: created.name,
+        active: created.active,
+        actorId: req.user ? String(req.user._id) : null,
+      });
+
       res.status(201).json({
         success: true,
         message: `Rack '${cleanName}' added to ${owningTeam} configuration.`,
@@ -719,6 +738,14 @@ const createDemoTeamRouters = () => {
       }
       rackDoc.updatedAt = new Date();
 
+      logInfo('RACK_LOCATION', 'Storage rack updated', {
+        operation: name !== undefined ? 'UPDATE_OR_RENAME_RACK' : 'UPDATE_RACK',
+        team: rackDoc.owningTeam,
+        rackName: rackDoc.name,
+        active: rackDoc.active,
+        actorId: req.user ? String(req.user._id) : null,
+      });
+
       res.json({ success: true, message: `Rack '${rackDoc.name}' updated.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
@@ -743,6 +770,12 @@ const createDemoTeamRouters = () => {
       }
 
       store.teamLocations.splice(idx, 1);
+      logInfo('RACK_LOCATION', 'Empty storage rack deleted', {
+        operation: 'DELETE_RACK',
+        team: rackDoc.owningTeam,
+        rackName: rackDoc.name,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       res.json({ success: true, message: `Rack '${rackDoc.name}' deleted.` });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
@@ -772,6 +805,13 @@ const createDemoTeamRouters = () => {
       const now = new Date();
       rackDoc.pins.push({ _id: newObjectId(), code: cleanCode, normalizedCode: normCode, active: true, createdAt: now, updatedAt: now });
       rackDoc.updatedAt = now;
+      logInfo('RACK_LOCATION', 'Storage bin/pin added', {
+        operation: 'CREATE_PIN',
+        team: rackDoc.owningTeam,
+        rackName: rackDoc.name,
+        pinCode: cleanCode,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       res.status(201).json({ success: true, message: `${subLabel} '${cleanCode}' added under Rack '${rackDoc.name}'.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
@@ -817,6 +857,14 @@ const createDemoTeamRouters = () => {
       if (req.body?.active !== undefined) pinDoc.active = Boolean(req.body.active);
       pinDoc.updatedAt = new Date();
       rackDoc.updatedAt = new Date();
+      logInfo('RACK_LOCATION', 'Storage bin/pin updated', {
+        operation: 'UPDATE_PIN',
+        team: rackDoc.owningTeam,
+        rackName: rackDoc.name,
+        pinCode: pinDoc.code,
+        active: pinDoc.active,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       res.json({ success: true, message: `${subLabel} '${pinDoc.code}' updated.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
@@ -846,6 +894,13 @@ const createDemoTeamRouters = () => {
 
       rackDoc.pins.splice(pIdx, 1);
       rackDoc.updatedAt = new Date();
+      logInfo('RACK_LOCATION', 'Storage bin/pin deleted', {
+        operation: 'DELETE_PIN',
+        team: rackDoc.owningTeam,
+        rackName: rackDoc.name,
+        pinCode: pinDoc.code,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       res.json({ success: true, message: `${subLabel} '${pinDoc.code}' deleted.`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });

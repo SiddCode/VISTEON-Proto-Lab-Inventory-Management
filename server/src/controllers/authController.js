@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
 const { signAccessToken } = require('../config/jwtConfig');
+const { logInfo, logWarn, logError, setRequestActorContext } = require('../config/logger');
 
 const generateToken = (user) => signAccessToken(user, { demo: false });
 
@@ -14,11 +15,9 @@ const login = async (req, res, next) => {
 
     const cleanEmail = email ? String(email).toLowerCase().trim() : '';
 
-    console.log(`[Auth] POST /api/auth/login received for email: ${cleanEmail || 'missing'}`);
-
     // 1. Validate required fields
     if (!cleanEmail || !password) {
-      console.warn('[Auth] Login rejected: Missing email or password');
+      logWarn('AUTH', 'Login rejected: missing email or password', { reason: 'MISSING_CREDENTIALS' });
       return res.status(400).json({
         success: false,
         message: 'Please provide email and password',
@@ -27,7 +26,9 @@ const login = async (req, res, next) => {
 
     // 2. Check MongoDB connection state before querying
     if (mongoose.connection.readyState !== 1) {
-      console.error(`[Auth] Database not connected (readyState: ${mongoose.connection.readyState}). Cannot authenticate.`);
+      logError('DATABASE', 'Login rejected: database unavailable', {
+        readyState: mongoose.connection.readyState,
+      });
       return res.status(503).json({
         success: false,
         message: 'Database service is temporarily unavailable. Please try again shortly.',
@@ -35,11 +36,10 @@ const login = async (req, res, next) => {
     }
 
     // 3. Query user by email
-    console.log(`[Auth] Querying user record for: ${cleanEmail}`);
     const user = await User.findOne({ email: cleanEmail }).select('+password');
 
     if (!user) {
-      console.warn(`[Auth] Login rejected: User not found for email ${cleanEmail}`);
+      logWarn('AUTH', 'Login failed: user not found', { email: cleanEmail, reason: 'USER_NOT_FOUND' });
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials. User not found.',
@@ -48,7 +48,12 @@ const login = async (req, res, next) => {
 
     // 4. Verify account active state & valid fixed team role
     if (!user.active) {
-      console.warn(`[Auth] Login rejected: Account deactivated for email ${cleanEmail}`);
+      logWarn('AUTH', 'Login failed: account deactivated', {
+        actorId: String(user._id),
+        role: user.role,
+        email: cleanEmail,
+        reason: 'ACCOUNT_DEACTIVATED',
+      });
       return res.status(403).json({
         success: false,
         message: 'This account has been deactivated. Please contact administrator.',
@@ -56,7 +61,11 @@ const login = async (req, res, next) => {
     }
 
     if (!USER_ROLES.includes(user.role)) {
-      console.warn(`[Auth] Login rejected: Legacy/invalid role for email ${cleanEmail}`);
+      logWarn('AUTH', 'Login failed: invalid team role', {
+        actorId: String(user._id),
+        email: cleanEmail,
+        reason: 'INVALID_TEAM_ROLE',
+      });
       return res.status(403).json({
         success: false,
         message: 'This account does not belong to one of the 5 authorized VISTEON teams.',
@@ -64,10 +73,14 @@ const login = async (req, res, next) => {
     }
 
     // 5. Verify password hash
-    console.log(`[Auth] Verifying credentials for user: ${cleanEmail}`);
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
-      console.warn(`[Auth] Login rejected: Incorrect password for email ${cleanEmail}`);
+      logWarn('AUTH', 'Login failed: incorrect password', {
+        actorId: String(user._id),
+        role: user.role,
+        email: cleanEmail,
+        reason: 'INVALID_PASSWORD',
+      });
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password.',
@@ -78,7 +91,13 @@ const login = async (req, res, next) => {
     const token = generateToken(user);
     const resolvedTeam = user.team || ROLE_TO_TEAM[user.role];
 
-    console.log(`[Auth] Login successful: ${cleanEmail} (ID: ${user._id}, Role: ${user.role}, Team: ${resolvedTeam})`);
+    setRequestActorContext({ _id: user._id, role: user.role, team: resolvedTeam });
+    logInfo('AUTH', 'User authenticated successfully', {
+      actorId: String(user._id),
+      role: user.role,
+      team: resolvedTeam,
+      email: cleanEmail,
+    });
 
     // Explicitly guarantee application/json response header
     res.setHeader('Content-Type', 'application/json');
@@ -96,7 +115,11 @@ const login = async (req, res, next) => {
       },
     });
   } catch (err) {
-    console.error('[Auth Error] Exception in login controller:', err.message);
+    logError('AUTH', 'Unexpected exception during login', {
+      errorName: err?.name || 'Error',
+      errorMessage: err?.message || 'Auth exception',
+      stack: err?.stack,
+    });
     return res.status(500).json({
       success: false,
       message: 'An unexpected server error occurred during authentication. Please try again.',

@@ -23,6 +23,7 @@ const {
   getActiveFlaRackNamesSet,
   getActiveFlaRackLabels,
 } = require('../utils/flaRackHelper');
+const { logInfo, logWarn } = require('../config/logger');
 const { createTeamNotification } = require('./notificationController');
 
 // Generate unique transaction ID
@@ -579,6 +580,19 @@ const createPart = async (req, res, next) => {
       dedupeKey: `fla-inward:${cleanTrackingId || newRecord._id}`,
     });
 
+    logInfo('INVENTORY', 'Component registered in FLA inventory', {
+      operation: 'CREATE',
+      componentId: String(newRecord._id),
+      partNumber: cleanPartNumber,
+      quantityChange: parsedQty,
+      newQuantity: parsedQty,
+      sourceTeam: 'EXTERNAL',
+      destinationTeam: 'FLA',
+      assignedTeam: destInfo.destinationTeam,
+      barcode: cleanBarcode,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.status(201).json({
       success: true,
       message: `Part ${cleanPartNumber}${cleanTrackingId ? ` (${cleanTrackingId})` : ''} registered for ${destInfo.destinationTeamLabel} with ${parsedQty} units. Barcode: ${cleanBarcode}`,
@@ -772,6 +786,17 @@ const updatePart = async (req, res, next) => {
       }
     );
 
+    logInfo('INVENTORY', 'Component metadata updated', {
+      operation: 'UPDATE',
+      componentId: String(item._id),
+      partNumber: item.partNumber,
+      sourceTeam: 'FLA',
+      destinationTeam: item.destinationTeam || 'FLA',
+      rack: item.rack,
+      bin: item.bin,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: 'Inventory metadata updated successfully',
@@ -797,6 +822,13 @@ const deletePart = async (req, res, next) => {
         ? req.body.confirmPartNumber
         : req.query?.confirmPartNumber;
     if (suppliedConfirm !== undefined && String(suppliedConfirm) !== String(item.partNumber)) {
+      logWarn('INVENTORY', 'Component deletion rejected: Part Number confirmation mismatch', {
+        operation: 'DELETE_BLOCKED',
+        componentId: String(item._id),
+        partNumber: item.partNumber,
+        reason: 'PART_NUMBER_CONFIRMATION_MISMATCH',
+        actorId: req.user ? String(req.user._id) : null,
+      });
       return res.status(400).json({
         success: false,
         code: 'PART_NUMBER_CONFIRMATION_MISMATCH',
@@ -816,6 +848,15 @@ const deletePart = async (req, res, next) => {
     const totalStock = Math.max(Number(item.availableQuantity) || 0, teamStockTotal);
 
     if (totalStock > 0 || txnCount > 0 || reqCount > 0) {
+      logWarn('INVENTORY', 'Component deletion blocked: active stock or audit history present', {
+        operation: 'DELETE_BLOCKED',
+        componentId: String(item._id),
+        partNumber: item.partNumber,
+        stockQuantity: totalStock,
+        transactionCount: txnCount,
+        requestCount: reqCount,
+        actorId: req.user ? String(req.user._id) : null,
+      });
       return res.status(400).json({
         success: false,
         code: 'DELETE_UNSAFE_USE_DEACTIVATE',
@@ -829,6 +870,15 @@ const deletePart = async (req, res, next) => {
 
     await TeamInventory.deleteMany({ inventoryRecord: item._id });
     await InventoryRecord.deleteOne({ _id: item._id });
+
+    logInfo('INVENTORY', 'Component permanently deleted', {
+      operation: 'DELETE',
+      componentId: String(item._id),
+      partNumber: item.partNumber,
+      quantityChange: 0,
+      sourceTeam: 'FLA',
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({
       success: true,
@@ -857,6 +907,14 @@ const deactivatePart = async (req, res, next) => {
       { inventoryRecord: item._id },
       { $set: { active: false } }
     );
+
+    logInfo('INVENTORY', 'Component deactivated cleanly while retaining audit history', {
+      operation: 'DEACTIVATE',
+      componentId: String(item._id),
+      partNumber: item.partNumber,
+      sourceTeam: 'FLA',
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({
       success: true,

@@ -9,6 +9,7 @@ const {
 const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
 const { createTeamNotification } = require('./notificationController');
 const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
+const { logInfo } = require('../config/logger');
 
 const generateRequestId = () => {
   const now = new Date();
@@ -394,6 +395,17 @@ const createRequest = async (req, res, next) => {
       isBulkFlag,
     });
 
+    logInfo('REQUEST', 'Component request submitted', {
+      operation: 'CREATE_REQUEST',
+      requestId: newRequest.requestId,
+      componentId: newRequest.inventoryRecord ? String(newRequest.inventoryRecord._id || newRequest.inventoryRecord) : null,
+      partNumber: newRequest.partNumber,
+      quantityChange: newRequest.requestedQuantity,
+      sourceTeam: 'FLA',
+      destinationTeam: newRequest.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.status(201).json({
       success: true,
       message: `Request ${newRequest.requestId} submitted to FLA successfully.`,
@@ -426,6 +438,17 @@ const createBulkRequest = async (req, res, next) => {
       requiredDate,
       purpose,
       isBulkFlag: true,
+    });
+
+    logInfo('REQUEST', 'Bulk component request submitted', {
+      operation: 'CREATE_BULK_REQUEST',
+      requestId: newRequest.requestId,
+      partNumber: newRequest.partNumber,
+      itemCount: newRequest.itemCount,
+      quantityChange: newRequest.requestedQuantity,
+      sourceTeam: 'FLA',
+      destinationTeam: newRequest.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
     });
 
     res.status(201).json({
@@ -720,6 +743,16 @@ const acceptRequest = async (req, res, next) => {
 
     const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
 
+    logInfo('REQUEST', 'Component request accepted', {
+      operation: 'ACCEPT_REQUEST',
+      requestId: requestDoc.requestId,
+      partNumber: requestDoc.partNumber,
+      quantityChange: requestDoc.acceptedQuantity,
+      sourceTeam: 'FLA',
+      destinationTeam: requestDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `Request ${requestDoc.requestId} reviewed (${requestDoc.acceptedQuantity} total units approved). Ready for physical issue.`,
@@ -818,6 +851,16 @@ const decideRequestItem = async (req, res, next) => {
 
     const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
 
+    logInfo('REQUEST', 'Component request line-item decision recorded', {
+      operation: act === 'ACCEPT' ? 'ACCEPT_REQUEST_ITEM' : 'REJECT_REQUEST_ITEM',
+      requestId: requestDoc.requestId,
+      partNumber: targetItem.partNumber,
+      quantityChange: act === 'ACCEPT' ? targetItem.acceptedQuantity : 0,
+      sourceTeam: 'FLA',
+      destinationTeam: requestDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.json({
       success: true,
       message: `${targetItem.partNumber} ${act === 'ACCEPT' ? `approved (${targetItem.acceptedQuantity} units)` : 'rejected'} in ${requestDoc.requestId}.`,
@@ -888,6 +931,15 @@ const rejectRequest = async (req, res, next) => {
     await requestDoc.save();
 
     const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+
+    logInfo('REQUEST', 'Component request rejected', {
+      operation: 'REJECT_REQUEST',
+      requestId: requestDoc.requestId,
+      partNumber: requestDoc.partNumber,
+      sourceTeam: 'FLA',
+      destinationTeam: requestDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({
       success: true,
@@ -1217,6 +1269,19 @@ const issueRequestComponents = async (req, res, next) => {
             : `Partially transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Remaining: ${requestDoc.acceptedQuantity - requestDoc.issuedQuantity} units.`
           : `Transferred ${issuedItems.length} component(s) (${totalNowIssued} total units) to ${destinationTeam} Inventory.`;
 
+    logInfo('TRANSFER', 'Request components physically issued between teams', {
+      operation: 'ISSUE_TRANSFER',
+      requestId: requestDoc.requestId,
+      transferId: firstSuccess.transferId,
+      componentId: firstSuccess.masterRecord?._id ? String(firstSuccess.masterRecord._id) : null,
+      partNumber: issuedItems.map((x) => x.masterRecord?.partNumber).filter(Boolean).join(', '),
+      quantityChange: totalNowIssued,
+      issuedItemCount: issuedItems.length,
+      sourceTeam: 'FLA',
+      destinationTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
+
     res.status(200).json({
       success: true,
       partialFailure: failedItems.length > 0,
@@ -1370,6 +1435,15 @@ const cancelRequest = async (req, res, next) => {
     });
 
     const populated = await populateRequestQuery(ComponentRequest.findById(updatedDoc._id));
+
+    logInfo('REQUEST', 'Component request cancelled', {
+      operation: 'CANCEL_REQUEST',
+      requestId: updatedDoc.requestId,
+      partNumber: updatedDoc.partNumber,
+      sourceTeam: 'FLA',
+      destinationTeam: updatedDoc.requestingTeam,
+      actorId: req.user ? String(req.user._id) : null,
+    });
 
     res.json({
       success: true,
