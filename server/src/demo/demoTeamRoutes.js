@@ -3,6 +3,7 @@ const {
   USER_ROLES,
   WIP_ROLES,
   INVENTORY_TEAMS,
+  BALANCE_OWNING_TEAMS,
   TRANSACTION_TYPES,
   TEAM_DISPLAY_TO_KEY,
 } = require('../config/constants');
@@ -76,7 +77,7 @@ const createDemoTeamRouters = () => {
 
     // WIP strictly locked to own team (ignore or reject cross-team query parameter)
     const effectiveTeam = isWip ? role : team;
-    if (effectiveTeam && effectiveTeam !== 'ALL' && !INVENTORY_TEAMS.includes(effectiveTeam)) {
+    if (effectiveTeam && effectiveTeam !== 'ALL' && !BALANCE_OWNING_TEAMS.includes(effectiveTeam)) {
       return res.status(400).json({ success: false, message: `Invalid inventory team '${effectiveTeam}'.` });
     }
 
@@ -164,6 +165,10 @@ const createDemoTeamRouters = () => {
       };
     });
 
+    const pinPool = rack && rack !== 'ALL'
+      ? baseForFilters.filter((b) => String(b.rack || '').toUpperCase() === rack.trim().toUpperCase())
+      : baseForFilters;
+
     const responsePayload = {
       success: true,
       owningTeam: effectiveTeam,
@@ -174,7 +179,7 @@ const createDemoTeamRouters = () => {
           new Set(baseForFilters.map((b) => b.rack).filter((r) => r && r !== 'Location Pending'))
         ).sort(),
         availablePins: Array.from(
-          new Set(baseForFilters.map((b) => b.pin).filter((p) => p && p !== 'Location Pending'))
+          new Set(pinPool.map((b) => b.pin).filter((p) => p && p !== 'Location Pending'))
         ).sort(),
       },
       pagination,
@@ -247,7 +252,7 @@ const createDemoTeamRouters = () => {
     const { slice, pagination } = paginateArray(parts, page, limit);
 
     const items = slice.map((r) => {
-      const bMap = { FLA: r.availableQuantity || 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0 };
+      const bMap = { FLA: r.availableQuantity || 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0, FG_STORE: 0 };
       store.teamInventories
         .filter((b) => String(b.inventoryRecord) === String(r._id) && b.active)
         .forEach((b) => {
@@ -259,7 +264,8 @@ const createDemoTeamRouters = () => {
         wipProto: bMap.WIP_PROTO,
         wipVipra: bMap.WIP_VIPRA,
         wipWarranty: bMap.WIP_WARRANTY,
-        totalConsolidated: bMap.FLA + bMap.WIP_PROTO + bMap.WIP_VIPRA + bMap.WIP_WARRANTY,
+        fgStore: bMap.FG_STORE || 0,
+        totalConsolidated: bMap.FLA + bMap.WIP_PROTO + bMap.WIP_VIPRA + bMap.WIP_WARRANTY + (bMap.FG_STORE || 0),
       };
     });
 
@@ -459,8 +465,9 @@ const createDemoTeamRouters = () => {
     }
 
     const { rack, pin, remarks = '' } = req.body || {};
+    const subUnitLabel = balance.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
     if (!rack || !pin) {
-      return res.status(400).json({ success: false, message: 'Both Rack and Pin are required.' });
+      return res.status(400).json({ success: false, message: `Both Rack and ${subUnitLabel} are required.` });
     }
 
     const rackNorm = String(rack).trim().toUpperCase();
@@ -480,7 +487,7 @@ const createDemoTeamRouters = () => {
     if (!pinDoc) {
       return res.status(400).json({
         success: false,
-        message: `Pin '${pin}' is not an active bin under Rack '${rackDoc.name}' for ${balance.owningTeam}.`,
+        message: `${subUnitLabel} '${pin}' is not an active ${subUnitLabel.toLowerCase()} under Rack '${rackDoc.name}' for ${balance.owningTeam}.`,
       });
     }
 
@@ -719,22 +726,23 @@ const createDemoTeamRouters = () => {
       if (!rackDoc) return res.status(404).json({ success: false, message: 'Rack not found.' });
       resolveTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
+      const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
       const cleanCode = req.body?.code ? String(req.body.code).trim() : '';
       if (!cleanCode || cleanCode.toUpperCase() === 'LOCATION PENDING') {
-        return res.status(400).json({ success: false, message: 'A valid Pin number is required.' });
+        return res.status(400).json({ success: false, message: `A valid ${subLabel} number is required.` });
       }
       const normCode = cleanCode.toUpperCase();
       if ((rackDoc.pins || []).some((p) => p.normalizedCode === normCode)) {
         return res.status(409).json({
           success: false,
-          message: `Pin '${cleanCode}' already exists under Rack '${rackDoc.name}'.`,
+          message: `${subLabel} '${cleanCode}' already exists under Rack '${rackDoc.name}'.`,
         });
       }
 
       const now = new Date();
       rackDoc.pins.push({ _id: newObjectId(), code: cleanCode, normalizedCode: normCode, active: true, createdAt: now, updatedAt: now });
       rackDoc.updatedAt = now;
-      res.status(201).json({ success: true, message: `Pin '${cleanCode}' added under Rack '${rackDoc.name}' (Demo).`, rack: rackDoc });
+      res.status(201).json({ success: true, message: `${subLabel} '${cleanCode}' added under Rack '${rackDoc.name}' (Demo).`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -747,18 +755,19 @@ const createDemoTeamRouters = () => {
       if (!rackDoc) return res.status(404).json({ success: false, message: 'Rack not found.' });
       resolveTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
+      const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
       const pinDoc = (rackDoc.pins || []).find((p) => String(p._id) === String(req.params.pinId));
-      if (!pinDoc) return res.status(404).json({ success: false, message: 'Pin not found.' });
+      if (!pinDoc) return res.status(404).json({ success: false, message: `${subLabel} not found.` });
 
       const oldNorm = pinDoc.normalizedCode;
       if (req.body?.code !== undefined) {
         const cleanCode = String(req.body.code).trim();
         if (!cleanCode || cleanCode.toUpperCase() === 'LOCATION PENDING') {
-          return res.status(400).json({ success: false, message: 'Valid Pin code required.' });
+          return res.status(400).json({ success: false, message: `Valid ${subLabel} code required.` });
         }
         const newNorm = cleanCode.toUpperCase();
         if (rackDoc.pins.some((p) => p.normalizedCode === newNorm && p._id !== pinDoc._id)) {
-          return res.status(409).json({ success: false, message: `Pin '${cleanCode}' already exists under this Rack.` });
+          return res.status(409).json({ success: false, message: `${subLabel} '${cleanCode}' already exists under this Rack.` });
         }
         pinDoc.code = cleanCode;
         pinDoc.normalizedCode = newNorm;
@@ -778,7 +787,7 @@ const createDemoTeamRouters = () => {
       if (req.body?.active !== undefined) pinDoc.active = Boolean(req.body.active);
       pinDoc.updatedAt = new Date();
       rackDoc.updatedAt = new Date();
-      res.json({ success: true, message: `Pin '${pinDoc.code}' updated (Demo).`, rack: rackDoc });
+      res.json({ success: true, message: `${subLabel} '${pinDoc.code}' updated (Demo).`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -791,8 +800,9 @@ const createDemoTeamRouters = () => {
       if (!rackDoc) return res.status(404).json({ success: false, message: 'Rack not found.' });
       resolveTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
+      const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
       const pIdx = (rackDoc.pins || []).findIndex((p) => String(p._id) === String(req.params.pinId));
-      if (pIdx === -1) return res.status(404).json({ success: false, message: 'Pin not found.' });
+      if (pIdx === -1) return res.status(404).json({ success: false, message: `${subLabel} not found.` });
       const pinDoc = rackDoc.pins[pIdx];
 
       const { pinCounts } = getDemoOccupancy(store, rackDoc.owningTeam);
@@ -800,13 +810,13 @@ const createDemoTeamRouters = () => {
       if (count > 0) {
         return res.status(400).json({
           success: false,
-          message: `Cannot delete Pin '${pinDoc.code}' because ${count} component balance(s) are currently stored in it.`,
+          message: `Cannot delete ${subLabel} '${pinDoc.code}' because ${count} component balance(s) are currently stored in it.`,
         });
       }
 
       rackDoc.pins.splice(pIdx, 1);
       rackDoc.updatedAt = new Date();
-      res.json({ success: true, message: `Pin '${pinDoc.code}' deleted (Demo).`, rack: rackDoc });
+      res.json({ success: true, message: `${subLabel} '${pinDoc.code}' deleted (Demo).`, rack: rackDoc });
     } catch (err) {
       res.status(err.statusCode || 500).json({ success: false, message: err.message });
     }
@@ -959,7 +969,7 @@ const createDemoTeamRouters = () => {
       scoped = scoped.filter((n) => n.recipientTeam === role);
     } else if (team && team !== 'ALL') {
       const norm = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
-      if (USER_ROLES.includes(norm)) {
+      if (USER_ROLES.includes(norm) || BALANCE_OWNING_TEAMS.includes(norm)) {
         scoped = scoped.filter((n) => n.recipientTeam === norm);
       }
     }

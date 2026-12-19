@@ -314,6 +314,7 @@ export default function ReportsPage() {
               <option value="WIP_PROTO">WIP PROTO</option>
               <option value="WIP_VIPRA">WIP VIPRA</option>
               <option value="WIP_WARRANTY">WIP WARRANTY</option>
+              <option value="FG_STORE">FG Store</option>
             </select>
           </div>
 
@@ -521,6 +522,7 @@ export default function ReportsPage() {
                 </th>
                 <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Program</th>
                 <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Recipient / Destination</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Supplier Details</th>
                 <th
                   onClick={() => handleSort('transactionDate')}
                   className={`${TH_STICKY_TOP} py-3.5 px-4 cursor-pointer hover:bg-gray-100 transition-colors`}
@@ -590,6 +592,20 @@ export default function ReportsPage() {
                     {/* Recipient / Destination */}
                     <td className="py-3.5 px-4 text-gray-700 font-medium text-xs max-w-[160px] truncate">
                       {tx.recipient || 'General Dispatch'}
+                    </td>
+
+                    {/* Supplier Details */}
+                    <td className="py-3.5 px-4 text-xs text-gray-600">
+                      {tx.supplierName || tx.supplierLocation ? (
+                        <div>
+                          <div className="font-semibold text-gray-800">{tx.supplierName || '—'}</div>
+                          {tx.supplierLocation && (
+                            <div className="text-[10px] text-gray-500">{tx.supplierLocation}</div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
                     </td>
 
                     {/* Date and Time */}

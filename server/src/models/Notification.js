@@ -1,11 +1,11 @@
 const mongoose = require('mongoose');
-const { USER_ROLES, READ_NOTIFICATION_TTL_SECONDS } = require('../config/constants');
+const { USER_ROLES, BALANCE_OWNING_TEAMS, READ_NOTIFICATION_TTL_SECONDS } = require('../config/constants');
 
 const notificationSchema = new mongoose.Schema(
   {
     recipientTeam: {
       type: String,
-      enum: USER_ROLES,
+      enum: BALANCE_OWNING_TEAMS ? Array.from(new Set([...USER_ROLES, ...BALANCE_OWNING_TEAMS])) : USER_ROLES,
       required: true,
       index: true,
     },

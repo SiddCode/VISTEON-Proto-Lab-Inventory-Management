@@ -287,7 +287,10 @@ export default function MyInventoryPage() {
       </div>
 
       {/* Recently Issued Components Section (Always separate at top of Team Inventory) */}
-      <RecentlyIssuedSection refreshTrigger={issueRefreshKey} />
+      <RecentlyIssuedSection
+        refreshTrigger={issueRefreshKey}
+        isProto={user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO'}
+      />
 
       {/* Incoming Assigned Items from FLA (Distinguishable from Physically Received Stock — never double-counted) */}
       {incomingItems.length > 0 && (
@@ -391,7 +394,7 @@ export default function MyInventoryPage() {
               }`}
             >
               <MapPin className="w-3.5 h-3.5 text-[#F58220]" />
-              Storage Locations (Rack &amp; Pin)
+              Storage Locations (Rack &amp; {(user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'Bin' : 'Pin'})
             </button>
             <button
               onClick={() => setActiveTab('HISTORY')}
@@ -449,6 +452,7 @@ export default function MyInventoryPage() {
                   value={rackFilter}
                   onChange={(e) => {
                     setRackFilter(e.target.value);
+                    setPinFilter('ALL');
                     setCurrentPage(1);
                   }}
                   className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-lg"
@@ -467,7 +471,7 @@ export default function MyInventoryPage() {
                   }}
                   className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-lg"
                 >
-                  <option value="ALL">All Pins</option>
+                  <option value="ALL">{(user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'All Bins' : 'All Pins'}</option>
                   {availablePins.map((p) => (
                     <option key={p} value={p}>{p}</option>
                   ))}
@@ -519,7 +523,7 @@ export default function MyInventoryPage() {
                   <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Location Status</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Program</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
-                  <th className={`${TH_STICKY_TOP} py-3 px-3`}>Pin</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-3`}>{(user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'Bin' : 'Pin'}</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Received Date</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
@@ -577,8 +581,8 @@ export default function MyInventoryPage() {
                                   ? 'bg-[#F58220] hover:bg-[#DF7215] text-white'
                                   : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200'
                               }`}
-                              title={isPending ? 'Assign Rack & Pin' : 'Relocate / View Location History'}
-                              aria-label={isPending ? 'Assign Rack & Pin' : 'Relocate / View Location History'}
+                              title={isPending ? ((user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'Assign Rack & Bin' : 'Assign Rack & Pin') : 'Relocate / View Location History'}
+                              aria-label={isPending ? ((user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'Assign Rack & Bin' : 'Assign Rack & Pin') : 'Relocate / View Location History'}
                             >
                               <MapPin className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                               <span className="hidden sm:inline">
@@ -668,6 +672,7 @@ export default function MyInventoryPage() {
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Date</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Transfer ID</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request Ref</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-4`}>Supplier</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Tracking ID</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Processed By</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Remarks</th>
@@ -675,10 +680,10 @@ export default function MyInventoryPage() {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {txnLoading ? (
-                  Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} cols={9} />)
+                  Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} cols={10} />)
                 ) : transactions.length === 0 ? (
                   <tr>
-                    <td colSpan={9}>
+                    <td colSpan={10}>
                       <EmptyState
                         title="No Team Transactions Yet"
                         description="Receipts from FLA and returns back to FLA will be logged here."
@@ -702,6 +707,18 @@ export default function MyInventoryPage() {
                       <td className="py-3 px-4 text-gray-600">{formatDateTimeIST(t.transactionDate)}</td>
                       <td className="py-3 px-4 font-mono font-bold text-[#F58220]">{t.transferId || t.transactionId}</td>
                       <td className="py-3 px-4 font-mono text-gray-700">{t.requestId || t.referenceNumber || '—'}</td>
+                      <td className="py-3 px-4 text-gray-600">
+                        {t.supplierName || t.supplierLocation ? (
+                          <div>
+                            <div className="font-semibold text-gray-800">{t.supplierName || '—'}</div>
+                            {t.supplierLocation && (
+                              <div className="text-[10px] text-gray-500">{t.supplierLocation}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
+                      </td>
                       <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>
                       <td className="py-3 px-4 text-gray-700">{t.processedByName}</td>
                       <td className="py-3 px-4 text-gray-500 max-w-[220px] truncate" title={t.remarks}>{t.remarks}</td>

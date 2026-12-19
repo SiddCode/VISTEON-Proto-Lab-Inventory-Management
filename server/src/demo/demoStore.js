@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const {
   PREDEFINED_PROGRAMS,
+  PROTO_RACKS,
   REQUEST_STATUSES,
   TRANSACTION_TYPES,
   INVENTORY_TEAM_LABELS,
@@ -146,9 +147,17 @@ const createInitialDemoData = () => {
     { _id: newObjectId(), owningTeam: 'FLA', name: 'Rack B', normalizedName: 'RACK B', active: true, pins: makePins(['BIN-01', 'BIN-02', 'B-01']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
     { _id: newObjectId(), owningTeam: 'FLA', name: 'Rack C', normalizedName: 'RACK C', active: true, pins: makePins(['BIN-01', 'BIN-02', 'C-01']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
     { _id: newObjectId(), owningTeam: 'FLA', name: 'Rack D', normalizedName: 'RACK D', active: true, pins: makePins(['BIN-01', 'BIN-02', 'D-01']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
-    // WIP PROTO Independent Racks
-    { _id: newObjectId(), owningTeam: 'WIP_PROTO', name: 'PROTO-RACK-1', normalizedName: 'PROTO-RACK-1', active: true, pins: makePins(['PR1-P01', 'PR1-P02', 'PR1-P03']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
-    { _id: newObjectId(), owningTeam: 'WIP_PROTO', name: 'PROTO-RACK-2', normalizedName: 'PROTO-RACK-2', active: true, pins: makePins(['PR2-P01', 'PR2-P02']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
+    // WIP PROTO Independent Racks (Proto E Rack .. Proto J Rack)
+    ...PROTO_RACKS.map((r) => ({
+      _id: newObjectId(),
+      owningTeam: 'WIP_PROTO',
+      name: r.name,
+      normalizedName: r.name.toUpperCase(),
+      active: true,
+      pins: makePins(r.bins),
+      createdAt: daysAgo(10),
+      updatedAt: daysAgo(10),
+    })),
     // WIP VIPRA Independent Racks
     { _id: newObjectId(), owningTeam: 'WIP_VIPRA', name: 'VIPRA-RACK-1', normalizedName: 'VIPRA-RACK-1', active: true, pins: makePins(['VR1-P01', 'VR1-P02', 'VR1-P03']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },
     { _id: newObjectId(), owningTeam: 'WIP_VIPRA', name: 'VIPRA-CAB-A', normalizedName: 'VIPRA-CAB-A', active: true, pins: makePins(['VCA-P01', 'VCA-P02']), createdAt: daysAgo(10), updatedAt: daysAgo(10) },

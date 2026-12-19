@@ -55,6 +55,9 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
   const [pageLimit, setPageLimit] = useState(10);
 
   const activeTeam = forcedTeam || (isWip ? user.role : selectedTeam);
+  const isProto = activeTeam === 'WIP_PROTO';
+  const subLocLabel = isProto ? 'Bin' : 'Pin';
+  const subLocPlural = isProto ? 'Bins' : 'Pins';
 
   const fetchLocations = async () => {
     setLoading(true);
@@ -162,13 +165,13 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
         fetchLocations();
       }
     } catch (err) {
-      notifyError(err.response?.data?.message || 'Failed to add Pin.');
+      notifyError(err.response?.data?.message || `Failed to add ${subLocLabel}.`);
     }
   };
 
   const handleSavePinEdit = async (rackId, pinId) => {
     if (!editPinCode.trim()) {
-      notifyError('Pin code cannot be empty.');
+      notifyError(`${subLocLabel} code cannot be empty.`);
       return;
     }
     try {
@@ -179,7 +182,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
         fetchLocations();
       }
     } catch (err) {
-      notifyError(err.response?.data?.message || 'Failed to rename Pin.');
+      notifyError(err.response?.data?.message || `Failed to rename ${subLocLabel}.`);
     }
   };
 
@@ -191,12 +194,12 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
         fetchLocations();
       }
     } catch (err) {
-      notifyError(err.response?.data?.message || 'Cannot update Pin status.');
+      notifyError(err.response?.data?.message || `Cannot update ${subLocLabel} status.`);
     }
   };
 
   const handleDeletePin = async (rackId, pin) => {
-    if (!window.confirm(`Delete Pin '${pin.code}'?`)) return;
+    if (!window.confirm(`Delete ${subLocLabel} '${pin.code}'?`)) return;
     try {
       const res = await teamInventoryService.deletePin(rackId, pin._id);
       if (res.success) {
@@ -204,7 +207,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
         fetchLocations();
       }
     } catch (err) {
-      notifyError(err.response?.data?.message || 'Cannot delete Pin.');
+      notifyError(err.response?.data?.message || `Cannot delete ${subLocLabel}.`);
     }
   };
 
@@ -217,10 +220,10 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
             <MapPin className="w-5 h-5 text-[#F58220]" />
             <div>
               <h3 className="text-sm font-black text-[#20252B]">
-                Independent Team Storage Location Configuration (Rack &amp; Pin)
+                Independent Team Storage Location Configuration (Rack &amp; {subLocLabel})
               </h3>
               <p className="text-[11px] text-gray-500">
-                Each team manages its own physical Racks and Pins independently. Components with stock cannot be deleted or disabled until relocated.
+                Each team manages its own physical Racks and {subLocPlural} independently. Components with stock cannot be deleted or disabled until relocated.
               </p>
             </div>
           </div>
@@ -261,7 +264,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-900 flex items-center gap-2">
             <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
             <span>
-              <strong>View-Only Administrative Mode:</strong> Only {activeTeam.replace('_', ' ')} or ADMIN can add, edit, disable, or delete {activeTeam.replace('_', ' ')} Racks &amp; Pins.
+              <strong>View-Only Administrative Mode:</strong> Only {activeTeam.replace('_', ' ')} or ADMIN can add, edit, disable, or delete {activeTeam.replace('_', ' ')} Racks &amp; {subLocPlural}.
             </span>
           </div>
         )}
@@ -282,19 +285,19 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
               required
               value={newRackName}
               onChange={(e) => setNewRackName(e.target.value)}
-              placeholder="e.g. PROTO-RACK-3"
+              placeholder={isProto ? 'e.g. Proto K Rack' : 'e.g. RACK-3'}
               className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
             />
           </div>
           <div className="sm:col-span-2">
             <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">
-              Initial Pins (Comma-Separated, Optional)
+              Initial {subLocPlural} (Comma-Separated, Optional)
             </label>
             <input
               type="text"
               value={newRackPins}
               onChange={(e) => setNewRackPins(e.target.value)}
-              placeholder="e.g. PR3-P01, PR3-P02, PR3-P03"
+              placeholder={isProto ? 'e.g. BIN-01, BIN-02, BIN-03' : 'e.g. PR3-P01, PR3-P02, PR3-P03'}
               className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
             />
           </div>
@@ -312,7 +315,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
       {/* Racks & Pins Grid */}
       {loading ? (
         <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-xs text-gray-500">
-          Loading storage Racks &amp; Pins...
+          Loading storage Racks &amp; {subLocPlural}...
         </div>
       ) : racks.length === 0 ? (
         <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-xs text-gray-500">
@@ -411,7 +414,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
               <div className="p-4 space-y-3">
                 <div className="flex flex-wrap gap-2">
                   {(rack.pins || []).length === 0 ? (
-                    <span className="text-[11px] text-gray-400">No Pins configured under this Rack.</span>
+                    <span className="text-[11px] text-gray-400">No {subLocPlural} configured under this Rack.</span>
                   ) : (
                     rack.pins.map((pin) => {
                       const pKey = `${rack._id}:${pin._id}`;
@@ -462,7 +465,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                                   setEditPinCode(pin.code);
                                 }}
                                 className="text-gray-400 hover:text-blue-700"
-                                title="Edit Pin Number"
+                                title={`Edit ${subLocLabel} Number`}
                               >
                                 <Edit2 className="w-3 h-3" />
                               </button>
@@ -470,7 +473,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                                 type="button"
                                 onClick={() => handleTogglePinActive(rack._id, pin)}
                                 className="text-gray-400 hover:text-amber-700"
-                                title={pin.active ? 'Disable Unused Pin' : 'Enable Pin'}
+                                title={pin.active ? `Disable Unused ${subLocLabel}` : `Enable ${subLocLabel}`}
                               >
                                 <Power className="w-3 h-3" />
                               </button>
@@ -478,7 +481,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                                 type="button"
                                 onClick={() => handleDeletePin(rack._id, pin)}
                                 className="text-gray-400 hover:text-rose-700"
-                                title="Delete Empty Pin"
+                                title={`Delete Empty ${subLocLabel}`}
                               >
                                 <Trash2 className="w-3 h-3" />
                               </button>
@@ -498,7 +501,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                       onChange={(e) =>
                         setPinInputs((prev) => ({ ...prev, [rack._id]: e.target.value }))
                       }
-                      placeholder={`Add Pin under ${rack.name} (e.g. P-04)`}
+                      placeholder={`Add ${subLocLabel} under ${rack.name} (e.g. ${isProto ? 'BIN-04' : 'P-04'})`}
                       className="flex-1 px-2.5 py-1.5 text-xs bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F58220] focus:bg-white"
                     />
                     <button
@@ -506,7 +509,7 @@ export default function TeamStorageConfigPanel({ forcedTeam = null }) {
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#20252B] hover:bg-gray-800 rounded-lg"
                     >
                       <Plus className="w-3.5 h-3.5 text-[#F58220]" />
-                      Add Pin
+                      Add {subLocLabel}
                     </button>
                   </form>
                 )}

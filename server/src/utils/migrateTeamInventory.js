@@ -2,7 +2,7 @@ const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
 const TeamStorageLocation = require('../models/TeamStorageLocation');
 const StockTransaction = require('../models/StockTransaction');
-const { TRANSACTION_TYPES } = require('../config/constants');
+const { TRANSACTION_TYPES, PROTO_RACKS } = require('../config/constants');
 
 const DEFAULT_TEAM_STORAGE_CONFIG = {
   FLA: [
@@ -11,10 +11,7 @@ const DEFAULT_TEAM_STORAGE_CONFIG = {
     { name: 'Rack C', pins: ['BIN-01', 'BIN-02', 'BIN-03', 'C-01', 'C-02'] },
     { name: 'Rack D', pins: ['BIN-01', 'BIN-02', 'BIN-03', 'D-01', 'D-02'] },
   ],
-  WIP_PROTO: [
-    { name: 'PROTO-RACK-1', pins: ['PR1-P01', 'PR1-P02', 'PR1-P03'] },
-    { name: 'PROTO-RACK-2', pins: ['PR2-P01', 'PR2-P02'] },
-  ],
+  WIP_PROTO: PROTO_RACKS.map((r) => ({ name: r.name, pins: r.bins })),
   WIP_VIPRA: [
     { name: 'VIPRA-RACK-1', pins: ['VR1-P01', 'VR1-P02', 'VR1-P03'] },
     { name: 'VIPRA-CAB-A', pins: ['VCA-P01', 'VCA-P02'] },
@@ -51,6 +48,90 @@ const migrateTeamInventoryBalances = async () => {
       }
       console.log(`[Migration] Initialized ${racks.length} independent storage Rack(s) for ${teamKey}.`);
     }
+  }
+
+  // 1b. Safely ensure WIP_PROTO uses the 6 Proto E-J Racks without losing any occupied legacy stock locations
+  for (const protoRack of PROTO_RACKS) {
+    const existingProtoRack = await TeamStorageLocation.findOne({
+      owningTeam: 'WIP_PROTO',
+      normalizedName: protoRack.name.toUpperCase(),
+    });
+    if (!existingProtoRack) {
+      await TeamStorageLocation.create({
+        owningTeam: 'WIP_PROTO',
+        name: protoRack.name,
+        normalizedName: protoRack.name.toUpperCase(),
+        pins: protoRack.bins.map((code) => ({
+          code,
+          normalizedCode: code.toUpperCase(),
+          active: true,
+        })),
+        active: true,
+      });
+    }
+  }
+
+  const LEGACY_PROTO_RACK_MAP = {
+    'PROTO-RACK-1': 'Proto E Rack',
+    'PROTO-RACK-2': 'Proto F Rack',
+  };
+  for (const [legacyNorm, targetName] of Object.entries(LEGACY_PROTO_RACK_MAP)) {
+    const legacyDoc = await TeamStorageLocation.findOne({ owningTeam: 'WIP_PROTO', normalizedName: legacyNorm });
+    if (!legacyDoc) continue;
+
+    // Safely migrate any balances (occupied or previously assigned) pointing to legacy starter racks
+    const affectedBalances = await TeamInventory.find({
+      owningTeam: 'WIP_PROTO',
+      rack: new RegExp(`^${legacyNorm}$`, 'i'),
+      locationStatus: 'ASSIGNED',
+    });
+
+    if (affectedBalances.length > 0) {
+      const targetDoc = await TeamStorageLocation.findOne({
+        owningTeam: 'WIP_PROTO',
+        normalizedName: targetName.toUpperCase(),
+      });
+      const existingPinSet = new Set((targetDoc?.pins || []).map((p) => p.normalizedCode));
+      for (const p of legacyDoc.pins || []) {
+        if (p?.code && !existingPinSet.has(p.normalizedCode)) {
+          targetDoc.pins.push({ code: p.code, normalizedCode: p.normalizedCode, active: p.active !== false });
+          existingPinSet.add(p.normalizedCode);
+        }
+      }
+      if (targetDoc) await targetDoc.save();
+
+      const migNow = new Date();
+      for (const bal of affectedBalances) {
+        const oldRack = bal.rack;
+        const curBin = bal.pin || bal.bin || 'BIN-01';
+        if (targetDoc && curBin && curBin !== 'Location Pending' && !existingPinSet.has(curBin.toUpperCase())) {
+          targetDoc.pins.push({ code: curBin, normalizedCode: curBin.toUpperCase(), active: true });
+          existingPinSet.add(curBin.toUpperCase());
+          await targetDoc.save();
+        }
+        bal.rack = targetName;
+        bal.assignedLocation = `${targetName} / ${curBin}`;
+        bal.locationHistory.push({
+          action: 'RACK_RENAMED',
+          fromRack: oldRack,
+          fromPin: curBin,
+          toRack: targetName,
+          toPin: curBin,
+          remarks: `Safely migrated legacy PROTO rack '${oldRack}' to '${targetName}'`,
+          changedByName: 'System Migration',
+          changedAt: migNow,
+        });
+        await bal.save();
+      }
+      await StockTransaction.updateMany(
+        { destinationTeam: 'WIP_PROTO', destinationRack: new RegExp(`^${legacyNorm}$`, 'i') },
+        { $set: { destinationRack: targetName } }
+      );
+      console.log(`[Migration] Safely mapped ${affectedBalances.length} WIP_PROTO balance(s) from ${legacyNorm} to ${targetName}.`);
+    }
+
+    await TeamStorageLocation.deleteOne({ _id: legacyDoc._id });
+    console.log(`[Migration] Removed obsolete empty starter rack '${legacyNorm}' from WIP_PROTO.`);
   }
 
   // 2. Provision FLA Central Inventory balances if missing

@@ -165,7 +165,7 @@ const runSuite = async () => {
 
     // 6. All 3 WIP Teams Independently Request, FLA Accepts (no premature stock change), Then Issues
     const teamScenarios = [
-      { role: 'WIP_PROTO', qty: 40, rack: 'PROTO-RACK-1', pin: 'PR1-P02' },
+      { role: 'WIP_PROTO', qty: 40, rack: 'Proto E Rack', pin: 'BIN-02' },
       { role: 'WIP_VIPRA', qty: 30, rack: 'VIPRA-RACK-1', pin: 'VR1-P02' },
       { role: 'WIP_WARRANTY', qty: 20, rack: 'WARRANTY-BAY-1', pin: 'WB1-P02' },
     ];
@@ -622,21 +622,32 @@ const runSuite = async () => {
     );
     assert(vipraToWar.status === 200 && vipraToWar.data.remainingSourceQuantity === 15, 'WIP_VIPRA->WIP_WARRANTY outward failed');
 
-    // Outward 4: WIP WARRANTY (has 15) -> FLA (issues 10 back -> WARRANTY=5, FLA=20+10=30)
-    const warToFla = await apiCall(
+    // Outward 4: WIP WARRANTY (has 15) -> FG Store (issues 10 -> WARRANTY=5, FG_STORE=10, FLA unchanged at 20)
+    const warToFgStore = await apiCall(
       'POST',
       '/api/stock/outward',
-      { inventoryRecordId: part4Id, quantity: 10, destination: 'FLA', remarks: 'Warranty return transfer to FLA' },
+      {
+        inventoryRecordId: part4Id,
+        quantity: 10,
+        destination: 'FG_STORE',
+        supplierName: 'Continental Automotive',
+        supplierLocation: 'Bengaluru, Karnataka',
+        remarks: 'Warranty return dispatch to FG Store',
+      },
       tokens.WIP_WARRANTY
     );
-    assert(warToFla.status === 200 && warToFla.data.remainingSourceQuantity === 5, 'WIP_WARRANTY->FLA outward failed');
+    assert(warToFgStore.status === 200 && warToFgStore.data.remainingSourceQuantity === 5, 'WIP_WARRANTY->FG_STORE outward failed');
+    assert(warToFgStore.data.transaction?.supplierName === 'Continental Automotive', 'Supplier Name must persist on Outward transaction');
+    assert(warToFgStore.data.transaction?.supplierLocation === 'Bengaluru, Karnataka', 'Supplier Location must persist on Outward transaction');
 
-    // Verify FLA received notification for WIP_WARRANTY -> FLA outward (and WIP teams only see own notifications)
-    const flaNotifs = await apiCall('GET', '/api/notifications?limit=100', null, tokens.FLA);
+    // Verify FLA did NOT receive FG Store outward or extra stock; ADMIN sees FG_STORE notification
+    const adminFgNotifs = await apiCall('GET', '/api/notifications?limit=100&team=FG_STORE', null, tokens.ADMIN);
     assert(
-      flaNotifs.data.notifications.some((n) => n.recipientTeam === 'FLA' && n.partNumber === 'PART-4TEAM-PO' && n.createdByTeam === 'WIP_WARRANTY'),
-      'FLA must receive notification for WIP_WARRANTY -> FLA outward'
+      adminFgNotifs.data.notifications.some((n) => n.recipientTeam === 'FG_STORE' && n.partNumber === 'PART-4TEAM-PO' && n.createdByTeam === 'WIP_WARRANTY'),
+      'ADMIN must see FG_STORE notification for WIP_WARRANTY -> FG_STORE outward'
     );
+    const flaAvailAfterFg = await apiCall('GET', `/api/stock/outward/items?q=TRK-4T-999`, null, tokens.FLA);
+    assert(flaAvailAfterFg.data.items[0]?.availableQuantity === 20, `FLA stock must remain 20 after WIP_WARRANTY->FG_STORE, got ${flaAvailAfterFg.data.items[0]?.availableQuantity}`);
     const vipraOutItems = await apiCall('GET', '/api/stock/outward/items?q=TRK-4T-999', null, tokens.WIP_VIPRA);
     assert(vipraOutItems.data.items[0]?.availableQuantity === 15, `Expected WIP_VIPRA stock 15, got ${vipraOutItems.data.items[0]?.availableQuantity}`);
     const warOutItems = await apiCall('GET', '/api/stock/outward/items?q=TRK-4T-999', null, tokens.WIP_WARRANTY);
@@ -654,7 +665,7 @@ const runSuite = async () => {
     // 13. My Transactions (INWARD/OUTWARD deduped), NO PARTIALLY_ISSUED, lastInwardDate sort
     // -------------------------------------------------------------------------
     for (const [roleKey, expectedMin] of [
-      ['FLA', 3],
+      ['FLA', 2],
       ['WIP_PROTO', 2],
       ['WIP_VIPRA', 2],
       ['WIP_WARRANTY', 2],
@@ -1229,7 +1240,181 @@ const runSuite = async () => {
 
     console.log('[PASS] 17. FLA Inward Creation/Edit parity, Supplier Name, optional Tracking ID, FG-K/L/M Racks, and IST timestamp verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (17/17 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 18. PROTO 6 Racks + Bin Labels, WIP Outward Destinations (FG_STORE), Supplier Info & Isolation
+    // -------------------------------------------------------------------------
+    // A. PROTO exact 6 racks (Proto E..J Rack) + Rack-filtered Pins + 'Bin' validation text
+    const protoLocsRes = await apiCall('GET', '/api/team-locations?team=WIP_PROTO', null, tokens.WIP_PROTO);
+    assert(protoLocsRes.status === 200, 'Failed to fetch WIP_PROTO locations');
+    const protoRackNames = (protoLocsRes.data.racks || []).map((r) => r.name);
+    const expectedProtoRacks = [
+      'Proto E Rack',
+      'Proto F Rack',
+      'Proto G Rack',
+      'Proto H Rack',
+      'Proto I Rack',
+      'Proto J Rack',
+    ];
+    for (const rName of expectedProtoRacks) {
+      assert(protoRackNames.includes(rName), `Missing expected PROTO rack '${rName}'`);
+    }
+    assert(!protoRackNames.includes('PROTO-RACK-1') && !protoRackNames.includes('PROTO-RACK-2'), 'Legacy starter PROTO racks must be replaced');
+
+    // Assign Proto E Rack / BIN-02 to WIP_PROTO's PART-4TEAM-PO balance, then verify Rack-filtered Bin list
+    const protoPartBalRes = await apiCall('GET', `/api/team-inventory?q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.WIP_PROTO);
+    const protoPartBalId = protoPartBalRes.data.items?.[0]?._id;
+    assert(protoPartBalId, 'Expected WIP_PROTO PART-4TEAM-PO balance for location filter test');
+    const protoAssignRes = await apiCall(
+      'PATCH',
+      `/api/team-inventory/${protoPartBalId}/assign-location`,
+      { rack: 'Proto E Rack', pin: 'BIN-02' },
+      tokens.WIP_PROTO
+    );
+    assert(
+      protoAssignRes.status === 200 && /bin/i.test(protoAssignRes.data.message || '') && !/pin/i.test(protoAssignRes.data.message || ''),
+      `Expected PROTO assign-location response to use 'Bin' label, got: ${protoAssignRes.data.message}`
+    );
+
+    const protoInvRackFiltered = await apiCall(
+      'GET',
+      `/api/team-inventory?rack=${encodeURIComponent('Proto E Rack')}`,
+      null,
+      tokens.WIP_PROTO
+    );
+    assert(
+      protoInvRackFiltered.status === 200 &&
+        Array.isArray(protoInvRackFiltered.data.filters?.availablePins) &&
+        protoInvRackFiltered.data.filters.availablePins.includes('BIN-02') &&
+        !protoInvRackFiltered.data.filters.availablePins.includes('PR1-P02'),
+      'PROTO Rack filter must scope Bin options cleanly'
+    );
+
+    // Confirm VIPRA and WARRANTY racks were NOT replaced by PROTO racks
+    const vipraLocsRes = await apiCall('GET', '/api/team-locations?team=WIP_VIPRA', null, tokens.WIP_VIPRA);
+    assert(
+      (vipraLocsRes.data.racks || []).some((r) => r.name === 'VIPRA-RACK-1'),
+      'WIP_VIPRA racks must remain untouched by PROTO rack changes'
+    );
+    const warLocsRes = await apiCall('GET', '/api/team-locations?team=WIP_WARRANTY', null, tokens.WIP_WARRANTY);
+    assert(
+      (warLocsRes.data.racks || []).some((r) => r.name === 'WARRANTY-BAY-1'),
+      'WIP_WARRANTY racks must remain untouched by PROTO rack changes'
+    );
+
+    // Empty Pin/Bin creation on WIP_PROTO returns 'Bin' error message
+    const protoRackE = protoLocsRes.data.racks.find((r) => r.name === 'Proto E Rack');
+    const emptyBinRes = await apiCall('POST', `/api/team-locations/racks/${protoRackE._id}/pins`, { code: '' }, tokens.WIP_PROTO);
+    assert(
+      emptyBinRes.status === 400 && /bin/i.test(emptyBinRes.data.message || '') && !/pin/i.test(emptyBinRes.data.message || ''),
+      `Expected PROTO add-bin error to reference Bin, got: ${emptyBinRes.data.message}`
+    );
+
+    // B. WIP Outward Destination Enforcement & FG_STORE + Supplier Persistence
+    const protoRejectFla = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 2, destination: 'FLA' },
+      tokens.WIP_PROTO
+    );
+    assert(protoRejectFla.status === 400, `Expected 400 for WIP_PROTO -> FLA, got ${protoRejectFla.status}`);
+
+    const protoRejectWar = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 2, destination: 'WIP_WARRANTY' },
+      tokens.WIP_PROTO
+    );
+    assert(protoRejectWar.status === 400, `Expected 400 for WIP_PROTO -> WIP_WARRANTY, got ${protoRejectWar.status}`);
+
+    const vipraRejectFla = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 2, destination: 'FLA' },
+      tokens.WIP_VIPRA
+    );
+    assert(vipraRejectFla.status === 400, `Expected 400 for WIP_VIPRA -> FLA, got ${vipraRejectFla.status}`);
+
+    const warRejectFla = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: part4Id, quantity: 1, destination: 'FLA' },
+      tokens.WIP_WARRANTY
+    );
+    assert(warRejectFla.status === 400, `Expected 400 for WIP_WARRANTY -> FLA, got ${warRejectFla.status}`);
+
+    // WIP_PROTO -> FG_STORE with Supplier Name & Supplier Location
+    const protoBeforeFgQty = protoPartBalRes.data.items[0].availableQuantity;
+    const fgBeforeRes = await apiCall('GET', `/api/team-inventory?team=FG_STORE&q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.ADMIN);
+    const fgBeforeQty = fgBeforeRes.data.items?.[0]?.availableQuantity || 0;
+    const protoToFg = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      {
+        inventoryRecordId: part4Id,
+        quantity: 5,
+        destination: 'FG_STORE',
+        supplierName: 'Bosch Chassis India',
+        supplierLocation: 'Pune, Maharashtra',
+        remarks: 'Proto bench transfer to FG Store',
+      },
+      tokens.WIP_PROTO
+    );
+    assert(
+      protoToFg.status === 200 && protoToFg.data.remainingSourceQuantity === protoBeforeFgQty - 5,
+      `WIP_PROTO -> FG_STORE outward failed: status=${protoToFg.status}, expected=${protoBeforeFgQty - 5}, got=${protoToFg.data.remainingSourceQuantity}`
+    );
+    assert(protoToFg.data.transaction?.destinationTeam === 'FG_STORE', 'Destination team must be FG_STORE');
+    assert(protoToFg.data.transaction?.recipient === 'FG Store', `Expected recipient 'FG Store', got ${protoToFg.data.transaction?.recipient}`);
+
+    // Search outward report & transactions by Supplier Name and export CSV containing Supplier headers
+    const txnSupplierSearch = await apiCall('GET', `/api/stock/transactions?q=${encodeURIComponent('Bosch Chassis India')}`, null, tokens.WIP_PROTO);
+    assert(
+      txnSupplierSearch.status === 200 &&
+        txnSupplierSearch.data.transactions.some((t) => t.supplierName === 'Bosch Chassis India' && t.supplierLocation === 'Pune, Maharashtra'),
+      'Transactions search must return Supplier Name and Supplier Location'
+    );
+    const reportExportRes = await fetch(
+      `${BASE_URL}/api/reports/outward/export?q=${encodeURIComponent('Bosch Chassis India')}`,
+      { headers: { Authorization: `Bearer ${tokens.ADMIN}` } }
+    );
+    const csvText = await reportExportRes.text();
+    assert(
+      reportExportRes.status === 200 &&
+        csvText.includes('Supplier Name') &&
+        csvText.includes('Bosch Chassis India') &&
+        csvText.includes('Pune, Maharashtra'),
+      'Outward CSV export must include Supplier Name & Supplier Location'
+    );
+
+    // FG_STORE balance verification & WIP isolation check
+    const fgBalRes = await apiCall('GET', `/api/team-inventory?team=FG_STORE&q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.ADMIN);
+    assert(
+      fgBalRes.status === 200 && fgBalRes.data.items?.[0]?.availableQuantity === 15,
+      `Expected FG_STORE combined balance 15 (10 from WARRANTY + 5 from PROTO), got ${fgBalRes.data.items?.[0]?.availableQuantity}`
+    );
+    const protoBlockedFg = await apiCall('GET', '/api/team-inventory?team=FG_STORE', null, tokens.WIP_PROTO);
+    assert(
+      protoBlockedFg.status === 200 &&
+        protoBlockedFg.data.owningTeam === 'WIP_PROTO' &&
+        (protoBlockedFg.data.items || []).every((b) => b.owningTeam === 'WIP_PROTO'),
+      `WIP_PROTO team=FG_STORE must stay strictly locked to WIP_PROTO, got owningTeam=${protoBlockedFg.data.owningTeam}`
+    );
+
+    // Availability endpoint returns current FLA stock without mutating balances
+    const flaSnapRes = await apiCall('GET', `/api/stock/outward/items?q=${encodeURIComponent('TRK-4T-999')}`, null, tokens.FLA);
+    const expectedFlaAvail = flaSnapRes.data.items?.[0]?.availableQuantity;
+    const availCheckRes = await apiCall('GET', `/api/availability?q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.WIP_PROTO);
+    const availCheckRes2 = await apiCall('GET', `/api/availability?q=${encodeURIComponent('PART-4TEAM-PO')}`, null, tokens.WIP_PROTO);
+    assert(
+      availCheckRes.status === 200 &&
+        availCheckRes.data.items?.[0]?.availableQuantity === expectedFlaAvail &&
+        availCheckRes2.data.items?.[0]?.availableQuantity === expectedFlaAvail,
+      `Availability check must report FLA stock (${expectedFlaAvail}) without mutating balances, got: ${JSON.stringify(availCheckRes.data)}`
+    );
+
+    console.log('[PASS] 18. PROTO 6 racks & Bin labels, FG_STORE destination rules, Supplier fields, and Availability read-only check verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (18/18 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

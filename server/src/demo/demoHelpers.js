@@ -2,6 +2,9 @@
     REQUEST_STATUSES,
     TRANSACTION_TYPES,
     INVENTORY_TEAMS,
+    BALANCE_OWNING_TEAMS,
+    FG_STORE_KEY,
+    FG_STORE_LABEL,
     INVENTORY_TEAM_LABELS,
     ROLE_TO_TEAM,
     PREDEFINED_RACKS,
@@ -109,6 +112,7 @@ const getDemoTeamTotals = (store) => {
     WIP_PROTO: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_PROTO },
     WIP_VIPRA: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_VIPRA },
     WIP_WARRANTY: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_WARRANTY },
+    FG_STORE: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.FG_STORE || FG_STORE_LABEL },
   };
 
   for (const b of store.teamInventories) {
@@ -282,6 +286,8 @@ const executeDemoTeamTransfer = ({
   remarks = '',
   purpose = '',
   poNumber = '',
+  supplierName = '',
+  supplierLocation = '',
   idempotencyKey = '',
   transferDate = null,
 }) => {
@@ -289,7 +295,7 @@ const executeDemoTeamTransfer = ({
   const srcKey = sourceTeam || 'FLA';
   const dstKey = destinationTeam;
 
-  if (!INVENTORY_TEAMS.includes(srcKey) || !INVENTORY_TEAMS.includes(dstKey) || srcKey === dstKey) {
+  if (!INVENTORY_TEAMS.includes(srcKey) || !BALANCE_OWNING_TEAMS.includes(dstKey) || srcKey === dstKey) {
     const err = new Error('Source and destination teams must be valid and distinct.');
     err.statusCode = 400;
     throw err;
@@ -450,6 +456,42 @@ const executeDemoTeamTransfer = ({
       destBalance.active = true;
       destBalance.updatedAt = now;
     }
+  } else if (dstKey === FG_STORE_KEY) {
+    if (!destBalance) {
+      destBalance = {
+        _id: newObjectId(),
+        inventoryRecord: invRecord._id,
+        owningTeam: FG_STORE_KEY,
+        availableQuantity: parsedQty,
+        receivedQuantity: parsedQty,
+        lastRequestId: requestId,
+        lastTransferId: transferId,
+        assignedLocation: FG_STORE_LABEL,
+        rack: FG_STORE_LABEL,
+        pin: FG_STORE_LABEL,
+        bin: FG_STORE_LABEL,
+        locationStatus: 'ASSIGNED',
+        locationAssignedAt: now,
+        locationAssignedBy: processedByUser._id,
+        locationAssignedByName: processedByUser.name,
+        locationHistory: [],
+        receivedDate: now,
+        lastTransferredBy: processedByUser._id,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.teamInventories.push(destBalance);
+    } else {
+      destBalance.availableQuantity = totalAfterIssue;
+      destBalance.receivedQuantity = (destBalance.receivedQuantity || 0) + parsedQty;
+      destBalance.lastRequestId = requestId;
+      destBalance.lastTransferId = transferId;
+      destBalance.lastTransferredBy = processedByUser._id;
+      destBalance.receivedDate = now;
+      destBalance.active = true;
+      destBalance.updatedAt = now;
+    }
   } else if (!destBalance) {
     destBalance = {
       _id: newObjectId(),
@@ -486,8 +528,16 @@ const executeDemoTeamTransfer = ({
     destBalance.updatedAt = now;
   }
 
-  const destTeamDisplay = dstKey === 'FLA' ? 'FLA Central' : dstKey.replace('_', ' ');
+  const destTeamDisplay =
+    dstKey === FG_STORE_KEY
+      ? FG_STORE_LABEL
+      : dstKey === 'FLA'
+      ? 'FLA Central'
+      : dstKey.replace('_', ' ');
+  const recipientDisplay = dstKey === FG_STORE_KEY ? FG_STORE_LABEL : `${destTeamDisplay} Inventory`;
   const cleanPo = poNumber ? String(poNumber).trim().toUpperCase() : (invRecord.poNumber || '');
+  const cleanSupplierName = supplierName ? String(supplierName).trim() : '';
+  const cleanSupplierLocation = supplierLocation ? String(supplierLocation).trim() : '';
 
   const outwardTransaction = {
     _id: newObjectId(),
@@ -504,12 +554,14 @@ const executeDemoTeamTransfer = ({
     barcode: invRecord.barcode,
     program: invRecord.program,
     poNumber: cleanPo,
+    supplierName: cleanSupplierName,
+    supplierLocation: cleanSupplierLocation,
     rack: sourceBalance?.rack || invRecord.rack,
     bin: sourceBalance?.pin || sourceBalance?.bin || invRecord.bin,
     storageBox: sourceBalance?.assignedLocation || invRecord.storageBox,
     quantity: parsedQty,
     transactionDate: now,
-    recipient: `${destTeamDisplay} Inventory`,
+    recipient: recipientDisplay,
     referenceNumber: cleanPo || requestId || transferId,
     purpose: purpose || remarks || '',
     remarks: remarks || `Issued to ${destTeamDisplay}`,
@@ -543,12 +595,14 @@ const executeDemoTeamTransfer = ({
     barcode: invRecord.barcode,
     program: invRecord.program,
     poNumber: cleanPo,
+    supplierName: cleanSupplierName,
+    supplierLocation: cleanSupplierLocation,
     rack: destBalance.rack,
     bin: destBalance.pin,
     storageBox: destBalance.assignedLocation,
     quantity: parsedQty,
     transactionDate: now,
-    recipient: `${destTeamDisplay} Inventory`,
+    recipient: recipientDisplay,
     referenceNumber: cleanPo || requestId || transferId,
     purpose: purpose || remarks || '',
     remarks: remarks || `Received from ${srcLabel}`,
@@ -598,7 +652,7 @@ const createDemoTeamNotification = ({
   dedupeKey,
   customMessage,
 }) => {
-  if (!destinationTeam || !INVENTORY_TEAMS.includes(destinationTeam)) return null;
+  if (!destinationTeam || !BALANCE_OWNING_TEAMS.includes(destinationTeam)) return null;
   const store = ensureDemoInitialized();
 
   if (dedupeKey) {

@@ -3,6 +3,7 @@ const User = require('../models/User');
 const {
   INVENTORY_TEAMS,
   WIP_ROLES,
+  BALANCE_OWNING_TEAMS,
   TEAM_DISPLAY_TO_KEY,
   ROLE_TO_TEAM,
   USER_ROLES,
@@ -44,13 +45,15 @@ const createTeamNotification = async ({
   dedupeKey,
   customMessage,
 }) => {
-  if (!destinationTeam || !INVENTORY_TEAMS.includes(destinationTeam)) return null;
+  if (!destinationTeam || !BALANCE_OWNING_TEAMS.includes(destinationTeam)) return null;
 
   const targetLabel = destinationTeamLabel || ROLE_TO_TEAM[destinationTeam] || destinationTeam;
   const srcKey = sourceTeam || actorUser?.role || 'FLA';
   const srcLabel = ROLE_TO_TEAM[srcKey] || srcKey;
 
-  const recipientUser = await User.findOne({ role: destinationTeam, active: true }).select('_id name role team');
+  const recipientUser = USER_ROLES.includes(destinationTeam)
+    ? await User.findOne({ role: destinationTeam, active: true }).select('_id name role team')
+    : null;
   const itemName = (inventoryRecord?.remarks && inventoryRecord.remarks.trim()) || inventoryRecord?.partNumber || '';
   const qtyNum = quantity !== undefined ? Number(quantity) : (inventoryRecord?.availableQuantity || 0);
   const cleanPo = String(poNumber || inventoryRecord?.poNumber || '').trim().toUpperCase();
@@ -116,7 +119,7 @@ const getNotifications = async (req, res, next) => {
       query.recipientTeam = role;
     } else if (team && team !== 'ALL') {
       const normalized = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
-      if (USER_ROLES.includes(normalized)) {
+      if (USER_ROLES.includes(normalized) || BALANCE_OWNING_TEAMS.includes(normalized)) {
         query.recipientTeam = normalized;
       }
     }

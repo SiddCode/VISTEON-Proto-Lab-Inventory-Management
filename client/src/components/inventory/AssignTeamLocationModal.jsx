@@ -67,6 +67,10 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
 
   if (!balance) return null;
 
+  const isProto = balance.owningTeam === 'WIP_PROTO';
+  const subLocLabel = isProto ? 'Bin' : 'Pin';
+  const subLocPlural = isProto ? 'Bins' : 'Pins';
+
   const currentRackObj = racks.find((r) => r.name === selectedRack);
   const availablePinsForSelectedRack = currentRackObj
     ? (currentRackObj.pins || []).filter((p) => p.active !== false)
@@ -84,7 +88,7 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
     if (saveLockRef.current || saving) return;
 
     if (!selectedRack || !selectedPin) {
-      notifyError('Please select both an active Rack and an active Pin.');
+      notifyError(`Please select both an active Rack and an active ${subLocLabel}.`);
       return;
     }
 
@@ -151,14 +155,14 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
         <form onSubmit={handleSubmit} className="space-y-4">
           {loadingLocations ? (
             <div className="py-6 text-center text-gray-500">
-              Loading {balance.owningTeam.replace('_', ' ')} Rack &amp; Pin configuration...
+              Loading {balance.owningTeam.replace('_', ' ')} Rack &amp; {subLocLabel} configuration...
             </div>
           ) : racks.length === 0 ? (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2 text-amber-900">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
               <div>
                 No active Racks configured for {balance.owningTeam.replace('_', ' ')}. Open the{' '}
-                <strong>Storage Locations (Rack &amp; Pin)</strong> tab to add Racks and Pins first.
+                <strong>Storage Locations (Rack &amp; {subLocLabel})</strong> tab to add Racks and {subLocPlural} first.
               </div>
             </div>
           ) : (
@@ -184,7 +188,7 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
 
               <div>
                 <label className="block text-[10px] font-bold uppercase text-gray-700 mb-1">
-                  Pin ({selectedRack || 'Select Rack'}) <span className="text-red-500">*</span>
+                  {subLocLabel} ({selectedRack || 'Select Rack'}) <span className="text-red-500">*</span>
                 </label>
                 <select
                   required
@@ -194,7 +198,7 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] font-semibold disabled:bg-gray-100"
                 >
                   <option value="">
-                    {availablePinsForSelectedRack.length === 0 ? 'No active Pins in Rack' : 'Select Pin...'}
+                    {availablePinsForSelectedRack.length === 0 ? `No active ${subLocPlural} in Rack` : `Select ${subLocLabel}...`}
                   </option>
                   {availablePinsForSelectedRack.map((p) => (
                     <option key={p._id} value={p.code}>

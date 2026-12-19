@@ -23,7 +23,7 @@ import {
   Clock,
 } from 'lucide-react';
 
-export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigger = 0 }) {
+export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigger = 0, isProto = false }) {
   const navigate = useNavigate();
 
   const [issues, setIssues] = useState([]);
@@ -200,7 +200,7 @@ export default function RecentlyIssuedSection({ teamFilter = null, refreshTrigge
               <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right text-emerald-700`}>Total Stock</th>
               <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right text-[#C96311]`}>Newly Issued</th>
               <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Previously Existing Stock</th>
-              <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Rack / Pin</th>
+              <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Rack / {(isProto || teamFilter === 'WIP_PROTO') ? 'Bin' : 'Pin'}</th>
               <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issue Date &amp; Time (IST)</th>
               <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issue ID</th>
               <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Issued By</th>

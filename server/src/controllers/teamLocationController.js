@@ -357,11 +357,12 @@ const addPin = async (req, res, next) => {
 
     resolveLocationTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
+    const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
     const cleanCode = req.body?.code ? String(req.body.code).trim() : '';
     if (!cleanCode || cleanCode.toUpperCase() === 'LOCATION PENDING') {
       return res.status(400).json({
         success: false,
-        message: 'A valid non-empty Pin number/code is required.',
+        message: `A valid non-empty ${subLabel} number/code is required.`,
       });
     }
 
@@ -371,7 +372,7 @@ const addPin = async (req, res, next) => {
     if (dup) {
       return res.status(409).json({
         success: false,
-        message: `Pin '${cleanCode}' already exists under Rack '${rackDoc.name}' for ${rackDoc.owningTeam}.`,
+        message: `${subLabel} '${cleanCode}' already exists under Rack '${rackDoc.name}' for ${rackDoc.owningTeam}.`,
       });
     }
 
@@ -385,7 +386,7 @@ const addPin = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: `Pin '${cleanCode}' added under ${rackDoc.name}.`,
+      message: `${subLabel} '${cleanCode}' added under ${rackDoc.name}.`,
       rack: rackDoc,
     });
   } catch (err) {
@@ -408,9 +409,10 @@ const updatePin = async (req, res, next) => {
 
     resolveLocationTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
+    const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
     const pinDoc = rackDoc.pins.id(req.params.pinId);
     if (!pinDoc) {
-      return res.status(404).json({ success: false, message: 'Pin not found under this Rack.' });
+      return res.status(404).json({ success: false, message: `${subLabel} not found under this Rack.` });
     }
 
     const { code, active } = req.body || {};
@@ -423,7 +425,7 @@ const updatePin = async (req, res, next) => {
       if (count > 0) {
         return res.status(400).json({
           success: false,
-          message: `Cannot disable Pin '${oldCode}' in ${rackDoc.name}: ${count} component balance(s) are currently assigned to this Pin. Relocate them first.`,
+          message: `Cannot disable ${subLabel} '${oldCode}' in ${rackDoc.name}: ${count} component balance(s) are currently assigned to this ${subLabel}. Relocate them first.`,
         });
       }
       pinDoc.active = false;
@@ -437,7 +439,7 @@ const updatePin = async (req, res, next) => {
       if (!nextCode || nextCode.toUpperCase() === 'LOCATION PENDING') {
         return res.status(400).json({
           success: false,
-          message: 'A valid non-empty Pin number/code is required.',
+          message: `A valid non-empty ${subLabel} number/code is required.`,
         });
       }
       const dup = rackDoc.pins.find(
@@ -446,7 +448,7 @@ const updatePin = async (req, res, next) => {
       if (dup) {
         return res.status(409).json({
           success: false,
-          message: `Pin '${nextCode}' already exists under Rack '${rackDoc.name}'.`,
+          message: `${subLabel} '${nextCode}' already exists under Rack '${rackDoc.name}'.`,
         });
       }
       pinDoc.code = nextCode;
@@ -475,7 +477,7 @@ const updatePin = async (req, res, next) => {
           fromPin: oldCode,
           toRack: rackDoc.name,
           toPin: pinDoc.code,
-          remarks: `Pin renamed under ${rackDoc.name} (${rackDoc.owningTeam})`,
+          remarks: `${subLabel} renamed under ${rackDoc.name} (${rackDoc.owningTeam})`,
           changedBy: req.user._id,
           changedByName: req.user.name,
           changedAt: now,
@@ -495,7 +497,7 @@ const updatePin = async (req, res, next) => {
 
     res.json({
       success: true,
-      message: `Pin '${pinDoc.code}' updated under ${rackDoc.name}.`,
+      message: `${subLabel} '${pinDoc.code}' updated under ${rackDoc.name}.`,
       rack: rackDoc,
     });
   } catch (err) {
@@ -518,9 +520,10 @@ const deletePin = async (req, res, next) => {
 
     resolveLocationTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
+    const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
     const pinDoc = rackDoc.pins.id(req.params.pinId);
     if (!pinDoc) {
-      return res.status(404).json({ success: false, message: 'Pin not found under this Rack.' });
+      return res.status(404).json({ success: false, message: `${subLabel} not found under this Rack.` });
     }
 
     const { pinCounts } = await getOccupancyMaps(rackDoc.owningTeam);
@@ -528,7 +531,7 @@ const deletePin = async (req, res, next) => {
     if (count > 0) {
       return res.status(400).json({
         success: false,
-        message: `Cannot delete Pin '${pinDoc.code}' under ${rackDoc.name}: ${count} component balance(s) still reside here. Relocate them first.`,
+        message: `Cannot delete ${subLabel} '${pinDoc.code}' under ${rackDoc.name}: ${count} component balance(s) still reside here. Relocate them first.`,
       });
     }
 
@@ -538,7 +541,7 @@ const deletePin = async (req, res, next) => {
 
     res.json({
       success: true,
-      message: `Pin '${pinDoc.code}' deleted from ${rackDoc.name}.`,
+      message: `${subLabel} '${pinDoc.code}' deleted from ${rackDoc.name}.`,
       rack: rackDoc,
     });
   } catch (err) {

@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { INVENTORY_TEAMS } = require('../config/constants');
+const { INVENTORY_TEAMS, BALANCE_OWNING_TEAMS } = require('../config/constants');
 
 const locationHistorySchema = new mongoose.Schema(
   {
@@ -56,7 +56,7 @@ const teamInventorySchema = new mongoose.Schema(
     },
     owningTeam: {
       type: String,
-      enum: INVENTORY_TEAMS,
+      enum: BALANCE_OWNING_TEAMS || INVENTORY_TEAMS,
       required: [true, 'Owning team is required'],
       index: true,
     },

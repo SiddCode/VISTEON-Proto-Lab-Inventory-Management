@@ -53,6 +53,7 @@ export default function AvailabilityCheckerPage() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') || '');
+  const [requiredQuantityInput, setRequiredQuantityInput] = useState('1');
   const [programFilter, setProgramFilter] = useState('ALL');
   const [rackFilter, setRackFilter] = useState('ALL');
   const [binFilter, setBinFilter] = useState('ALL');
@@ -146,12 +147,35 @@ export default function AvailabilityCheckerPage() {
 
   const clearFilters = () => {
     setSearchQuery('');
+    setRequiredQuantityInput('1');
     setProgramFilter('ALL');
     setRackFilter('ALL');
     setBinFilter('ALL');
     setAvailabilityFilter('ALL');
     setCurrentPage(1);
   };
+
+  const handleRequiredQuantityChange = (e) => {
+    const raw = e.target.value;
+    if (raw === '') {
+      setRequiredQuantityInput('');
+      return;
+    }
+    const digitsOnly = raw.replace(/[^0-9]/g, '').replace(/^0+/, '');
+    if (!digitsOnly) return;
+    setRequiredQuantityInput(digitsOnly);
+  };
+
+  const handleRequiredQuantityBlur = () => {
+    const parsed = parseInt(requiredQuantityInput, 10);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      setRequiredQuantityInput('1');
+    }
+  };
+
+  const parsedRequiredQty = parseInt(requiredQuantityInput, 10);
+  const effectiveRequiredQty =
+    Number.isInteger(parsedRequiredQty) && parsedRequiredQty >= 1 ? parsedRequiredQty : 1;
 
   const handleRowQtyChange = (itemId, val) => {
     setRowQtyInputs((prev) => ({
@@ -513,7 +537,7 @@ export default function AvailabilityCheckerPage() {
 
       {/* Search & Filters Bar */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-center">
           <div className="lg:col-span-2 relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
@@ -522,6 +546,27 @@ export default function AvailabilityCheckerPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Part Number, MPN, Tracking ID, or Barcode..."
               className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white transition-all"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 bg-orange-50/70 border border-orange-200 rounded-lg px-2.5 py-1.5">
+            <label
+              htmlFor="availability-required-qty"
+              className="text-[11px] font-bold text-[#20252B] whitespace-nowrap uppercase tracking-wide"
+            >
+              Req Qty:
+            </label>
+            <input
+              id="availability-required-qty"
+              type="text"
+              inputMode="numeric"
+              pattern="[1-9][0-9]*"
+              value={requiredQuantityInput}
+              onChange={handleRequiredQuantityChange}
+              onBlur={handleRequiredQuantityBlur}
+              placeholder="1"
+              aria-label="Required Quantity"
+              className="w-full min-w-[56px] px-2 py-0.5 text-center font-mono font-black text-xs sm:text-sm text-[#20252B] bg-white border border-orange-300 rounded focus:outline-none focus:ring-2 focus:ring-[#F58220]"
             />
           </div>
 
@@ -582,7 +627,7 @@ export default function AvailabilityCheckerPage() {
           </select>
         </div>
 
-        {(searchQuery || programFilter !== 'ALL' || rackFilter !== 'ALL' || binFilter !== 'ALL' || availabilityFilter !== 'ALL') && (
+        {(searchQuery || requiredQuantityInput !== '1' || programFilter !== 'ALL' || rackFilter !== 'ALL' || binFilter !== 'ALL' || availabilityFilter !== 'ALL') && (
           <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs text-gray-500">
             <span>Filtered availability results</span>
             <button onClick={clearFilters} className="text-[#F58220] hover:underline font-semibold">
@@ -600,7 +645,9 @@ export default function AvailabilityCheckerPage() {
               <tr>
                 <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
                 <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>Actions</th>
-                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>FLA Central</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Available Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Required Qty</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Check Status</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Availability</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Program</th>
                 {isWip && <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Request Qty</th>}
@@ -621,10 +668,10 @@ export default function AvailabilityCheckerPage() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
-                Array.from({ length: 6 }).map((_, idx) => <SkeletonRow key={idx} cols={isWip ? 12 : 13} />)
+                Array.from({ length: 6 }).map((_, idx) => <SkeletonRow key={idx} cols={isWip ? 14 : 15} />)
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={isWip ? 12 : 13}>
+                  <td colSpan={isWip ? 14 : 15}>
                     <EmptyState
                       title="No Matching Components Found"
                       description="Try clearing search filters or check with FLA for stock registration."
@@ -738,6 +785,20 @@ export default function AvailabilityCheckerPage() {
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#20252B]">
                         {item.availableQuantity}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-sm text-[#F58220]">
+                        {effectiveRequiredQty}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        {(item.availableQuantity ?? 0) >= effectiveRequiredQty ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            Sufficient Stock
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                            Insufficient Stock (-{effectiveRequiredQty - (item.availableQuantity ?? 0)})
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-center">
                         <AvailabilityBadge

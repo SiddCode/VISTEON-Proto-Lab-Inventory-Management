@@ -104,7 +104,7 @@ export default function IssueHistoryPage() {
           </div>
           <p className="text-xs text-gray-500 mt-1">
             {isWip
-              ? `Immutable log of every FLA-to-${user?.team || user?.role} issue with exact IST timestamps and assigned Rack / Pin.`
+              ? `Immutable log of every FLA-to-${user?.team || user?.role} issue with exact IST timestamps and assigned ${(user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO') ? 'Rack / Bin' : 'Rack / Pin'}.`
               : 'Complete cross-team audit log of all components issued from FLA Central Inventory to WIP PROTO, WIP VIPRA, and WIP WARRANTY.'}
           </p>
         </div>
@@ -219,7 +219,7 @@ export default function IssueHistoryPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issue Time (IST)</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issue ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>From</th>
-                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack / Pin</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>{(user?.role === 'WIP_PROTO' || user?.team === 'WIP PROTO' || teamFilter === 'WIP_PROTO') ? 'Rack / Bin' : 'Rack / Pin'}</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issued By</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Purpose / Remarks</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>

@@ -21,17 +21,16 @@ const TEAM_DESTINATION_OPTIONS = {
     { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
   ],
   WIP_PROTO: [
-    { value: 'FLA', label: 'FLA' },
+    { value: 'FG_STORE', label: 'FG Store' },
     { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
-    { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
   ],
   WIP_VIPRA: [
-    { value: 'FLA', label: 'FLA' },
+    { value: 'FG_STORE', label: 'FG Store' },
     { value: 'WIP_PROTO', label: 'WIP PROTO' },
     { value: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
   ],
   WIP_WARRANTY: [
-    { value: 'FLA', label: 'FLA' },
+    { value: 'FG_STORE', label: 'FG Store' },
     { value: 'WIP_PROTO', label: 'WIP PROTO' },
     { value: 'WIP_VIPRA', label: 'WIP VIPRA' },
   ],
@@ -59,16 +58,22 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
   const [quantity, setQuantity] = useState('');
   const [destination, setDestination] = useState('');
   const [poNumber, setPoNumber] = useState('');
+  const [supplierName, setSupplierName] = useState('');
+  const [supplierLocation, setSupplierLocation] = useState('');
   const [remarks, setRemarks] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  const isWipSource = ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'].includes(effectiveSourceTeam);
 
   useEffect(() => {
     if (part && isOpen) {
       setQuantity('');
       setDestination('');
       setPoNumber(part.poNumber || '');
+      setSupplierName('');
+      setSupplierLocation('');
       setRemarks('');
       setIdempotencyKey(createIdempotencyKey());
       setError('');
@@ -126,6 +131,8 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
         destination,
         ...(user?.role === 'ADMIN' ? { sourceTeam: effectiveSourceTeam } : {}),
         ...(poNumber.trim() ? { poNumber: poNumber.trim().toUpperCase() } : {}),
+        ...(isWipSource && supplierName.trim() ? { supplierName: supplierName.trim() } : {}),
+        ...(isWipSource && supplierLocation.trim() ? { supplierLocation: supplierLocation.trim() } : {}),
         remarks: remarks.trim(),
         idempotencyKey,
       };
@@ -329,6 +336,40 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
           </div>
         </div>
 
+        {isWipSource && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Optional Supplier Name */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                Supplier Name (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                placeholder="e.g. Bosch Automotive"
+                value={supplierName}
+                onChange={(e) => setSupplierName(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+              />
+            </div>
+
+            {/* Optional Supplier Location */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                Supplier Location (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                placeholder="e.g. Chennai, Tamil Nadu"
+                value={supplierLocation}
+                onChange={(e) => setSupplierLocation(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Remarks */}
         <div>
           <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
@@ -344,7 +385,11 @@ export default function OutwardModal({ isOpen, onClose, part, sourceTeamOverride
         </div>
 
         <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-          Receiving team location starts as <strong>Location Pending</strong> (issuing Rack/Pin is never copied) and the receiving team is automatically notified.
+          {destination === 'FG_STORE' ? (
+            <>Stock issued to <strong>FG Store</strong> is recorded in FG Store balances and audit history.</>
+          ) : (
+            <>Receiving team location starts as <strong>Location Pending</strong> (issuing {effectiveSourceTeam === 'WIP_PROTO' ? 'Rack/Bin' : 'Rack/Pin'} is never copied) and the receiving team is automatically notified.</>
+          )}
         </p>
 
         {/* Actions */}

@@ -32,6 +32,7 @@ const ROLE_TO_TEAM = {
   WIP_PROTO: 'WIP PROTO',
   WIP_VIPRA: 'WIP VIPRA',
   WIP_WARRANTY: 'WIP WARRANTY',
+  FG_STORE: 'FG Store',
 };
 
 const FIXED_TEAM_ACCOUNTS = [
@@ -74,11 +75,26 @@ const FIXED_TEAM_ACCOUNTS = [
 
 const INVENTORY_TEAMS = ['FLA', 'WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'];
 
+const FG_STORE_KEY = 'FG_STORE';
+const FG_STORE_LABEL = 'FG Store';
+
+const BALANCE_OWNING_TEAMS = [...INVENTORY_TEAMS, FG_STORE_KEY];
+
+const PROTO_RACKS = [
+  { name: 'Proto E Rack', bins: ['BIN-01', 'BIN-02', 'BIN-03', 'E-01', 'E-02'] },
+  { name: 'Proto F Rack', bins: ['BIN-01', 'BIN-02', 'BIN-03', 'F-01', 'F-02'] },
+  { name: 'Proto G Rack', bins: ['BIN-01', 'BIN-02', 'BIN-03', 'G-01', 'G-02'] },
+  { name: 'Proto H Rack', bins: ['BIN-01', 'BIN-02', 'BIN-03', 'H-01', 'H-02'] },
+  { name: 'Proto I Rack', bins: ['BIN-01', 'BIN-02', 'BIN-03', 'I-01', 'I-02'] },
+  { name: 'Proto J Rack', bins: ['BIN-01', 'BIN-02', 'BIN-03', 'J-01', 'J-02'] },
+];
+
 const INVENTORY_TEAM_LABELS = {
   FLA: 'FLA Central Inventory',
   WIP_PROTO: 'WIP PROTO Inventory',
   WIP_VIPRA: 'WIP VIPRA Inventory',
   WIP_WARRANTY: 'WIP WARRANTY Inventory',
+  FG_STORE: 'FG Store',
 };
 
 const TEAM_DISPLAY_TO_KEY = {
@@ -90,6 +106,16 @@ const TEAM_DISPLAY_TO_KEY = {
   WIP_VIPRA: 'WIP_VIPRA',
   'WIP WARRANTY': 'WIP_WARRANTY',
   WIP_WARRANTY: 'WIP_WARRANTY',
+  'FG STORE': 'FG_STORE',
+  'FG STORE INVENTORY': 'FG_STORE',
+  FG_STORE: 'FG_STORE',
+};
+
+const ALLOWED_OUTWARD_DESTINATIONS = {
+  FLA: ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'],
+  WIP_PROTO: [FG_STORE_KEY, 'WIP_VIPRA'],
+  WIP_VIPRA: [FG_STORE_KEY, 'WIP_PROTO', 'WIP_WARRANTY'],
+  WIP_WARRANTY: [FG_STORE_KEY, 'WIP_PROTO', 'WIP_VIPRA'],
 };
 
 const REQUEST_STATUSES = {
@@ -132,8 +158,13 @@ module.exports = {
   ROLE_TO_TEAM,
   FIXED_TEAM_ACCOUNTS,
   INVENTORY_TEAMS,
+  FG_STORE_KEY,
+  FG_STORE_LABEL,
+  BALANCE_OWNING_TEAMS,
+  PROTO_RACKS,
   INVENTORY_TEAM_LABELS,
   TEAM_DISPLAY_TO_KEY,
+  ALLOWED_OUTWARD_DESTINATIONS,
   REQUEST_STATUSES,
   TRANSACTION_TYPES,
   TRACKING_MODES,

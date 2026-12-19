@@ -1259,6 +1259,8 @@ const createDemoInventoryRouters = () => {
       sourceTeam: requestedSourceTeam,
       poNumber,
       referenceNumber = '',
+      supplierName = '',
+      supplierLocation = '',
       remarks = '',
       outwardDate,
       idempotencyKey = '',
@@ -1321,6 +1323,8 @@ const createDemoInventoryRouters = () => {
         processedByUser: req.user,
         remarks: remarks ? String(remarks).trim() : '',
         poNumber: effectivePo,
+        supplierName: supplierName ? String(supplierName).trim() : '',
+        supplierLocation: supplierLocation ? String(supplierLocation).trim() : '',
         idempotencyKey,
         transferDate: actualTransactionTimestamp,
       });
@@ -1426,7 +1430,7 @@ const createDemoInventoryRouters = () => {
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((t) =>
-        [t.transactionId, t.transferId, t.partNumber, t.mpn, t.trackingId, t.barcode, t.poNumber, t.recipient, t.referenceNumber]
+        [t.transactionId, t.transferId, t.partNumber, t.mpn, t.trackingId, t.barcode, t.poNumber, t.supplierName, t.supplierLocation, t.recipient, t.referenceNumber]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle))
       );
@@ -1748,7 +1752,7 @@ const createDemoInventoryRouters = () => {
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((t) =>
-        [t.transactionId, t.partNumber, t.mpn, t.trackingId, t.referenceNumber, t.recipient, t.storageBox]
+        [t.transactionId, t.partNumber, t.mpn, t.trackingId, t.referenceNumber, t.recipient, t.supplierName, t.supplierLocation, t.storageBox]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle))
       );
@@ -1819,6 +1823,8 @@ const createDemoInventoryRouters = () => {
       'Outward Quantity',
       'Storage Box Location',
       'Recipient / Destination',
+      'Supplier Name',
+      'Supplier Location',
       'Reference Number',
       'Processed By',
       'Remarks',
@@ -1836,6 +1842,8 @@ const createDemoInventoryRouters = () => {
           t.quantity,
           t.storageBox,
           t.recipient,
+          t.supplierName || '',
+          t.supplierLocation || '',
           t.referenceNumber,
           t.processedByName || '',
           t.remarks || '',

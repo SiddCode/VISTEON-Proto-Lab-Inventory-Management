@@ -109,7 +109,7 @@ export default function MyTransactionsPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Transaction ID, Part No, Tracking ID, Request ID, Recipient..."
+            placeholder="Search Transaction ID, Part No, Tracking ID, Request ID, Recipient, Supplier..."
             className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
           />
         </div>
@@ -139,6 +139,7 @@ export default function MyTransactionsPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Program</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Date &amp; Time</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Recipient / Ref</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Supplier</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Transaction ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Tracking ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Processed By</th>
@@ -146,10 +147,10 @@ export default function MyTransactionsPage() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
-                Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} cols={10} />)
+                Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} cols={11} />)
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     <EmptyState title="No Transactions Found" description="No inward or outward movements match the filter." />
                   </td>
                 </tr>
@@ -181,6 +182,18 @@ export default function MyTransactionsPage() {
                         <span className="block text-[10px] font-mono text-[#F58220]">
                           {t.requestId || t.referenceNumber}
                         </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-gray-600">
+                      {t.supplierName || t.supplierLocation ? (
+                        <div>
+                          <div className="font-semibold text-gray-800">{t.supplierName || '—'}</div>
+                          {t.supplierLocation && (
+                            <div className="text-[10px] text-gray-500">{t.supplierLocation}</div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-gray-400">—</span>
                       )}
                     </td>
                     <td className="py-3 px-4 font-mono font-bold text-[#20252B]">{t.transactionId}</td>

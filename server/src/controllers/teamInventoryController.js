@@ -4,6 +4,7 @@ const InventoryRecord = require('../models/InventoryRecord');
 const StockTransaction = require('../models/StockTransaction');
 const {
   INVENTORY_TEAMS,
+  BALANCE_OWNING_TEAMS,
   INVENTORY_TEAM_LABELS,
   WIP_ROLES,
   TRANSACTION_TYPES,
@@ -31,6 +32,7 @@ const getTeamInventoryTotals = async () => {
     WIP_PROTO: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_PROTO },
     WIP_VIPRA: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_VIPRA },
     WIP_WARRANTY: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_WARRANTY },
+    FG_STORE: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.FG_STORE },
   };
 
   agg.forEach((row) => {
@@ -45,7 +47,8 @@ const getTeamInventoryTotals = async () => {
     totals.FLA.totalUnits +
     totals.WIP_PROTO.totalUnits +
     totals.WIP_VIPRA.totalUnits +
-    totals.WIP_WARRANTY.totalUnits;
+    totals.WIP_WARRANTY.totalUnits +
+    totals.FG_STORE.totalUnits;
 
   return { totals, consolidatedTotalUnits };
 };
@@ -75,7 +78,7 @@ const getTeamInventory = async (req, res, next) => {
 
     const query = { active: true };
     if (effectiveTeam && effectiveTeam !== 'ALL') {
-      if (!INVENTORY_TEAMS.includes(effectiveTeam)) {
+      if (!BALANCE_OWNING_TEAMS.includes(effectiveTeam)) {
         return res.status(400).json({
           success: false,
           message: `Invalid inventory team '${effectiveTeam}'.`,
@@ -129,6 +132,12 @@ const getTeamInventory = async (req, res, next) => {
       availableQuantity: { $gt: 0 },
       ...(effectiveTeam && effectiveTeam !== 'ALL' ? { owningTeam: effectiveTeam } : {}),
     };
+    const pinBaseFilter = {
+      ...baseTeamFilter,
+      ...(rack && rack !== 'ALL'
+        ? { rack: new RegExp(`^${rack.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
+        : {}),
+    };
 
     const [items, totalItems, teamAgg, distinctRacks, distinctPins] = await Promise.all([
       TeamInventory.find(query)
@@ -172,7 +181,7 @@ const getTeamInventory = async (req, res, next) => {
         },
       ]),
       TeamInventory.distinct('rack', baseTeamFilter),
-      TeamInventory.distinct('pin', baseTeamFilter),
+      TeamInventory.distinct('pin', pinBaseFilter),
     ]);
 
     const summary = {
@@ -229,6 +238,8 @@ const getConsolidatedInventory = async (req, res, next) => {
         { mpn: searchRegex },
         { trackingId: searchRegex },
         { barcode: searchRegex },
+        { supplierName: searchRegex },
+        { supplierLocation: searchRegex },
       ];
     }
 
@@ -259,7 +270,7 @@ const getConsolidatedInventory = async (req, res, next) => {
     balances.forEach((b) => {
       const idStr = String(b.inventoryRecord);
       if (!balanceMap.has(idStr)) {
-        balanceMap.set(idStr, { FLA: 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0 });
+        balanceMap.set(idStr, { FLA: 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0, FG_STORE: 0 });
       }
       balanceMap.get(idStr)[b.owningTeam] = b.availableQuantity || 0;
     });
@@ -270,14 +281,16 @@ const getConsolidatedInventory = async (req, res, next) => {
         WIP_PROTO: 0,
         WIP_VIPRA: 0,
         WIP_WARRANTY: 0,
+        FG_STORE: 0,
       };
-      const totalConsolidated = b.FLA + b.WIP_PROTO + b.WIP_VIPRA + b.WIP_WARRANTY;
+      const totalConsolidated = b.FLA + b.WIP_PROTO + b.WIP_VIPRA + b.WIP_WARRANTY + (b.FG_STORE || 0);
       return {
         ...r,
         flaCentral: b.FLA,
         wipProto: b.WIP_PROTO,
         wipVipra: b.WIP_VIPRA,
         wipWarranty: b.WIP_WARRANTY,
+        fgStore: b.FG_STORE || 0,
         totalConsolidated,
       };
     });
@@ -414,6 +427,8 @@ const getTeamTransfers = async (req, res, next) => {
         { mpn: searchRegex },
         { trackingId: searchRegex },
         { barcode: searchRegex },
+        { supplierName: searchRegex },
+        { supplierLocation: searchRegex },
       ];
       if (query.$or) {
         query.$and = [{ $or: query.$or }, { $or: searchCond }];
@@ -560,6 +575,7 @@ const assignTeamLocation = async (req, res, next) => {
     const { rack, pin, remarks = '' } = req.body || {};
     const cleanRack = rack ? String(rack).trim() : '';
     const cleanPin = pin ? String(pin).trim() : '';
+    const subUnitLabel = balance.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
 
     if (
       !cleanRack ||
@@ -569,11 +585,11 @@ const assignTeamLocation = async (req, res, next) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: 'Both an active Rack and Pin configured for your team are mandatory.',
+        message: `Both an active Rack and ${subUnitLabel} configured for your team are mandatory.`,
       });
     }
 
-    // Strictly validate Rack & Pin belong to THIS balance's owningTeam and are ACTIVE
+    // Strictly validate Rack & Pin/Bin belong to THIS balance's owningTeam and are ACTIVE
     const rackConfig = await TeamStorageLocation.findOne({
       owningTeam: balance.owningTeam,
       normalizedName: cleanRack.toUpperCase(),
@@ -597,13 +613,13 @@ const assignTeamLocation = async (req, res, next) => {
     if (!pinConfig) {
       return res.status(400).json({
         success: false,
-        message: `Pin '${cleanPin}' does not exist under Rack '${rackConfig.name}' for ${balance.owningTeam}.`,
+        message: `${subUnitLabel} '${cleanPin}' does not exist under Rack '${rackConfig.name}' for ${balance.owningTeam}.`,
       });
     }
     if (!pinConfig.active) {
       return res.status(400).json({
         success: false,
-        message: `Pin '${pinConfig.code}' under '${rackConfig.name}' is disabled and cannot accept components.`,
+        message: `${subUnitLabel} '${pinConfig.code}' under '${rackConfig.name}' is disabled and cannot accept components.`,
       });
     }
 

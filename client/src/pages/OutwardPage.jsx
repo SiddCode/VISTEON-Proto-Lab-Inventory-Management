@@ -258,8 +258,8 @@ export default function OutwardPage() {
                 type="text"
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
-                placeholder="Search Txn ID, Part, Barcode, PO..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] w-56"
+                placeholder="Search Txn ID, Part, Barcode, PO, Supplier..."
+                className="pl-8 pr-3 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] w-60"
               />
             </div>
 
@@ -272,6 +272,7 @@ export default function OutwardPage() {
               className="px-2.5 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
             >
               <option value="ALL">All Destinations</option>
+              <option value="FG_STORE">FG Store</option>
               <option value="FLA">FLA Central</option>
               <option value="WIP_PROTO">WIP PROTO</option>
               <option value="WIP_VIPRA">WIP VIPRA</option>
@@ -305,6 +306,7 @@ export default function OutwardPage() {
                     <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Qty</th>
                     <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Program</th>
                     <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Source → Destination</th>
+                    <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Supplier</th>
                     <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Date &amp; Time</th>
                     <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Outward / Transfer ID</th>
                     <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>MPN / Barcode / PO</th>
@@ -342,6 +344,18 @@ export default function OutwardPage() {
                           <ArrowRight className="w-3 h-3 text-gray-400" />
                           <TeamBadge team={tx.destinationTeam || tx.recipient || 'N/A'} />
                         </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-gray-600">
+                        {tx.supplierName || tx.supplierLocation ? (
+                          <div>
+                            <div className="font-semibold text-gray-800">{tx.supplierName || '—'}</div>
+                            {tx.supplierLocation && (
+                              <div className="text-[10px] text-gray-500">{tx.supplierLocation}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-gray-500 whitespace-nowrap">
                         {formatDateTimeIST(tx.transactionDate)}

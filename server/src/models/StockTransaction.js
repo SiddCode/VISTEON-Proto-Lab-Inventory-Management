@@ -200,6 +200,17 @@ const stockTransactionSchema = new mongoose.Schema(
       default: '',
       index: true,
     },
+    supplierName: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
+    supplierLocation: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     idempotencyKey: {
       type: String,
       trim: true,

@@ -4,6 +4,8 @@ const {
   PREDEFINED_PROGRAMS,
   WIP_ROLES,
   INVENTORY_TEAMS,
+  BALANCE_OWNING_TEAMS,
+  ALLOWED_OUTWARD_DESTINATIONS,
   TEAM_DISPLAY_TO_KEY,
   ROLE_TO_TEAM,
 } = require('../config/constants');
@@ -122,17 +124,19 @@ const resolveWipDestination = (rawDestination, { required = true } = {}) => {
 
 const resolveOutwardDestination = (rawDestination, excludedSourceTeam = '') => {
   const cleaned = rawDestination ? String(rawDestination).trim().replace(/\s+/g, ' ').toUpperCase() : '';
-  const allowedTeams = INVENTORY_TEAMS.filter((t) => t !== excludedSourceTeam);
-  const allowedLabels = allowedTeams.map((t) => ROLE_TO_TEAM[t]);
+  const allowedTeams =
+    ALLOWED_OUTWARD_DESTINATIONS[excludedSourceTeam] ||
+    INVENTORY_TEAMS.filter((t) => t !== excludedSourceTeam);
+  const allowedLabels = allowedTeams.map((t) => ROLE_TO_TEAM[t] || t);
 
   if (!cleaned) {
-    const err = new Error(`Destination team is required (${allowedLabels.join(', ')}).`);
+    const err = new Error(`Destination is required (${allowedLabels.join(', ')}).`);
     err.statusCode = 400;
     throw err;
   }
 
   const mappedKey = TEAM_DISPLAY_TO_KEY[cleaned] || TEAM_DISPLAY_TO_KEY[cleaned.replace(/\s+/g, '_')];
-  if (!mappedKey || !INVENTORY_TEAMS.includes(mappedKey)) {
+  if (!mappedKey || !BALANCE_OWNING_TEAMS.includes(mappedKey)) {
     const err = new Error(
       `Invalid Destination '${rawDestination}'. Allowed options: ${allowedLabels.join(', ')}.`
     );
@@ -148,9 +152,17 @@ const resolveOutwardDestination = (rawDestination, excludedSourceTeam = '') => {
     throw err;
   }
 
+  if (!allowedTeams.includes(mappedKey)) {
+    const err = new Error(
+      `Destination '${ROLE_TO_TEAM[mappedKey] || rawDestination}' is not permitted for ${ROLE_TO_TEAM[excludedSourceTeam] || excludedSourceTeam}. Allowed options: ${allowedLabels.join(', ')}.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
   return {
     destinationTeam: mappedKey,
-    destinationTeamLabel: ROLE_TO_TEAM[mappedKey],
+    destinationTeamLabel: ROLE_TO_TEAM[mappedKey] || mappedKey,
   };
 };
 

@@ -113,6 +113,9 @@ export function TeamBadge({ team }) {
     'WIP PROTO': 'bg-blue-50 text-blue-800 border-blue-200',
     'WIP VIPRA': 'bg-purple-50 text-purple-800 border-purple-200',
     'WIP WARRANTY': 'bg-teal-50 text-teal-800 border-teal-200',
+    'FG Store': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    'FG STORE': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    FG_STORE: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   };
   const cls = styles[team] || 'bg-gray-100 text-gray-800 border-gray-200';
   return (

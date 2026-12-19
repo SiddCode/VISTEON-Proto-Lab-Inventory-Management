@@ -307,6 +307,8 @@ const issueStock = async (req, res, next) => {
       sourceTeam: requestedSourceTeam,
       poNumber,
       referenceNumber,
+      supplierName = '',
+      supplierLocation = '',
       remarks,
       outwardDate,
       idempotencyKey,
@@ -379,9 +381,17 @@ const issueStock = async (req, res, next) => {
       });
     }
 
-    // Execute atomic team-to-team transfer using authoritative current server UTC timestamp
+    const cleanSupplierName = supplierName ? String(supplierName).trim() : '';
+    const cleanSupplierLocation = supplierLocation ? String(supplierLocation).trim() : '';
+
+    // Execute atomic team-to-team / destination transfer using authoritative current server UTC timestamp
     const actualTransactionTimestamp = new Date();
     const effectivePo = poNumber !== undefined ? poNumber : (referenceNumber || existingRecord.poNumber || '');
+    const resolvedRecipientLabel =
+      destInfo.destinationTeam === 'FG_STORE'
+        ? destInfo.destinationTeamLabel
+        : `${destInfo.destinationTeamLabel} Inventory`;
+
     let transferResult;
     try {
       transferResult = await executeAtomicTeamTransfer({
@@ -392,7 +402,9 @@ const issueStock = async (req, res, next) => {
         user: req.user,
         remarks: remarks ? String(remarks).trim() : '',
         poNumber: effectivePo,
-        recipient: `${destInfo.destinationTeamLabel} Inventory`,
+        supplierName: cleanSupplierName,
+        supplierLocation: cleanSupplierLocation,
+        recipient: resolvedRecipientLabel,
         transferDate: actualTransactionTimestamp,
         transferMode: 'OUTWARD',
         idempotencyKey: idempotencyKey || '',
@@ -575,6 +587,8 @@ const getTransactions = async (req, res, next) => {
         { trackingId: searchRegex },
         { barcode: searchRegex },
         { poNumber: searchRegex },
+        { supplierName: searchRegex },
+        { supplierLocation: searchRegex },
         { rack: searchRegex },
         { bin: searchRegex },
         { recipient: searchRegex },

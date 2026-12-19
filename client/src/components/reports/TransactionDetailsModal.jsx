@@ -81,6 +81,20 @@ export default function TransactionDetailsModal({ isOpen, onClose, transaction }
             </div>
           )}
 
+          {transaction.supplierName && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Supplier Name:</span>
+              <span className="font-semibold text-gray-900">{transaction.supplierName}</span>
+            </div>
+          )}
+
+          {transaction.supplierLocation && (
+            <div className="flex justify-between py-1 border-b border-gray-100">
+              <span className="text-gray-500">Supplier Location:</span>
+              <span className="font-medium text-gray-800">{transaction.supplierLocation}</span>
+            </div>
+          )}
+
           <div className="flex justify-between py-1 border-b border-gray-100">
             <span className="text-gray-500">Reference / Work Order:</span>
             <span className="font-mono font-bold text-gray-800">

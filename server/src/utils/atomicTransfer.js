@@ -7,6 +7,7 @@ const {
   TRANSACTION_TYPES,
   INVENTORY_TEAM_LABELS,
   TEAM_DISPLAY_TO_KEY,
+  FG_STORE_KEY,
 } = require('../config/constants');
 
 const generateTransferId = () => {
@@ -59,6 +60,8 @@ const executeAtomicTeamTransfer = async ({
   transferMode = 'AUTO', // 'AUTO' | 'OUTWARD' | 'RETURN'
   idempotencyKey = '',
   assignedLocation = '',
+  supplierName = '',
+  supplierLocation = '',
   simulateFailureHook = null,
 }) => {
   const srcKey = TEAM_DISPLAY_TO_KEY[sourceTeam] || sourceTeam;
@@ -217,7 +220,9 @@ const executeAtomicTeamTransfer = async ({
         assignedLocation ||
         (dstKey === 'FLA'
           ? masterRecord.storageBox || `${masterRecord.rack} / ${masterRecord.bin}`
-          : 'Location Pending');
+          : dstKey === FG_STORE_KEY
+            ? 'FG Store'
+            : 'Location Pending');
 
       const existingDest = await TeamInventory.findOne(
         { inventoryRecord: masterRecord._id, owningTeam: dstKey },
@@ -231,7 +236,7 @@ const executeAtomicTeamTransfer = async ({
       let updatedDestBalance;
       if (existingDest) {
         const destHasAssignedLoc =
-          dstKey === 'FLA' || existingDest.locationStatus === 'ASSIGNED';
+          dstKey === 'FLA' || dstKey === FG_STORE_KEY || existingDest.locationStatus === 'ASSIGNED';
 
         updatedDestBalance = await TeamInventory.findOneAndUpdate(
           { _id: existingDest._id },
@@ -253,6 +258,15 @@ const executeAtomicTeamTransfer = async ({
                     assignedLocation: masterRecord.storageBox || `${masterRecord.rack} / ${masterRecord.bin}`,
                     locationStatus: 'ASSIGNED',
                   }
+                : dstKey === FG_STORE_KEY
+                  ? {
+                      rack: 'FG Store',
+                      pin: 'FG Store',
+                      bin: 'FG Store',
+                      assignedLocation: 'FG Store',
+                      locationStatus: 'ASSIGNED',
+                      receivedDate: now,
+                    }
                 : destHasAssignedLoc
                   ? { receivedDate: existingDest.receivedDate || now }
                   : {
@@ -281,9 +295,11 @@ const executeAtomicTeamTransfer = async ({
           });
         }
       } else {
-        const initialRack = dstKey === 'FLA' ? masterRecord.rack : 'Location Pending';
-        const initialPin = dstKey === 'FLA' ? masterRecord.bin : 'Location Pending';
-        const initialLocStatus = dstKey === 'FLA' ? 'ASSIGNED' : 'LOCATION_PENDING';
+        const initialRack =
+          dstKey === 'FLA' ? masterRecord.rack : dstKey === FG_STORE_KEY ? 'FG Store' : 'Location Pending';
+        const initialPin =
+          dstKey === 'FLA' ? masterRecord.bin : dstKey === FG_STORE_KEY ? 'FG Store' : 'Location Pending';
+        const initialLocStatus = dstKey === 'FLA' || dstKey === FG_STORE_KEY ? 'ASSIGNED' : 'LOCATION_PENDING';
 
         const createdArr = await TeamInventory.create(
           [
@@ -299,11 +315,12 @@ const executeAtomicTeamTransfer = async ({
               pin: initialPin,
               bin: initialPin,
               locationStatus: initialLocStatus,
-              locationAssignedAt: dstKey === 'FLA' ? now : null,
-              locationAssignedBy: dstKey === 'FLA' ? user?._id || null : null,
-              locationAssignedByName: dstKey === 'FLA' ? user?.name || 'FLA' : '',
+              locationAssignedAt: dstKey === 'FLA' || dstKey === FG_STORE_KEY ? now : null,
+              locationAssignedBy: dstKey === 'FLA' || dstKey === FG_STORE_KEY ? user?._id || null : null,
+              locationAssignedByName:
+                dstKey === 'FLA' ? user?.name || 'FLA' : dstKey === FG_STORE_KEY ? user?.name || 'FG Store' : '',
               locationHistory:
-                dstKey === 'FLA'
+                dstKey === 'FLA' || dstKey === FG_STORE_KEY
                   ? []
                   : [
                       {
@@ -312,7 +329,7 @@ const executeAtomicTeamTransfer = async ({
                         fromPin: '',
                         toRack: 'Location Pending',
                         toPin: 'Location Pending',
-                        remarks: `Received ${transferQty} units from FLA (${transferId}); awaiting ${INVENTORY_TEAM_LABELS[dstKey] || dstKey} Rack & Pin assignment.`,
+                        remarks: `Received ${transferQty} units from ${INVENTORY_TEAM_LABELS[srcKey] || srcKey} (${transferId}); awaiting ${dstKey === 'WIP_PROTO' ? 'Rack & Bin' : 'Rack & Pin'} assignment.`,
                         changedBy: user?._id || null,
                         changedByName: user?.name || 'System Transfer',
                         changedAt: now,
@@ -387,6 +404,8 @@ const executeAtomicTeamTransfer = async ({
 
       const cleanRemarks = remarks ? String(remarks).trim() : '';
       const cleanPo = poNumber ? String(poNumber).trim().toUpperCase() : (masterRecord.poNumber || '');
+      const cleanSupplierName = supplierName ? String(supplierName).trim() : '';
+      const cleanSupplierLocation = supplierLocation ? String(supplierLocation).trim() : '';
       const cleanRecipient = recipient ? String(recipient).trim() : dstTeamLabel;
       const requestPurpose = requestDoc?.purpose ? String(requestDoc.purpose).trim() : '';
 
@@ -398,6 +417,8 @@ const executeAtomicTeamTransfer = async ({
         barcode: masterRecord.barcode || '',
         program: masterRecord.program,
         poNumber: cleanPo,
+        supplierName: cleanSupplierName,
+        supplierLocation: cleanSupplierLocation,
         rack: srcKey === 'FLA' ? masterRecord.rack : (updatedSourceBalance.rack || 'Location Pending'),
         bin: srcKey === 'FLA' ? masterRecord.bin : (updatedSourceBalance.pin || 'Location Pending'),
         storageBox:

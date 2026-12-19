@@ -129,7 +129,7 @@ export default function IssueDetailsModal({ isOpen, onClose, issue }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 p-4 rounded-xl border border-gray-200">
           <div>
             <span className="text-[10px] font-bold uppercase text-gray-500 flex items-center gap-1">
-              <MapPin className="w-3 h-3 text-[#F58220]" /> Destination Team Rack / Pin
+              <MapPin className="w-3 h-3 text-[#F58220]" /> Destination Team Rack / {(issue?.issuedTo === 'WIP_PROTO' || issue?.issuedToLabel === 'WIP PROTO') ? 'Bin' : 'Pin'}
             </span>
             <div className="mt-1 font-mono font-bold">
               {isPending ? (

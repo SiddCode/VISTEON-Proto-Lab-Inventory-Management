@@ -54,12 +54,13 @@ const PREDEFINED_PROGRAMS = [
 ];
 
 const TEAM_TABS = [
-  { key: 'CONSOLIDATED', label: 'All 4 Inventories (Consolidated)' },
+  { key: 'CONSOLIDATED', label: 'All Inventories (Consolidated)' },
   { key: 'FLA', label: 'FLA Central' },
   { key: 'WIP_PROTO', label: 'WIP PROTO' },
   { key: 'WIP_VIPRA', label: 'WIP VIPRA' },
   { key: 'WIP_WARRANTY', label: 'WIP WARRANTY' },
-  { key: 'LOCATIONS', label: 'Storage Locations (Rack & Pin)' },
+  { key: 'FG_STORE', label: 'FG Store' },
+  { key: 'LOCATIONS', label: 'Storage Locations (Rack & Pin / Bin)' },
   { key: 'TRANSFERS', label: 'Transfer History' },
 ];
 
@@ -199,13 +200,13 @@ export default function InventoryCatalogPage() {
         </div>
       </div>
 
-      {/* Consolidated 4-Inventory Summary Strip */}
+      {/* Consolidated Inventory Summary Strip */}
       {teamTotals && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
           <div className="p-3.5 bg-[#20252B] text-white rounded-xl shadow-xs">
             <span className="text-[10px] uppercase font-bold text-gray-400 block">Total Company Stock</span>
             <span className="text-xl font-black text-white">{consolidatedTotalUnits}</span>
-            <span className="block text-[10px] text-[#F58220] font-semibold mt-0.5">All 4 Inventories Combined</span>
+            <span className="block text-[10px] text-[#F58220] font-semibold mt-0.5">All Inventories Combined</span>
           </div>
           <div className="p-3.5 bg-white border border-gray-200 rounded-xl shadow-2xs">
             <span className="text-[10px] uppercase font-bold text-gray-500 block">FLA Central</span>
@@ -226,6 +227,11 @@ export default function InventoryCatalogPage() {
             <span className="text-[10px] uppercase font-bold text-teal-700 block">WIP WARRANTY</span>
             <span className="text-xl font-black text-[#20252B]">{teamTotals.WIP_WARRANTY?.totalUnits || 0}</span>
             <span className="block text-[10px] text-gray-400">{teamTotals.WIP_WARRANTY?.skuCount || 0} SKUs held</span>
+          </div>
+          <div className="p-3.5 bg-white border border-gray-200 rounded-xl shadow-2xs">
+            <span className="text-[10px] uppercase font-bold text-emerald-700 block">FG Store</span>
+            <span className="text-xl font-black text-[#20252B]">{teamTotals.FG_STORE?.totalUnits || 0}</span>
+            <span className="block text-[10px] text-gray-400">{teamTotals.FG_STORE?.skuCount || 0} SKUs held</span>
           </div>
         </div>
       )}
@@ -306,6 +312,7 @@ export default function InventoryCatalogPage() {
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right text-blue-700`}>WIP PROTO</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right text-purple-700`}>WIP VIPRA</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right text-teal-700`}>WIP WARRANTY</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-4 text-right text-emerald-700`}>FG Store</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Program</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Tracking ID</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>MPN</th>
@@ -314,10 +321,10 @@ export default function InventoryCatalogPage() {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
-                  Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} cols={11} />)
+                  Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} cols={12} />)
                 ) : consolidatedItems.length === 0 ? (
                   <tr>
-                    <td colSpan={11}>
+                    <td colSpan={12}>
                       <EmptyState title="No Inventory Found" description="Adjust search or program filters." />
                     </td>
                   </tr>
@@ -358,6 +365,7 @@ export default function InventoryCatalogPage() {
                       <td className="py-3 px-4 text-right font-mono font-bold text-blue-800">{item.wipProto}</td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-purple-800">{item.wipVipra}</td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-teal-800">{item.wipWarranty}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-800">{item.fgStore || 0}</td>
                       <td className="py-3 px-4"><ProgramBadge program={item.program} /></td>
                       <td className="py-3 px-4 font-mono font-bold text-[#F58220]">{item.trackingId}</td>
                       <td className="py-3 px-4 font-mono text-gray-600">{item.mpn}</td>
@@ -381,7 +389,7 @@ export default function InventoryCatalogPage() {
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Owning Team</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Received Qty</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
-                  <th className={`${TH_STICKY_TOP} py-3 px-3`}>Pin</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-3`}>{viewMode === 'WIP_PROTO' ? 'Bin' : 'Pin'}</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Barcode</th>
@@ -425,7 +433,7 @@ export default function InventoryCatalogPage() {
                                   setAssignModalOpen(true);
                                 }}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
-                                title="Assign / Relocate Rack & Pin"
+                                title={`Assign / Relocate Rack & ${bal.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin'}`}
                               >
                                 <MapPin className="w-3 h-3" />
                                 {isPending ? 'Assign' : 'Relocate'}

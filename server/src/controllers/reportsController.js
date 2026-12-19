@@ -16,6 +16,8 @@ const buildOutwardQuery = (params) => {
       { trackingId: searchRegex },
       { referenceNumber: searchRegex },
       { recipient: searchRegex },
+      { supplierName: searchRegex },
+      { supplierLocation: searchRegex },
       { storageBox: searchRegex },
     ];
   }
@@ -133,6 +135,8 @@ const exportOutwardCsv = async (req, res, next) => {
       'Outward Quantity',
       'Storage Box Location',
       'Recipient / Destination',
+      'Supplier Name',
+      'Supplier Location',
       'Reference Number',
       'Processed By',
       'Remarks',
@@ -154,6 +158,8 @@ const exportOutwardCsv = async (req, res, next) => {
       t.quantity,
       escapeCsv(t.storageBox),
       escapeCsv(t.recipient || 'N/A'),
+      escapeCsv(t.supplierName || ''),
+      escapeCsv(t.supplierLocation || ''),
       escapeCsv(t.referenceNumber || 'N/A'),
       escapeCsv(t.processedByName || (t.processedBy ? t.processedBy.name : 'System')),
       escapeCsv(t.remarks || ''),
