@@ -1901,8 +1901,23 @@ const runSuite = async () => {
       tokens.FLA
     );
     assert(emptyUnusedRes.status === 201, 'Created 0-qty clean part for delete test');
-    const cleanDelRes = await apiCall('DELETE', `/api/inventory/${emptyUnusedRes.data.item._id}`, null, tokens.ADMIN);
-    assert(cleanDelRes.status === 200 && cleanDelRes.data.success, `Expected 200 deleting 0-stock 0-history component, got ${cleanDelRes.status}`);
+    const badCaseDelRes = await apiCall(
+      'DELETE',
+      `/api/inventory/${emptyUnusedRes.data.item._id}`,
+      { confirmPartNumber: 'part-empty-del' },
+      tokens.ADMIN
+    );
+    assert(
+      badCaseDelRes.status === 400 && badCaseDelRes.data.code === 'PART_NUMBER_CONFIRMATION_MISMATCH',
+      `Expected 400 PART_NUMBER_CONFIRMATION_MISMATCH for wrong case, got ${badCaseDelRes.status}`
+    );
+    const cleanDelRes = await apiCall(
+      'DELETE',
+      `/api/inventory/${emptyUnusedRes.data.item._id}`,
+      { confirmPartNumber: 'PART-EMPTY-DEL' },
+      tokens.ADMIN
+    );
+    assert(cleanDelRes.status === 200 && cleanDelRes.data.success, `Expected 200 deleting 0-stock 0-history component with exact Part Number match, got ${cleanDelRes.status}`);
 
     console.log('[PASS] 20. Duplicate part detection, Request Additional Quantity atomic inward history, and protected Delete/Deactivate verified.');
 

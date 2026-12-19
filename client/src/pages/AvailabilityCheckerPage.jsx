@@ -12,11 +12,9 @@ import SubmitRequestModal from '../components/requests/SubmitRequestModal';
 import BulkRequestUploadModal from '../components/requests/BulkRequestUploadModal';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   Search,
@@ -442,30 +440,20 @@ export default function AvailabilityCheckerPage() {
                 <table className="w-full text-left text-xs whitespace-nowrap">
                   <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                     <tr>
-                      <th className={`${TH_FROZEN_PART} py-2.5 px-3`}>Part Number</th>
-                      <th className={`${TH_FROZEN_ACTIONS} py-2.5 px-3 text-center`}>Actions</th>
+                      <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Part Number</th>
                       <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Available in FLA</th>
                       <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-center`}>Requested Qty</th>
                       <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Program</th>
                       <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Tracking ID</th>
                       <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>MPN</th>
+                      <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-2.5 px-3 text-center`}>Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {cart.map(({ component, requestedQuantity }) => (
                       <tr key={component._id} className="group hover:bg-gray-50/60">
-                        <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-2.5 px-3 font-bold text-[#20252B]`}>
+                        <td className="py-2.5 px-3 font-bold text-[#20252B] max-w-[180px]">
                           <span className="block truncate" title={component.partNumber}>{component.partNumber}</span>
-                        </td>
-                        <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-2.5 px-3 text-center`}>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFromCart(component._id)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
-                            title="Remove from Request Cart"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-800">
                           {component.availableQuantity}
@@ -484,6 +472,16 @@ export default function AvailabilityCheckerPage() {
                         <td className="py-2.5 px-3"><ProgramBadge program={component.program} /></td>
                         <td className="py-2.5 px-3 font-mono text-[#F58220] font-semibold">{component.trackingId}</td>
                         <td className="py-2.5 px-3 font-mono text-gray-600">{component.mpn}</td>
+                        <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-2.5 px-3 text-center`}>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveFromCart(component._id)}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                            title="Remove from Request Cart"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -643,8 +641,7 @@ export default function AvailabilityCheckerPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Part Number</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Available Qty</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Required Qty</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Check Status</th>
@@ -664,6 +661,7 @@ export default function AvailabilityCheckerPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking Mode</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Bin</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -711,77 +709,8 @@ export default function AvailabilityCheckerPage() {
                       key={item._id}
                       className={`group transition-colors ${cartEntry ? 'bg-orange-50/40 hover:bg-orange-50/70' : 'hover:bg-gray-50/70'}`}
                     >
-                      <td
-                        className={`${TD_FROZEN_PART} py-3 px-3 font-bold text-[#20252B] ${
-                          cartEntry
-                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF0E0]'
-                            : 'bg-white group-hover:bg-gray-50'
-                        }`}
-                      >
+                      <td className="py-3 px-3 font-bold text-[#20252B] max-w-[180px]">
                         <span className="block truncate" title={item.partNumber}>{item.partNumber}</span>
-                      </td>
-                      <td
-                        className={`${TD_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center ${
-                          cartEntry
-                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF0E0]'
-                            : 'bg-white group-hover:bg-gray-50'
-                        }`}
-                      >
-                        {isWip ? (
-                          outOfStock ? (
-                            <button
-                              type="button"
-                              disabled
-                              className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Out of Stock</span>
-                              <span className="sm:hidden">Empty</span>
-                            </button>
-                          ) : (
-                            <div className="inline-flex items-center gap-1 sm:gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleAddToCart(item)}
-                                className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-2xs transition-colors ${
-                                  cartEntry
-                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                    : 'bg-[#F58220] hover:bg-[#DF7215] text-white'
-                                }`}
-                                title="Add or update quantity in Bulk Request Cart"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span className="hidden sm:inline">
-                                  {cartEntry ? `Update (${cartEntry.requestedQuantity})` : 'Add to Request'}
-                                </span>
-                                <span className="sm:hidden">
-                                  {cartEntry ? `(${cartEntry.requestedQuantity})` : 'Add'}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedComponent(item);
-                                  setRequestModalOpen(true);
-                                }}
-                                className="p-1.5 rounded-lg text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-200 transition-colors"
-                                title="Quick Single Request"
-                              >
-                                <Send className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => navigate('/requests')}
-                            className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold text-[#20252B] bg-gray-100 hover:bg-gray-200 transition-colors"
-                          >
-                            <ClipboardList className="w-3.5 h-3.5 text-[#F58220]" />
-                            <span className="hidden sm:inline">Request Window</span>
-                            <span className="sm:hidden">Requests</span>
-                          </button>
-                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#20252B]">
                         {item.availableQuantity}
@@ -844,6 +773,69 @@ export default function AvailabilityCheckerPage() {
                       </td>
                       <td className="py-3 px-3 font-mono text-gray-700">{item.rack}</td>
                       <td className="py-3 px-3 font-mono text-gray-700">{item.bin}</td>
+                      <td
+                        className={`${TD_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center ${
+                          cartEntry
+                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF0E0]'
+                            : 'bg-white group-hover:bg-gray-50'
+                        }`}
+                      >
+                        {isWip ? (
+                          outOfStock ? (
+                            <button
+                              type="button"
+                              disabled
+                              className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Out of Stock</span>
+                              <span className="sm:hidden">Empty</span>
+                            </button>
+                          ) : (
+                            <div className="inline-flex items-center gap-1 sm:gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleAddToCart(item)}
+                                className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-2xs transition-colors ${
+                                  cartEntry
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    : 'bg-[#F58220] hover:bg-[#DF7215] text-white'
+                                }`}
+                                title="Add or update quantity in Bulk Request Cart"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">
+                                  {cartEntry ? `Update (${cartEntry.requestedQuantity})` : 'Add to Request'}
+                                </span>
+                                <span className="sm:hidden">
+                                  {cartEntry ? `(${cartEntry.requestedQuantity})` : 'Add'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedComponent(item);
+                                  setRequestModalOpen(true);
+                                }}
+                                className="p-1.5 rounded-lg text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-200 transition-colors"
+                                title="Quick Single Request"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/requests')}
+                            className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold text-[#20252B] bg-gray-100 hover:bg-gray-200 transition-colors"
+                          >
+                            <ClipboardList className="w-3.5 h-3.5 text-[#F58220]" />
+                            <span className="hidden sm:inline">Request Window</span>
+                            <span className="sm:hidden">Requests</span>
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })

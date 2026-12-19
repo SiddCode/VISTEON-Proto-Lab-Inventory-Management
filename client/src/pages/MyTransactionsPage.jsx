@@ -9,11 +9,9 @@ import TransactionDetailsModal from '../components/reports/TransactionDetailsMod
 import { formatDateTimeIST } from '../utils/dateTime';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import { History, Search, RefreshCw, Eye } from 'lucide-react';
 
@@ -132,8 +130,7 @@ export default function MyTransactionsPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3 px-4`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-4`}>Part Number</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Qty</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Type</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Program</th>
@@ -143,6 +140,7 @@ export default function MyTransactionsPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Transaction ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Tracking ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Processed By</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-3 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -157,20 +155,8 @@ export default function MyTransactionsPage() {
               ) : (
                 transactions.map((t) => (
                   <tr key={t._id} className="group hover:bg-gray-50/70">
-                    <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-4 font-bold text-[#20252B]`}>
+                    <td className="py-3 px-4 font-bold text-[#20252B] max-w-[180px]">
                       <span className="block truncate" title={t.partNumber}>{t.partNumber}</span>
-                    </td>
-                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
-                      <button
-                        onClick={() => {
-                          setSelectedTxn(t);
-                          setDetailsOpen(true);
-                        }}
-                        className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
-                        title="View Transaction Details"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-black">{t.quantity}</td>
                     <td className="py-3 px-4"><TransactionTypeBadge type={t.displayType || t.type} /></td>
@@ -199,6 +185,18 @@ export default function MyTransactionsPage() {
                     <td className="py-3 px-4 font-mono font-bold text-[#20252B]">{t.transactionId}</td>
                     <td className="py-3 px-4 font-mono text-gray-600">{t.trackingId}</td>
                     <td className="py-3 px-4 text-gray-600">{t.processedByName}</td>
+                    <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
+                      <button
+                        onClick={() => {
+                          setSelectedTxn(t);
+                          setDetailsOpen(true);
+                        }}
+                        className="p-1.5 text-gray-500 hover:text-[#20252B] hover:bg-gray-100 rounded"
+                        title="View Transaction Details"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}

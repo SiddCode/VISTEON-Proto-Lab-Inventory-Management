@@ -14,11 +14,9 @@ import BulkRequestManageModal from '../components/requests/BulkRequestManageModa
 import CancelRequestModal from '../components/requests/CancelRequestModal';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   ClipboardList,
@@ -321,8 +319,7 @@ export default function RequestWindowPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3 px-3 sm:px-4`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-4 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 sm:px-4`}>Part Number</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Req / App / Iss Qty</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4 text-center`}>Status</th>
@@ -331,6 +328,7 @@ export default function RequestWindowPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Required Date</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request Date</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>MPN</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-4 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -355,12 +353,72 @@ export default function RequestWindowPage() {
                   return (
                   <tr key={r._id} className="group hover:bg-gray-50/70 transition-colors">
                     <td
-                      className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 sm:px-4 font-bold text-[#20252B]`}
+                      className="py-3 px-3 sm:px-4 font-bold text-[#20252B] max-w-[180px]"
                       title={r.items?.length > 1 ? r.items.map((x) => x.partNumber).join(', ') : r.partNumber}
                     >
                       <span className="block truncate">{r.partNumber}</span>
                     </td>
-                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
+                    <td className="py-3 px-4">
+                      <div className="font-mono font-bold text-[#F58220]">{r.requestId}</div>
+                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                        {(r.isBulk || (r.items && r.items.length > 1)) && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200 text-[10px] font-bold">
+                            <Layers className="w-2.5 h-2.5" />
+                            {r.itemCount || r.items?.length} Components
+                          </span>
+                        )}
+                        {r.uploadedFilename && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200 font-mono text-[10px]"
+                            title={`Uploaded file: ${r.uploadedFilename}`}
+                          >
+                            <FileSpreadsheet className="w-2.5 h-2.5 text-[#F58220]" />
+                            {r.uploadedFilename}
+                          </span>
+                        )}
+                        {warnCount > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold"
+                            title={`${warnCount} component(s) will fall below minimum stock threshold`}
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
+                            {warnCount} Warn
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold">
+                      <span className="text-[#20252B]">{r.requestedQuantity}</span>
+                      <span className="text-gray-400 mx-1">/</span>
+                      <span className="text-blue-700">{r.acceptedQuantity || 0}</span>
+                      <span className="text-gray-400 mx-1">/</span>
+                      <span className="text-emerald-700">{r.issuedQuantity || 0}</span>
+                    </td>
+                    <td className="py-3 px-4 text-center">
+                      <div className="flex flex-col items-center gap-0.5">
+                        <RequestStatusBadge status={r.status} />
+                        {r.status === 'CANCELLED' && r.cancellationReason && (
+                          <span
+                            className="text-[10px] text-gray-500 max-w-[140px] truncate"
+                            title={r.cancellationReason}
+                          >
+                            {r.cancellationReason}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <TeamBadge team={r.requestingTeam} />
+                    </td>
+                    <td className="py-3 px-4"><ProgramBadge program={r.program?.split(',')[0]?.trim()} /></td>
+                    <td className="py-3 px-4 text-gray-600">
+                      {new Date(r.requiredDate).toLocaleDateString()}
+                    </td>
+                    <td className="py-3 px-4 text-gray-600">
+                      {new Date(r.requestedAt).toLocaleDateString()}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-gray-600">{r.mpn}</td>
+                    <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
                       <div className="inline-flex items-center gap-1 sm:gap-1.5">
                         <button
                           type="button"
@@ -483,66 +541,6 @@ export default function RequestWindowPage() {
                         )}
                       </div>
                     </td>
-                    <td className="py-3 px-4">
-                      <div className="font-mono font-bold text-[#F58220]">{r.requestId}</div>
-                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                        {(r.isBulk || (r.items && r.items.length > 1)) && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 text-[#C96311] border border-orange-200 text-[10px] font-bold">
-                            <Layers className="w-2.5 h-2.5" />
-                            {r.itemCount || r.items?.length} Components
-                          </span>
-                        )}
-                        {r.uploadedFilename && (
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200 font-mono text-[10px]"
-                            title={`Uploaded file: ${r.uploadedFilename}`}
-                          >
-                            <FileSpreadsheet className="w-2.5 h-2.5 text-[#F58220]" />
-                            {r.uploadedFilename}
-                          </span>
-                        )}
-                        {warnCount > 0 && (
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold"
-                            title={`${warnCount} component(s) will fall below minimum stock threshold`}
-                          >
-                            <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
-                            {warnCount} Warn
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold">
-                      <span className="text-[#20252B]">{r.requestedQuantity}</span>
-                      <span className="text-gray-400 mx-1">/</span>
-                      <span className="text-blue-700">{r.acceptedQuantity || 0}</span>
-                      <span className="text-gray-400 mx-1">/</span>
-                      <span className="text-emerald-700">{r.issuedQuantity || 0}</span>
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <div className="flex flex-col items-center gap-0.5">
-                        <RequestStatusBadge status={r.status} />
-                        {r.status === 'CANCELLED' && r.cancellationReason && (
-                          <span
-                            className="text-[10px] text-gray-500 max-w-[140px] truncate"
-                            title={r.cancellationReason}
-                          >
-                            {r.cancellationReason}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <TeamBadge team={r.requestingTeam} />
-                    </td>
-                    <td className="py-3 px-4"><ProgramBadge program={r.program?.split(',')[0]?.trim()} /></td>
-                    <td className="py-3 px-4 text-gray-600">
-                      {new Date(r.requiredDate).toLocaleDateString()}
-                    </td>
-                    <td className="py-3 px-4 text-gray-600">
-                      {new Date(r.requestedAt).toLocaleDateString()}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-gray-600">{r.mpn}</td>
                   </tr>
                   );
                 })

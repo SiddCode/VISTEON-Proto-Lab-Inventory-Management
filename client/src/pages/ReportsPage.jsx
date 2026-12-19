@@ -9,13 +9,9 @@ import { useNotification } from '../context/NotificationContext';
 import { formatDateTimeIST, formatDateIST, formatTimeIST } from '../utils/dateTime';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_PART_ONLY,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_PART_ONLY,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   FileSpreadsheet,
@@ -323,7 +319,7 @@ export default function ReportsPage() {
               <table className="w-full text-left text-xs whitespace-nowrap">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
-                    <th className={`${TH_FROZEN_PART_ONLY} py-3 px-4`}>Part Number</th>
+                    <th className={`${TH_STICKY_TOP} py-3 px-4`}>Part Number</th>
                     <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Qty</th>
                     <th className={`${TH_STICKY_TOP} py-3 px-4`}>Category</th>
                     <th className={`${TH_STICKY_TOP} py-3 px-4`}>Source &rarr; Destination</th>
@@ -343,7 +339,7 @@ export default function ReportsPage() {
                   ) : (
                     transferData.transactions.map((tx) => (
                       <tr key={tx._id} className="group hover:bg-gray-50/70">
-                        <td className={`${TD_FROZEN_PART_ONLY} bg-white group-hover:bg-gray-50 py-3 px-4 font-bold text-[#20252B]`}>
+                        <td className="py-3 px-4 font-bold text-[#20252B] max-w-[180px]">
                           <span className="block truncate" title={tx.partNumber}>{tx.partNumber}</span>
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-black">{tx.quantity}</td>
@@ -509,8 +505,7 @@ export default function ReportsPage() {
           <table className="w-full text-left text-xs sm:text-sm whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3.5 px-4`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3.5 px-3 sm:px-4 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Part Number</th>
                 <th
                   onClick={() => handleSort('quantity')}
                   className={`${TH_STICKY_TOP} py-3.5 px-4 text-right cursor-pointer hover:bg-gray-100 transition-colors`}
@@ -538,19 +533,20 @@ export default function ReportsPage() {
                 <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Box at Issue</th>
                 <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Reference</th>
                 <th className={`${TH_STICKY_TOP} py-3.5 px-4`}>Processed By</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3.5 px-3 sm:px-4 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <>
-                  <SkeletonRow cols={12} />
-                  <SkeletonRow cols={12} />
-                  <SkeletonRow cols={12} />
-                  <SkeletonRow cols={12} />
+                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={13} />
                 </>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="p-8">
+                  <td colSpan={13} className="p-8">
                     <EmptyState
                       title="No outward transactions found"
                       description="No outward movements match your current search and filter selections."
@@ -560,23 +556,9 @@ export default function ReportsPage() {
               ) : (
                 transactions.map((tx) => (
                   <tr key={tx._id} className="group hover:bg-gray-50/80 transition-colors">
-                    {/* Col 1 Frozen: Part Number */}
-                    <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3.5 px-4 font-bold text-[#20252B]`}>
+                    {/* Part Number */}
+                    <td className="py-3.5 px-4 font-bold text-[#20252B] max-w-[180px]">
                       <span className="block truncate" title={tx.partNumber}>{tx.partNumber}</span>
-                    </td>
-
-                    {/* Col 2 Frozen: Audit Actions */}
-                    <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3.5 px-3 sm:px-4 text-center`}>
-                      <button
-                        onClick={() => {
-                          setSelectedTxn(tx);
-                          setDetailsModalOpen(true);
-                        }}
-                        className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-                        title="View Full Transaction Audit"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
                     </td>
 
                     {/* Outward Quantity */}
@@ -644,6 +626,20 @@ export default function ReportsPage() {
                     {/* Processed By */}
                     <td className="py-3.5 px-4 text-gray-600 text-xs whitespace-nowrap">
                       {tx.processedByName || tx.processedBy?.name || 'System'}
+                    </td>
+
+                    {/* Rightmost Frozen: Audit Actions */}
+                    <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3.5 px-3 sm:px-4 text-center`}>
+                      <button
+                        onClick={() => {
+                          setSelectedTxn(tx);
+                          setDetailsModalOpen(true);
+                        }}
+                        className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+                        title="View Full Transaction Audit"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
                     </td>
                   </tr>
                 ))

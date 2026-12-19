@@ -5,11 +5,9 @@ import { useNotification } from '../../context/NotificationContext';
 import { RequestStatusBadge, TeamBadge, ProgramBadge } from '../common/Badge';
 import {
   MODAL_TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../../utils/tableSticky';
 import {
   Check,
@@ -333,8 +331,7 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-2.5 px-3`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-2.5 px-2 sm:px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>Part Number</th>
                 <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-center`}>Sel</th>
                 <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Live FLA Stock</th>
                 <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Requested Qty</th>
@@ -343,6 +340,7 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                 <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-center`}>Status</th>
                 <th className={`${TH_STICKY_TOP} py-2.5 px-3`}>MPN / Program</th>
                 <th className={`${TH_STICKY_TOP} py-2.5 px-3 text-right`}>Req Time Avail / Warn</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-2.5 px-2 sm:px-3 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -363,73 +361,9 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
 
                   return (
                     <tr key={it._id} className="group hover:bg-gray-50/70">
-                      <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-2.5 px-3`}>
+                      <td className="py-2.5 px-3 max-w-[180px]">
                         <div className="font-bold text-[#20252B] truncate" title={it.partNumber}>{it.partNumber}</div>
                         <div className="font-mono text-[10px] text-gray-500 truncate">{it.trackingId}</div>
-                      </td>
-                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-2.5 px-2 sm:px-3 text-center`}>
-                        {it.status === 'PENDING' && (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleApproveItem(it)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 font-bold text-[11px]"
-                            >
-                              <Check className="w-3 h-3" />
-                              <span className="hidden sm:inline">Approve</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                setRejectingItem(it);
-                                setRejectReason('');
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 font-bold text-[11px]"
-                            >
-                              <X className="w-3 h-3" />
-                              <span className="hidden sm:inline">Reject</span>
-                            </button>
-                          </div>
-                        )}
-
-                        {canIssue && (
-                          <div className="inline-flex items-center gap-1 sm:gap-1.5">
-                            <input
-                              type="number"
-                              min={1}
-                              max={rem}
-                              value={issueQtys[it._id] ?? rem}
-                              onChange={(e) =>
-                                setIssueQtys((prev) => ({ ...prev, [it._id]: e.target.value }))
-                              }
-                              className="w-14 sm:w-16 px-1.5 sm:px-2 py-1 text-center font-mono font-bold border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-[#F58220]"
-                              title={`Issue Qty (max ${rem})`}
-                            />
-                            <button
-                              type="button"
-                              disabled={busy || insufficientForIssue}
-                              onClick={() => executeIssueEntries([it])}
-                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] disabled:bg-gray-300 disabled:cursor-not-allowed"
-                            >
-                              <ArrowUpFromLine className="w-3 h-3" />
-                              Issue
-                            </button>
-                            {insufficientForIssue && (
-                              <span className="text-rose-600" title={`Insufficient FLA stock (${liveStock} available)`}>
-                                <AlertTriangle className="w-3.5 h-3.5" />
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        {it.status === 'ISSUED' && (
-                          <span className="text-[11px] font-semibold text-emerald-700">Transferred</span>
-                        )}
-                        {(it.status === 'REJECTED' || it.status === 'CANCELLED') && (
-                          <span className="text-[11px] text-gray-400">Closed</span>
-                        )}
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         {canIssue ? (
@@ -499,6 +433,70 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
                             <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
                             Low Threshold
                           </div>
+                        )}
+                      </td>
+                      <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-2.5 px-2 sm:px-3 text-center`}>
+                        {it.status === 'PENDING' && (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleApproveItem(it)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 font-bold text-[11px]"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span className="hidden sm:inline">Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setRejectingItem(it);
+                                setRejectReason('');
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 font-bold text-[11px]"
+                            >
+                              <X className="w-3 h-3" />
+                              <span className="hidden sm:inline">Reject</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {canIssue && (
+                          <div className="inline-flex items-center gap-1 sm:gap-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              max={rem}
+                              value={issueQtys[it._id] ?? rem}
+                              onChange={(e) =>
+                                setIssueQtys((prev) => ({ ...prev, [it._id]: e.target.value }))
+                              }
+                              className="w-14 sm:w-16 px-1.5 sm:px-2 py-1 text-center font-mono font-bold border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-[#F58220]"
+                              title={`Issue Qty (max ${rem})`}
+                            />
+                            <button
+                              type="button"
+                              disabled={busy || insufficientForIssue}
+                              onClick={() => executeIssueEntries([it])}
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded text-[11px] font-bold text-white bg-[#F58220] hover:bg-[#DF7215] disabled:bg-gray-300 disabled:cursor-not-allowed"
+                            >
+                              <ArrowUpFromLine className="w-3 h-3" />
+                              Issue
+                            </button>
+                            {insufficientForIssue && (
+                              <span className="text-rose-600" title={`Insufficient FLA stock (${liveStock} available)`}>
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {it.status === 'ISSUED' && (
+                          <span className="text-[11px] font-semibold text-emerald-700">Transferred</span>
+                        )}
+                        {(it.status === 'REJECTED' || it.status === 'CANCELLED') && (
+                          <span className="text-[11px] text-gray-400">Closed</span>
                         )}
                       </td>
                     </tr>

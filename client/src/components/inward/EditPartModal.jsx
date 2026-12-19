@@ -30,7 +30,6 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
     program: DEFAULT_PROGRAM,
     customProgram: '',
     minStockThreshold: '10',
-    trackingMode: 'QUANTITY',
     rack: '',
     bin: '',
     customBin: '',
@@ -110,7 +109,6 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
       program: part.program || DEFAULT_PROGRAM,
       customProgram: '',
       minStockThreshold: String(part.minStockThreshold ?? 10),
-      trackingMode: part.trackingMode || 'QUANTITY',
       rack: displayRack,
       bin: (part.bin || 'BIN-01').toUpperCase(),
       customBin: '',
@@ -236,7 +234,6 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
           ? { customProgram: formData.customProgram.trim() }
           : {}),
         ...(formData.destination ? { destination: formData.destination } : {}),
-        trackingMode: formData.trackingMode,
         rack: cleanRack,
         bin: cleanBin,
         storageBox: `${cleanRack} / ${cleanBin}`,
@@ -473,37 +470,20 @@ export default function EditPartModal({ isOpen, onClose, part, onSuccess }) {
           </div>
         )}
 
-        {/* Tracking Mode & System-Generated Barcode ID (Read-Only) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Tracking Mode
-            </label>
-            <select
-              name="trackingMode"
-              value={formData.trackingMode}
-              onChange={handleChange}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-            >
-              <option value="QUANTITY">QUANTITY (Lot / Batch Quantity)</option>
-              <option value="SERIALIZED">SERIALIZED (Individual Serialized Unit)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
-              Barcode ID (Code 128 — System Generated)
-              <Lock className="w-3 h-3 text-gray-400" />
-            </label>
-            <input
-              type="text"
-              value={part.barcode || ''}
-              readOnly
-              disabled
-              title="System-generated barcode cannot be edited manually"
-              className="w-full px-3 py-2 text-sm font-mono font-bold rounded-lg border border-gray-300 bg-gray-100 text-gray-600 cursor-not-allowed"
-            />
-          </div>
+        {/* System-Generated Barcode ID (Read-Only) */}
+        <div>
+          <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
+            Barcode ID (Code 128 — System Generated)
+            <Lock className="w-3 h-3 text-gray-400" />
+          </label>
+          <input
+            type="text"
+            value={part.barcode || ''}
+            readOnly
+            disabled
+            title="System-generated barcode cannot be edited manually"
+            className="w-full px-3 py-2 text-sm font-mono font-bold rounded-lg border border-gray-300 bg-gray-100 text-gray-600 cursor-not-allowed"
+          />
         </div>
 
         {/* Rack Dropdown, Filtered Bin Dropdown, Read-Only Inward Date (IST) */}

@@ -8,7 +8,6 @@ import LoadingSpinner, { SkeletonRow } from '../components/common/LoadingSpinner
 import CreatePartModal from '../components/inward/CreatePartModal';
 import ImportPartsModal from '../components/inward/ImportPartsModal';
 import BarcodeModal from '../components/inward/BarcodeModal';
-import BulkBarcodePrintModal from '../components/inward/BulkBarcodePrintModal';
 import ReceiveStockModal from '../components/inward/ReceiveStockModal';
 import PartDetailsModal from '../components/inward/PartDetailsModal';
 import EditPartModal from '../components/inward/EditPartModal';
@@ -38,8 +37,6 @@ import {
   ChevronDown,
   Layers,
   MapPin,
-  CheckSquare,
-  Square,
 } from 'lucide-react';
 
 export default function InwardPage() {
@@ -73,9 +70,6 @@ export default function InwardPage() {
     if (statusParam) setStockStatusFilter(statusParam);
   }, [searchParams]);
 
-  // Selection for bulk barcode printing
-  const [selectedIds, setSelectedIds] = useState(new Set());
-
   // Export dropdown
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -85,7 +79,6 @@ export default function InwardPage() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
   const [barcodePart, setBarcodePart] = useState(null);
-  const [bulkBarcodeModalOpen, setBulkBarcodeModalOpen] = useState(false);
   const [receiveModalOpen, setReceiveModalOpen] = useState(false);
   const [selectedPart, setSelectedPart] = useState(null);
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
@@ -157,27 +150,6 @@ export default function InwardPage() {
     setCurrentPage(1);
   };
 
-  // Toggle selection for bulk actions
-  const toggleSelectAll = () => {
-    if (selectedIds.size === items.length && items.length > 0) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(items.map((i) => i._id)));
-    }
-  };
-
-  const toggleSelectRow = (id) => {
-    const next = new Set(selectedIds);
-    if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    setSelectedIds(next);
-  };
-
-  const selectedPartsList = items.filter((item) => selectedIds.has(item._id));
-
   // Export handlers
   const handleExportPrimary = async () => {
     setExportDropdownOpen(false);
@@ -246,17 +218,6 @@ export default function InwardPage() {
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
-
-          {/* Bulk Print Labels if items selected */}
-          {selectedIds.size > 0 && (
-            <button
-              onClick={() => setBulkBarcodeModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#20252B] bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl transition-colors shadow-2xs"
-            >
-              <Printer className="w-4 h-4 text-[#F58220]" />
-              Print Barcodes ({selectedIds.size})
-            </button>
-          )}
 
           {/* 1. Create Part */}
           <button
@@ -433,20 +394,6 @@ export default function InwardPage() {
                     <ArrowUpDown className="w-3 h-3 text-gray-400 shrink-0" />
                   </div>
                 </th>
-                {/* Select All Checkbox */}
-                <th className={`${TH_STICKY_TOP} py-3 px-3 text-center w-8`}>
-                  <button
-                    type="button"
-                    onClick={toggleSelectAll}
-                    className="text-gray-400 hover:text-gray-700"
-                  >
-                    {selectedIds.size === items.length && items.length > 0 ? (
-                      <CheckSquare className="w-4 h-4 text-[#F58220]" />
-                    ) : (
-                      <Square className="w-4 h-4" />
-                    )}
-                  </button>
-                </th>
                 <th
                   onClick={() => handleSort('availableQuantity')}
                   className={`${TH_STICKY_TOP} py-3 px-3 text-right cursor-pointer hover:bg-gray-100 transition-colors`}
@@ -474,14 +421,14 @@ export default function InwardPage() {
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <>
-                  <SkeletonRow cols={13} />
-                  <SkeletonRow cols={13} />
-                  <SkeletonRow cols={13} />
-                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={12} />
+                  <SkeletonRow cols={12} />
+                  <SkeletonRow cols={12} />
+                  <SkeletonRow cols={12} />
                 </>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="p-8">
+                  <td colSpan={12} className="p-8">
                     <EmptyState
                       title="No components found"
                       description="No registered parts matched your active search and filter criteria."
@@ -492,16 +439,13 @@ export default function InwardPage() {
                 </tr>
               ) : (
                 items.map((part) => {
-                  const isSelected = selectedIds.has(part._id);
                   const isLowStock = part.availableQuantity <= (part.minStockThreshold || 10) && part.availableQuantity > 0;
                   const isOutOfStock = part.availableQuantity === 0;
 
                   return (
                     <tr
                       key={part._id}
-                      className={`group hover:bg-gray-50/80 transition-colors ${
-                        isSelected ? 'bg-[#FFF3E8]/30' : ''
-                      }`}
+                      className="group hover:bg-gray-50/80 transition-colors"
                     >
                       {/* Col 1: Scrollable Part Number & Optional PO Number */}
                       <td className="py-3 px-3 font-bold text-[#20252B] max-w-[180px]">
@@ -520,16 +464,6 @@ export default function InwardPage() {
                             PO: {part.poNumber}
                           </span>
                         )}
-                      </td>
-
-                      {/* Checkbox */}
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectRow(part._id)}
-                          className="rounded text-[#F58220] focus:ring-[#F58220] cursor-pointer"
-                        />
                       </td>
 
                       {/* Available Qty */}
@@ -619,11 +553,7 @@ export default function InwardPage() {
 
                       {/* Rightmost Frozen Column: Actions (1. View Content, 2. Edit, 3. Delete, 4. Print) */}
                       <td
-                        className={`${TD_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center ${
-                          isSelected
-                            ? 'bg-[#FFF7EF] group-hover:bg-[#FFF2E4]'
-                            : 'bg-white group-hover:bg-gray-50'
-                        }`}
+                        className={`${TD_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center bg-white group-hover:bg-gray-50`}
                       >
                         <div className="inline-flex items-center gap-1">
                           {/* 1. View Content */}
@@ -731,12 +661,6 @@ export default function InwardPage() {
           setBarcodePart(null);
         }}
         part={barcodePart}
-      />
-
-      <BulkBarcodePrintModal
-        isOpen={bulkBarcodeModalOpen}
-        onClose={() => setBulkBarcodeModalOpen(false)}
-        selectedParts={selectedPartsList}
       />
 
       <ReceiveStockModal

@@ -8,11 +8,9 @@ import { SkeletonRow } from '../components/common/LoadingSpinner';
 import IssueDetailsModal from '../components/inventory/IssueDetailsModal';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   History,
@@ -211,8 +209,7 @@ export default function IssueHistoryPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Part Number</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Quantity Issued</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issued To</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Issue Date (IST)</th>
@@ -225,6 +222,7 @@ export default function IssueHistoryPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Barcode</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-3 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -247,18 +245,8 @@ export default function IssueHistoryPage() {
                     iss.rack === 'Location Pending';
                   return (
                     <tr key={iss._id} className="group hover:bg-gray-50/70">
-                      <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 font-bold text-[#20252B]`}>
+                      <td className="py-3 px-3 font-bold text-[#20252B] max-w-[180px]">
                         <span className="block truncate" title={iss.partNumber}>{iss.partNumber}</span>
-                      </td>
-                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
-                        <button
-                          type="button"
-                          onClick={() => handleViewDetails(iss)}
-                          className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Details
-                        </button>
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#F58220]">
                         {iss.quantityIssued}
@@ -293,6 +281,16 @@ export default function IssueHistoryPage() {
                       <td className="py-3 px-3 font-mono text-gray-700">{iss.trackingId}</td>
                       <td className="py-3 px-3 font-mono text-gray-600">{iss.mpn}</td>
                       <td className="py-3 px-3 font-mono text-gray-700">{iss.barcode || '—'}</td>
+                      <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
+                        <button
+                          type="button"
+                          onClick={() => handleViewDetails(iss)}
+                          className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-[#20252B]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Details
+                        </button>
+                      </td>
                     </tr>
                   );
                 })

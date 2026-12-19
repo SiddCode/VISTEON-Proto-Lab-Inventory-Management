@@ -22,13 +22,9 @@ import RecentlyIssuedSection from '../components/inventory/RecentlyIssuedSection
 import { formatDateTimeIST, formatDateIST } from '../utils/dateTime';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_PART_ONLY,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_PART_ONLY,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   Boxes,
@@ -343,8 +339,7 @@ export default function InventoryCatalogPage() {
             <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
-                  <th className={`${TH_FROZEN_PART} py-3 px-4`}>Part Number</th>
-                  <th className={`${TH_FROZEN_ACTIONS} py-3 px-3 text-center`}>Actions</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-4`}>Part Number</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Total Company</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right text-[#F58220]`}>FLA Central</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right text-blue-700`}>WIP PROTO</th>
@@ -355,6 +350,7 @@ export default function InventoryCatalogPage() {
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Tracking ID</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>MPN</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Barcode</th>
+                  <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-3 text-center`}>Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -369,10 +365,22 @@ export default function InventoryCatalogPage() {
                 ) : (
                   consolidatedItems.map((item) => (
                     <tr key={item._id} className="group hover:bg-gray-50/70">
-                      <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-4 font-bold text-[#20252B]`}>
+                      <td className="py-3 px-4 font-bold text-[#20252B] max-w-[180px]">
                         <span className="block truncate" title={item.partNumber}>{item.partNumber}</span>
                       </td>
-                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
+                      <td className="py-3 px-4 text-right font-mono font-black text-[#20252B] bg-gray-50/60">
+                        {item.totalConsolidated}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-black text-[#F58220]">{item.flaCentral}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-blue-800">{item.wipProto}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-purple-800">{item.wipVipra}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-teal-800">{item.wipWarranty}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-800">{item.fgStore || 0}</td>
+                      <td className="py-3 px-4"><ProgramBadge program={item.program} /></td>
+                      <td className="py-3 px-4 font-mono font-bold text-[#F58220]">{item.trackingId}</td>
+                      <td className="py-3 px-4 font-mono text-gray-600">{item.mpn}</td>
+                      <td className="py-3 px-4 font-mono text-gray-700">{item.barcode}</td>
+                      <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-3 text-center`}>
                         <div className="inline-flex items-center gap-1">
                           {/* 1. View Content */}
                           <button
@@ -430,18 +438,6 @@ export default function InventoryCatalogPage() {
                           </button>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-black text-[#20252B] bg-gray-50/60">
-                        {item.totalConsolidated}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-black text-[#F58220]">{item.flaCentral}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-blue-800">{item.wipProto}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-purple-800">{item.wipVipra}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-teal-800">{item.wipWarranty}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-800">{item.fgStore || 0}</td>
-                      <td className="py-3 px-4"><ProgramBadge program={item.program} /></td>
-                      <td className="py-3 px-4 font-mono font-bold text-[#F58220]">{item.trackingId}</td>
-                      <td className="py-3 px-4 font-mono text-gray-600">{item.mpn}</td>
-                      <td className="py-3 px-4 font-mono text-gray-700">{item.barcode}</td>
                     </tr>
                   ))
                 )}
@@ -453,8 +449,7 @@ export default function InventoryCatalogPage() {
             <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
-                  <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
-                  <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>Actions</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-3`}>Part Number</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Available Qty</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Location Status</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Program</th>
@@ -466,6 +461,7 @@ export default function InventoryCatalogPage() {
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Barcode</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-3`}>Received / Updated</th>
+                  <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center`}>Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -493,35 +489,8 @@ export default function InventoryCatalogPage() {
                       (user?.role === 'FLA' && bal.owningTeam === 'FLA');
                     return (
                       <tr key={bal._id} className="group hover:bg-gray-50/70">
-                        <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 font-bold text-[#20252B]`}>
+                        <td className="py-3 px-3 font-bold text-[#20252B] max-w-[180px]">
                           <span className="block truncate" title={m.partNumber}>{m.partNumber}</span>
-                        </td>
-                        <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-3 text-center`}>
-                          <div className="inline-flex items-center gap-1">
-                            {canAssignHere && (
-                              <button
-                                onClick={() => {
-                                  setLocationBalance(bal);
-                                  setAssignModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
-                                title={`Assign / Relocate Rack & ${bal.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin'}`}
-                              >
-                                <MapPin className="w-3 h-3" />
-                                {isPending ? 'Assign' : 'Relocate'}
-                              </button>
-                            )}
-                            <button
-                              onClick={() => {
-                                setBarcodePart(m);
-                                setBarcodeModalOpen(true);
-                              }}
-                              className="p-1.5 text-gray-500 hover:text-[#F58220] hover:bg-orange-50 rounded"
-                              title="View Barcode"
-                            >
-                              <Barcode className="w-4 h-4" />
-                            </button>
-                          </div>
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-black text-sm text-emerald-700">{bal.availableQuantity}</td>
                         <td className="py-3 px-3 text-center">
@@ -548,6 +517,33 @@ export default function InventoryCatalogPage() {
                         <td className="py-3 px-3 font-mono text-gray-600">{m.mpn}</td>
                         <td className="py-3 px-3 font-mono text-gray-700">{m.barcode}</td>
                         <td className="py-3 px-3 text-gray-500">{formatDateIST(bal.updatedAt || bal.receivedDate)}</td>
+                        <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-3 text-center`}>
+                          <div className="inline-flex items-center gap-1">
+                            {canAssignHere && (
+                              <button
+                                onClick={() => {
+                                  setLocationBalance(bal);
+                                  setAssignModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
+                                title={`Assign / Relocate Rack & ${bal.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin'}`}
+                              >
+                                <MapPin className="w-3 h-3" />
+                                {isPending ? 'Assign' : 'Relocate'}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => {
+                                setBarcodePart(m);
+                                setBarcodeModalOpen(true);
+                              }}
+                              className="p-1.5 text-gray-500 hover:text-[#F58220] hover:bg-orange-50 rounded"
+                              title="View Barcode"
+                            >
+                              <Barcode className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
                       </tr>
                     );
                   })
@@ -560,7 +556,7 @@ export default function InventoryCatalogPage() {
             <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
-                  <th className={`${TH_FROZEN_PART_ONLY} py-3 px-4`}>Part Number</th>
+                  <th className={`${TH_STICKY_TOP} py-3 px-4`}>Part Number</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4 text-right`}>Qty</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Type</th>
                   <th className={`${TH_STICKY_TOP} py-3 px-4`}>Request ID</th>
@@ -582,7 +578,7 @@ export default function InventoryCatalogPage() {
                 ) : (
                   transfers.map((t) => (
                     <tr key={t._id} className="group hover:bg-gray-50/70">
-                      <td className={`${TD_FROZEN_PART_ONLY} bg-white group-hover:bg-gray-50 py-3 px-4 font-bold text-[#20252B]`}>
+                      <td className="py-3 px-4 font-bold text-[#20252B] max-w-[180px]">
                         <span className="block truncate" title={t.partNumber}>{t.partNumber}</span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-black">{t.quantity}</td>

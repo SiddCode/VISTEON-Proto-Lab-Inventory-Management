@@ -8,11 +8,9 @@ import LoadingSpinner from '../components/common/LoadingSpinner';
 import { Users, ShieldCheck, KeyRound, Edit, Lock, CheckCircle2, XCircle } from 'lucide-react';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 
 export default function UserManagementPage() {
@@ -140,12 +138,12 @@ export default function UserManagementPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3 px-3 sm:px-4`}>Fixed Team</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-4 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3 sm:px-4`}>Fixed Team</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Account Name</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4 text-center`}>Status</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Login Email</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-4`}>Role Key</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-4 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -153,10 +151,24 @@ export default function UserManagementPage() {
                 .slice((currentPage - 1) * pageLimit, currentPage * pageLimit)
                 .map((u) => (
                 <tr key={u._id} className="group hover:bg-gray-50/70">
-                  <td className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3 sm:px-4`}>
+                  <td className="py-3 px-3 sm:px-4">
                     <TeamBadge team={u.team} />
                   </td>
-                  <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
+                  <td className="py-3 px-4 font-bold text-[#20252B]">{u.name}</td>
+                  <td className="py-3 px-4 text-center">
+                    {u.active ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3" /> Active
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                        <XCircle className="w-3 h-3" /> Inactive
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3 px-4 font-mono text-gray-700">{u.email}</td>
+                  <td className="py-3 px-4 font-mono text-gray-600 font-semibold">{u.role}</td>
+                  <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
                     <div className="inline-flex items-center gap-1.5 sm:gap-2">
                       <button
                         onClick={() => openEditModal(u)}
@@ -181,20 +193,6 @@ export default function UserManagementPage() {
                       )}
                     </div>
                   </td>
-                  <td className="py-3 px-4 font-bold text-[#20252B]">{u.name}</td>
-                  <td className="py-3 px-4 text-center">
-                    {u.active ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3" /> Active
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                        <XCircle className="w-3 h-3" /> Inactive
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-gray-700">{u.email}</td>
-                  <td className="py-3 px-4 font-mono text-gray-600 font-semibold">{u.role}</td>
                 </tr>
               ))}
             </tbody>

@@ -35,7 +35,6 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
     poNumber: '',
     program: DEFAULT_PROGRAM,
     customProgram: '',
-    trackingMode: 'QUANTITY',
     quantity: '',
     minStockThreshold: '10',
     rack: '',
@@ -193,7 +192,6 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
       poNumber: ex.poNumber || prev.poNumber || '',
       program: ex.program || DEFAULT_PROGRAM,
       customProgram: '',
-      trackingMode: ex.trackingMode || 'QUANTITY',
       quantity: prev.quantity && Number(prev.quantity) > 0 ? prev.quantity : '',
       minStockThreshold: String(ex.minStockThreshold ?? (prev.minStockThreshold || '10')),
       rack: matchedRackOpt?.value || ex.rack || prev.rack,
@@ -356,7 +354,6 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
         ...(formData.program === CUSTOM_PROGRAM_OPTION
           ? { customProgram: formData.customProgram.trim() }
           : {}),
-        trackingMode: formData.trackingMode,
         rack: cleanRack,
         bin: cleanBin,
         storageBox: `${cleanRack} / ${cleanBin}`,
@@ -652,39 +649,19 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess }) {
               </div>
             </div>
 
-            {/* Tracking Mode & System Barcode Info */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                  Tracking Mode
-                </label>
-                <select
-                  name="trackingMode"
-                  value={formData.trackingMode}
-                  onChange={handleChange}
-                  disabled={isAddMode}
-                  className={`w-full px-3 py-2 text-sm rounded-lg border ${
-                    isAddMode ? 'bg-gray-100 text-gray-600 cursor-not-allowed' : 'bg-white'
-                  } border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-                >
-                  <option value="QUANTITY">QUANTITY (Lot / Batch Quantity)</option>
-                  <option value="SERIALIZED">SERIALIZED (Individual Serialized Unit)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
-                  System Barcode (Code 128)
-                  <Lock className="w-3 h-3 text-gray-400" />
-                </label>
-                <div className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-gray-300 bg-gray-100 text-gray-700 flex items-center gap-2">
-                  <Barcode className="w-4 h-4 text-[#F58220] shrink-0" />
-                  <span className="truncate">
-                    {isAddMode && targetExistingPart?.barcode
-                      ? targetExistingPart.barcode
-                      : 'Auto-generated (Code 128) on save'}
-                  </span>
-                </div>
+            {/* System Barcode Info (Read-Only) */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
+                System Barcode (Code 128)
+                <Lock className="w-3 h-3 text-gray-400" />
+              </label>
+              <div className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-gray-300 bg-gray-100 text-gray-700 flex items-center gap-2">
+                <Barcode className="w-4 h-4 text-[#F58220] shrink-0" />
+                <span className="truncate">
+                  {isAddMode && targetExistingPart?.barcode
+                    ? targetExistingPart.barcode
+                    : 'Auto-generated (Code 128) on save'}
+                </span>
               </div>
             </div>
 

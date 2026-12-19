@@ -11,11 +11,9 @@ import RequestDetailsModal from '../components/requests/RequestDetailsModal';
 import CancelRequestModal from '../components/requests/CancelRequestModal';
 import {
   TABLE_SCROLL_CONTAINER,
-  TH_FROZEN_PART,
-  TH_FROZEN_ACTIONS,
   TH_STICKY_TOP,
-  TD_FROZEN_PART,
-  TD_FROZEN_ACTIONS,
+  TH_FROZEN_ACTIONS_RIGHT,
+  TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
 import {
   FileCheck2,
@@ -188,8 +186,7 @@ export default function MyRequestsPage() {
           <table className="w-full text-left text-xs whitespace-nowrap">
             <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className={`${TH_FROZEN_PART} py-3 px-3`}>Part Number</th>
-                <th className={`${TH_FROZEN_ACTIONS} py-3 px-2 sm:px-3 text-center`}>Actions</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Part Number</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Request ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Req Qty</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Overall Status</th>
@@ -197,6 +194,7 @@ export default function MyRequestsPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-right`}>Issued Qty</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Request Date</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Reason / Remarks</th>
+                <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -225,7 +223,7 @@ export default function MyRequestsPage() {
                   return (
                     <tr key={r._id} className="group hover:bg-gray-50/70 transition-colors">
                       <td
-                        className={`${TD_FROZEN_PART} bg-white group-hover:bg-gray-50 py-3 px-3`}
+                        className="py-3 px-3 max-w-[180px]"
                         title={lineItems.length > 1 ? lineItems.map((it) => `${it.partNumber} x${it.requestedQuantity}`).join(', ') : r.partNumber}
                       >
                         {lineItems.length > 1 ? (
@@ -249,34 +247,6 @@ export default function MyRequestsPage() {
                             <div className="font-mono text-[10px] text-gray-500 truncate">{r.mpn}</div>
                           </div>
                         )}
-                      </td>
-                      <td className={`${TD_FROZEN_ACTIONS} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-3 text-center`}>
-                        <div className="inline-flex items-center gap-1 sm:gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedRequest(r);
-                              setDetailsModalOpen(true);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 text-gray-700 hover:text-[#20252B] bg-gray-100 hover:bg-gray-200 rounded-lg text-[11px] font-semibold"
-                            title="View Line Items & Request Details"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Details</span>
-                          </button>
-                          {isRequestCancellable(r) && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCancelModal(r)}
-                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
-                              title="Cancel this request"
-                            >
-                              <Ban className="w-3 h-3" />
-                              <span className="hidden sm:inline">Cancel Request</span>
-                              <span className="sm:hidden">Cancel</span>
-                            </button>
-                          )}
-                        </div>
                       </td>
                       <td className="py-3 px-3">
                         <div className="font-mono font-bold text-[#F58220]">{r.requestId}</div>
@@ -306,6 +276,34 @@ export default function MyRequestsPage() {
                         ) : (
                           '—'
                         )}
+                      </td>
+                      <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-3 text-center`}>
+                        <div className="inline-flex items-center gap-1 sm:gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedRequest(r);
+                              setDetailsModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 text-gray-700 hover:text-[#20252B] bg-gray-100 hover:bg-gray-200 rounded-lg text-[11px] font-semibold"
+                            title="View Line Items & Request Details"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Details</span>
+                          </button>
+                          {isRequestCancellable(r) && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCancelModal(r)}
+                              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors"
+                              title="Cancel this request"
+                            >
+                              <Ban className="w-3 h-3" />
+                              <span className="hidden sm:inline">Cancel Request</span>
+                              <span className="sm:hidden">Cancel</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
