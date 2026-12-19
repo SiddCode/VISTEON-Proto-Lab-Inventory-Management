@@ -316,7 +316,7 @@ export default function InwardPage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Part No, MPN, Tracking, Barcode, Rack, Bin..."
+              placeholder="Search Part No, MPN, Supplier, Tracking, Barcode, Rack, Bin..."
               className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white transition-all placeholder:text-gray-400"
             />
           </div>
@@ -347,6 +347,7 @@ export default function InwardPage() {
               value={rackFilter}
               onChange={(e) => {
                 setRackFilter(e.target.value);
+                setBinFilter('ALL');
                 setCurrentPage(1);
               }}
               className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
@@ -456,6 +457,7 @@ export default function InwardPage() {
                 </th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3 text-center`}>Stock Status</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Program</th>
+                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Supplier Name</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Barcode (Code 128)</th>
@@ -467,14 +469,14 @@ export default function InwardPage() {
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <>
-                  <SkeletonRow cols={12} />
-                  <SkeletonRow cols={12} />
-                  <SkeletonRow cols={12} />
-                  <SkeletonRow cols={12} />
+                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={13} />
+                  <SkeletonRow cols={13} />
                 </>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="p-8">
+                  <td colSpan={13} className="p-8">
                     <EmptyState
                       title="No components found"
                       description="No registered parts matched your active search and filter criteria."
@@ -626,9 +628,14 @@ export default function InwardPage() {
                         </div>
                       </td>
 
+                      {/* Supplier Name */}
+                      <td className="py-3 px-3 text-gray-700 text-xs">
+                        {part.supplierName || '—'}
+                      </td>
+
                       {/* Tracking ID */}
                       <td className="py-3 px-3 font-mono font-bold text-gray-800 text-xs">
-                        {part.trackingId}
+                        {part.trackingId || '—'}
                       </td>
 
                       {/* MPN */}
@@ -648,7 +655,7 @@ export default function InwardPage() {
                           title="Click to view & print barcode label"
                         >
                           <Barcode className="w-3.5 h-3.5 text-[#F58220]" />
-                          {part.barcode || part.trackingId}
+                          {part.barcode || part.trackingId || '—'}
                         </button>
                       </td>
 

@@ -216,6 +216,30 @@ const migrateTeamInventoryBalances = async () => {
     if (invOps.length > 0) await InventoryRecord.bulkWrite(invOps);
     if (flaOps.length > 0) await TeamInventory.bulkWrite(flaOps);
   }
+
+  // Safely upgrade legacy non-partial unique index on InventoryRecord.trackingId so multiple empty Tracking IDs are allowed
+  try {
+    const existingIndexes = await InventoryRecord.collection.indexes();
+    const legacyIdx = existingIndexes.find(
+      (idx) =>
+        idx.name === 'trackingId_1' &&
+        idx.unique &&
+        (!idx.partialFilterExpression || !idx.partialFilterExpression.trackingId)
+    );
+    if (legacyIdx) {
+      await InventoryRecord.collection.dropIndex('trackingId_1');
+      await InventoryRecord.collection.createIndex(
+        { trackingId: 1 },
+        {
+          unique: true,
+          partialFilterExpression: { trackingId: { $type: 'string', $gt: '' } },
+        }
+      );
+      console.log('[Migration] Upgraded InventoryRecord.trackingId index to partial unique (allows optional empty Tracking ID).');
+    }
+  } catch (idxErr) {
+    console.warn('[Migration] Index check notice on InventoryRecord.trackingId:', idxErr.message);
+  }
 };
 
 module.exports = migrateTeamInventoryBalances;

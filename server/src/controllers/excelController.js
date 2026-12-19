@@ -1,6 +1,7 @@
 const ExcelJS = require('exceljs');
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
+const TeamStorageLocation = require('../models/TeamStorageLocation');
 const StockTransaction = require('../models/StockTransaction');
 const Settings = require('../models/Settings');
 const {
@@ -35,8 +36,8 @@ const parseLocation = (locStr) => {
     return { rack: r, bin: b };
   }
 
-  // If starts with RACK
-  if (/^RACK/i.test(str)) {
+  // If starts with RACK or FG-K/L/M RACK
+  if (/^(RACK|FG-[KLM]\s*RACK)/i.test(str)) {
     return { rack: str.toUpperCase(), bin: 'BIN-01' };
   }
 
@@ -123,6 +124,7 @@ const mapRowToPart = (row, headerMap) => {
 
   const partNumber = getVal('partnumber', 'partno', 'part');
   const mpn = getVal('mpn', 'materialpartnumber', 'materialpartno');
+  const supplierName = getVal('suppliername', 'supplier', 'vendor', 'vendorname');
   const trackingId = getVal('tracking', 'trackingid', 'trackingno', 'serial');
   const program = getVal('program', 'customerprogram', 'oem');
   const destination = getVal('destination', 'destinationteam', 'targetteam', 'dest');
@@ -152,6 +154,7 @@ const mapRowToPart = (row, headerMap) => {
     rowNumber: row._rowNumber,
     partNumber: partNumber.trim().toUpperCase(),
     mpn: mpn.trim().toUpperCase(),
+    supplierName: supplierName ? String(supplierName).trim() : '',
     trackingId: trackingId.trim().toUpperCase(),
     program: program.trim(),
     destination: destination.trim(),
@@ -185,20 +188,25 @@ const previewImport = async (req, res, next) => {
       });
     }
 
-    // Existing database identifiers & saved programs
-    const [existingRecords, settingsDoc] = await Promise.all([
+    // Existing database identifiers, saved programs, and active custom FLA racks
+    const [existingRecords, settingsDoc, customFlaRacks] = await Promise.all([
       InventoryRecord.find(
         { active: true },
         'trackingId barcode partNumber mpn availableQuantity minStockThreshold rack bin storageBox'
       ),
       Settings.findOne().select('allowedPrograms').lean(),
+      TeamStorageLocation.find({ owningTeam: 'FLA', active: true }, 'normalizedName').lean(),
+    ]);
+    const activeFlaRacksSet = new Set([
+      ...ALLOWED_RACKS_UPPER,
+      ...customFlaRacks.map((r) => r.normalizedName).filter(Boolean),
     ]);
     const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, settingsDoc?.allowedPrograms || []);
     const existingTrackingMap = new Map();
     const existingBarcodeMap = new Map();
 
     existingRecords.forEach((r) => {
-      existingTrackingMap.set(r.trackingId.toUpperCase(), r);
+      if (r.trackingId) existingTrackingMap.set(r.trackingId.toUpperCase(), r);
       if (r.barcode) existingBarcodeMap.set(r.barcode.toUpperCase(), r);
     });
 
@@ -216,15 +224,12 @@ const previewImport = async (req, res, next) => {
       const row = mapRowToPart(raw, headerMap);
       const rowErrors = [];
 
-      // Required validations
+      // Required validations (Tracking ID is optional; never fabricate placeholders)
       if (!row.partNumber) {
         rowErrors.push('Part Number is required');
       }
       if (!row.mpn) {
         rowErrors.push('MPN is required');
-      }
-      if (!row.trackingId) {
-        rowErrors.push('Tracking ID is required');
       }
 
       // Program check (defaults to 'Not Assigned' if blank; allows predefined & saved custom programs)
@@ -258,8 +263,8 @@ const previewImport = async (req, res, next) => {
         rowErrors.push(`Invalid Tracking Mode '${row.trackingMode}'. Allowed: ${Object.values(TRACKING_MODES).join(', ')}`);
       }
 
-      // Rack validation (Rack A, Rack B, Rack C, Rack D)
-      if (!row.rack || !ALLOWED_RACKS_UPPER.includes(row.rack)) {
+      // Rack validation (Rack A-D, FG-K/L/M Rack, and configured FLA racks)
+      if (!row.rack || !activeFlaRacksSet.has(row.rack)) {
         rowErrors.push(`Invalid Rack '${row.rack || 'Missing'}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}`);
       }
 
@@ -290,8 +295,11 @@ const previewImport = async (req, res, next) => {
         } else {
           fileBarcodeSet.add(row.barcode);
           const dbBarcodeOwner = existingBarcodeMap.get(row.barcode);
-          if (dbBarcodeOwner && dbBarcodeOwner.trackingId.toUpperCase() !== row.trackingId) {
-            rowErrors.push(`Barcode '${row.barcode}' is already assigned to existing record (${dbBarcodeOwner.trackingId})`);
+          if (
+            dbBarcodeOwner &&
+            (!row.trackingId || (dbBarcodeOwner.trackingId || '').toUpperCase() !== row.trackingId)
+          ) {
+            rowErrors.push(`Barcode '${row.barcode}' is already assigned to existing record (${dbBarcodeOwner.trackingId || dbBarcodeOwner.partNumber})`);
           }
         }
       }
@@ -359,10 +367,15 @@ const executeImport = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'No rows provided to import' });
     }
 
-    // Load existing barcodes & saved programs
-    const [existingBarcodesDocs, settingsDoc] = await Promise.all([
+    // Load existing barcodes, saved programs, and active FLA custom racks
+    const [existingBarcodesDocs, settingsDoc, customFlaRacks] = await Promise.all([
       InventoryRecord.find({}, 'barcode'),
       Settings.findOne().select('allowedPrograms').lean(),
+      TeamStorageLocation.find({ owningTeam: 'FLA', active: true }, 'normalizedName').lean(),
+    ]);
+    const activeFlaRacksSet = new Set([
+      ...ALLOWED_RACKS_UPPER,
+      ...customFlaRacks.map((r) => r.normalizedName).filter(Boolean),
     ]);
     const knownPrograms = mergeKnownPrograms(PREDEFINED_PROGRAMS, settingsDoc?.allowedPrograms || []);
     const usedBarcodes = new Set(
@@ -389,22 +402,23 @@ const executeImport = async (req, res, next) => {
           continue;
         }
 
-        if (!row.partNumber || !row.mpn || !row.trackingId) {
+        if (!row.partNumber || !row.mpn) {
           failedCount++;
-          failureDetails.push({ rowNumber: row.rowNumber, trackingId: row.trackingId, reason: 'Missing required fields' });
+          failureDetails.push({ rowNumber: row.rowNumber, trackingId: row.trackingId || '', reason: 'Missing required fields (Part Number, MPN)' });
           continue;
         }
 
         const cleanPartNumber = row.partNumber.trim().toUpperCase();
         const cleanMpn = row.mpn.trim().toUpperCase();
-        const cleanTrackingId = row.trackingId.trim().toUpperCase();
+        const cleanSupplierName = row.supplierName ? String(row.supplierName).trim() : '';
+        const cleanTrackingId = row.trackingId ? row.trackingId.trim().toUpperCase() : '';
         const cleanRack = row.rack ? row.rack.trim().toUpperCase() : '';
         const cleanBin = row.bin ? row.bin.trim().toUpperCase() : 'BIN-01';
         const cleanTrackingMode = row.trackingMode
           ? row.trackingMode.trim().toUpperCase()
           : TRACKING_MODES.QUANTITY;
 
-        if (!cleanRack || !ALLOWED_RACKS_UPPER.includes(cleanRack)) {
+        if (!cleanRack || !activeFlaRacksSet.has(cleanRack)) {
           failedCount++;
           failureDetails.push({
             rowNumber: row.rowNumber,
@@ -437,11 +451,13 @@ const executeImport = async (req, res, next) => {
           continue;
         }
 
-        if (batchTrackingSeen.has(cleanTrackingId)) {
-          skippedCount++;
-          continue;
+        if (cleanTrackingId) {
+          if (batchTrackingSeen.has(cleanTrackingId)) {
+            skippedCount++;
+            continue;
+          }
+          batchTrackingSeen.add(cleanTrackingId);
         }
-        batchTrackingSeen.add(cleanTrackingId);
 
         let destInfo;
         try {
@@ -473,8 +489,10 @@ const executeImport = async (req, res, next) => {
         }
         const program = resolvedProg.program;
 
-        // Check existing by Tracking ID
-        const existing = await InventoryRecord.findOne({ trackingId: cleanTrackingId });
+        // Check existing by Tracking ID (only when Tracking ID is supplied)
+        const existing = cleanTrackingId
+          ? await InventoryRecord.findOne({ trackingId: cleanTrackingId })
+          : null;
 
         if (existing) {
           // NEVER overwrite existing.barcode during stock updates or imports
@@ -487,6 +505,7 @@ const executeImport = async (req, res, next) => {
             existing.bin = cleanBin;
             existing.storageBox = combinedLoc;
             existing.minStockThreshold = parsedThreshold;
+            if (row.supplierName !== undefined && cleanSupplierName) existing.supplierName = cleanSupplierName;
             if (row.poNumber !== undefined) existing.poNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
             if (row.remarks) existing.remarks = row.remarks.trim();
             existing.updatedBy = req.user?._id;
@@ -591,6 +610,7 @@ const executeImport = async (req, res, next) => {
         const newRecord = await InventoryRecord.create({
           partNumber: cleanPartNumber,
           mpn: cleanMpn,
+          supplierName: cleanSupplierName,
           trackingId: cleanTrackingId,
           barcode: cleanBarcode,
           program,
@@ -609,13 +629,13 @@ const executeImport = async (req, res, next) => {
           updatedBy: req.user?._id,
         });
 
-        // Create persistent notification for the destination WIP team (deduplicated per Tracking ID)
+        // Create persistent notification for the destination WIP team (deduplicated per record)
         await createTeamNotification({
           inventoryRecord: newRecord,
           actorUser: req.user,
           destinationTeam: destInfo.destinationTeam,
           destinationTeamLabel: destInfo.destinationTeamLabel,
-          dedupeKey: `fla-inward:${cleanTrackingId}`,
+          dedupeKey: `fla-inward:${cleanTrackingId || newRecord._id}`,
         });
         batchNotificationsSummary.set(
           destInfo.destinationTeamLabel,
@@ -630,7 +650,12 @@ const executeImport = async (req, res, next) => {
           receivedQuantity: parsedQty,
           assignedLocation: combinedLoc,
           rack: cleanRack,
+          pin: cleanBin,
           bin: cleanBin,
+          locationStatus: 'ASSIGNED',
+          locationAssignedAt: importTimestamp,
+          locationAssignedBy: req.user?._id,
+          locationAssignedByName: req.user?.name || 'FLA',
           receivedDate: importTimestamp,
           lastTransferredBy: req.user?._id,
           active: true,

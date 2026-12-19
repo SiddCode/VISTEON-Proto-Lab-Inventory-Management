@@ -40,9 +40,10 @@ const stockTransactionSchema = new mongoose.Schema(
     },
     trackingId: {
       type: String,
-      required: true,
+      required: false,
       trim: true,
       uppercase: true,
+      default: '',
       index: true,
     },
     barcode: {

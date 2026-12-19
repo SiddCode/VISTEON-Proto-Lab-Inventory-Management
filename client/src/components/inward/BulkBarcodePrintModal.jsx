@@ -143,7 +143,7 @@ export default function BulkBarcodePrintModal({ isOpen, onClose, selectedParts =
                 </div>
                 <div>
                   <span className="text-gray-400 block text-[8px]">TRACKING ID:</span>
-                  <strong>{part.trackingId}</strong>
+                  <strong>{part.trackingId || '—'}</strong>
                 </div>
                 <div>
                   <span className="text-gray-400 block text-[8px]">LOCATION:</span>

@@ -264,7 +264,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
                 Need the exact Excel import format?
               </div>
               <p className="text-[11px] text-gray-600 mt-0.5">
-                Download a ready-to-use <span className="font-mono font-semibold">.xlsx</span> template pre-filled with 4 valid sample parts (Racks A–D).
+                Download a ready-to-use <span className="font-mono font-semibold">.xlsx</span> template pre-filled with 4 valid sample parts (Rack A–D &amp; FG-K/L/M Rack).
               </p>
             </div>
             <button
@@ -281,7 +281,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
           <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2.5">
             <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <strong>Supported Columns:</strong> <span className="font-mono text-[11px]">Part Number, MPN, Tracking ID, Program, Destination, PO Number (optional), Tracking Mode, Quantity, Minimum Stock Threshold, Rack, Bin, Remarks</span>. Allowed Destinations: <span className="font-mono text-[11px]">WIP PROTO, WIP VIPRA, WIP WARRANTY</span>. Allowed Racks: <span className="font-mono text-[11px]">Rack A–D</span>. Barcodes are generated automatically.
+              <strong>Supported Columns:</strong> <span className="font-mono text-[11px]">Part Number, MPN, Supplier Name (optional), Tracking ID (optional), Program, Destination, PO Number (optional), Tracking Mode, Quantity, Minimum Stock Threshold, Rack, Bin, Remarks</span>. Allowed Destinations: <span className="font-mono text-[11px]">WIP PROTO, WIP VIPRA, WIP WARRANTY</span>. Allowed Racks: <span className="font-mono text-[11px]">Rack A–D, FG-K Rack, FG-L Rack, FG-M Rack</span>. Barcodes are generated automatically.
             </div>
           </div>
 
@@ -445,7 +445,7 @@ export default function ImportPartsModal({ isOpen, onClose, onSuccess }) {
                       <td className="py-2 px-3 font-mono text-gray-400">{row.rowNumber}</td>
                       <td className="py-2 px-3 font-bold">{row.partNumber}</td>
                       <td className="py-2 px-3 font-mono text-gray-600">{row.mpn}</td>
-                      <td className="py-2 px-3 font-mono font-bold">{row.trackingId}</td>
+                      <td className="py-2 px-3 font-mono font-bold">{row.trackingId || '—'}</td>
                       <td className="py-2 px-3">{row.program}</td>
                       <td className="py-2 px-3">
                         <select

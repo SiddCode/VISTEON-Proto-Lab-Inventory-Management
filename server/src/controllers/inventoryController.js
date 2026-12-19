@@ -1,5 +1,6 @@
 const InventoryRecord = require('../models/InventoryRecord');
 const TeamInventory = require('../models/TeamInventory');
+const TeamStorageLocation = require('../models/TeamStorageLocation');
 const StockTransaction = require('../models/StockTransaction');
 const Settings = require('../models/Settings');
 const {
@@ -8,13 +9,24 @@ const {
   PREDEFINED_PROGRAMS,
   PREDEFINED_RACKS,
   ALLOWED_RACKS_UPPER,
+  TRACKING_MODES,
 } = require('../config/constants');
 const {
   mergeKnownPrograms,
   resolveProgramSelection,
   resolveWipDestination,
-  resolveInwardTimestamp,
 } = require('../utils/programHelper');
+
+const isValidFlaRack = async (cleanRack) => {
+  if (!cleanRack) return false;
+  if (ALLOWED_RACKS_UPPER.includes(cleanRack)) return true;
+  const customFlaRack = await TeamStorageLocation.exists({
+    owningTeam: 'FLA',
+    normalizedName: cleanRack,
+    active: true,
+  });
+  return Boolean(customFlaRack);
+};
 const { createTeamNotification } = require('./notificationController');
 
 // Generate unique transaction ID
@@ -82,6 +94,7 @@ const getInventory = async (req, res, next) => {
       query.$or = [
         { partNumber: searchRegex },
         { mpn: searchRegex },
+        { supplierName: searchRegex },
         { trackingId: searchRegex },
         { barcode: searchRegex },
         { poNumber: searchRegex },
@@ -153,6 +166,11 @@ const getInventory = async (req, res, next) => {
     const dir = sortOrder === 'asc' ? 1 : -1;
     const sortOptions = { [safeSortBy]: dir, _id: -1 };
 
+    const binQuery = { active: true };
+    if (rack && rack !== 'ALL') {
+      binQuery.rack = rack.toUpperCase().trim();
+    }
+
     const [items, totalItems, distinctPrograms, distinctRacks, distinctBins, distinctBoxes, settingsDoc] = await Promise.all([
       InventoryRecord.find(query)
         .sort(sortOptions)
@@ -163,7 +181,7 @@ const getInventory = async (req, res, next) => {
       InventoryRecord.countDocuments(query),
       InventoryRecord.distinct('program', { active: true }),
       InventoryRecord.distinct('rack', { active: true }),
-      InventoryRecord.distinct('bin', { active: true }),
+      InventoryRecord.distinct('bin', binQuery),
       InventoryRecord.distinct('storageBox', { active: true }),
       Settings.findOne().select('allowedPrograms').lean(),
     ]);
@@ -263,6 +281,7 @@ const createPart = async (req, res, next) => {
     const {
       partNumber,
       mpn,
+      supplierName,
       trackingId,
       program,
       customProgram,
@@ -276,17 +295,16 @@ const createPart = async (req, res, next) => {
       bin,
       storageBox,
       remarks,
-      inwardDate,
       trackingMode,
     } = req.body;
 
     const initialQty = quantity !== undefined ? quantity : availableQuantity;
 
-    // Validation
-    if (!partNumber || !mpn || !trackingId || initialQty === undefined) {
+    // Validation (Tracking ID is optional; never fabricate a placeholder)
+    if (!partNumber || !mpn || initialQty === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide all required fields: Part Number, MPN, Tracking ID, Quantity',
+        message: 'Please provide all required fields: Part Number, MPN, Quantity',
       });
     }
 
@@ -342,10 +360,10 @@ const createPart = async (req, res, next) => {
       }
     }
 
-    if (!cleanRack || !ALLOWED_RACKS_UPPER.includes(cleanRack)) {
+    if (!(await isValidFlaRack(cleanRack))) {
       return res.status(400).json({
         success: false,
-        message: `Invalid Rack '${cleanRack || 'Missing'}'. Allowed racks are: ${PREDEFINED_RACKS.join(', ')}.`,
+        message: `Invalid Rack '${cleanRack || 'Missing'}'. Allowed racks include: ${PREDEFINED_RACKS.join(', ')}.`,
       });
     }
 
@@ -354,7 +372,8 @@ const createPart = async (req, res, next) => {
 
     const cleanPartNumber = partNumber.trim().toUpperCase();
     const cleanMpn = mpn.trim().toUpperCase();
-    const cleanTrackingId = trackingId.trim().toUpperCase();
+    const cleanSupplierName = supplierName ? String(supplierName).trim() : '';
+    const cleanTrackingId = trackingId ? String(trackingId).trim().toUpperCase() : '';
     const cleanPoNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
     // Always generate a unique Code 128 barcode safely on the backend (manual entry disallowed)
     const cleanBarcode = await generateGuaranteedUniqueBarcode();
@@ -377,21 +396,25 @@ const createPart = async (req, res, next) => {
       });
     }
 
-    // Check Tracking ID uniqueness
-    const existingTracking = await InventoryRecord.findOne({ trackingId: cleanTrackingId });
-    if (existingTracking) {
-      return res.status(400).json({
-        success: false,
-        message: `Tracking ID '${cleanTrackingId}' is already registered in the system. Tracking IDs must be strictly unique.`,
-      });
+    // Check Tracking ID uniqueness when supplied
+    if (cleanTrackingId) {
+      const existingTracking = await InventoryRecord.findOne({ trackingId: cleanTrackingId });
+      if (existingTracking) {
+        return res.status(400).json({
+          success: false,
+          message: `Tracking ID '${cleanTrackingId}' is already registered in the system. Tracking IDs must be strictly unique.`,
+        });
+      }
     }
 
-    const effectiveDate = resolveInwardTimestamp(inwardDate);
+    // Always use authoritative current server timestamp for inward creation (never trust client date)
+    const effectiveDate = new Date();
 
     // Create the inventory record (stock enters FLA Central Inventory; WIP team receives only after physical issue)
     const newRecord = await InventoryRecord.create({
       partNumber: cleanPartNumber,
       mpn: cleanMpn,
+      supplierName: cleanSupplierName,
       trackingId: cleanTrackingId,
       barcode: cleanBarcode,
       program: resolvedProgram.program,
@@ -468,12 +491,12 @@ const createPart = async (req, res, next) => {
       actorUser: req.user,
       destinationTeam: destInfo.destinationTeam,
       destinationTeamLabel: destInfo.destinationTeamLabel,
-      dedupeKey: `fla-inward:${cleanTrackingId}`,
+      dedupeKey: `fla-inward:${cleanTrackingId || newRecord._id}`,
     });
 
     res.status(201).json({
       success: true,
-      message: `Part ${cleanPartNumber} (${cleanTrackingId}) registered for ${destInfo.destinationTeamLabel} with ${parsedQty} units. Barcode: ${cleanBarcode}`,
+      message: `Part ${cleanPartNumber}${cleanTrackingId ? ` (${cleanTrackingId})` : ''} registered for ${destInfo.destinationTeamLabel} with ${parsedQty} units. Barcode: ${cleanBarcode}`,
       item: newRecord,
     });
   } catch (err) {
@@ -492,21 +515,77 @@ const updatePart = async (req, res, next) => {
     }
 
     // Prevent silent stock modifications
-    if (req.body.availableQuantity !== undefined && req.body.availableQuantity !== item.availableQuantity) {
+    if (req.body.availableQuantity !== undefined && Number(req.body.availableQuantity) !== item.availableQuantity) {
       return res.status(400).json({
         success: false,
         message: 'Direct stock quantity adjustment is prohibited. Use "Receive Stock" or "New Outward" workflows to maintain complete audit history.',
       });
     }
 
-    const { rack, bin, storageBox, minStockThreshold, remarks, program, customProgram, destination, poNumber } = req.body;
+    const {
+      partNumber,
+      mpn,
+      supplierName,
+      trackingId,
+      trackingMode,
+      rack,
+      bin,
+      storageBox,
+      minStockThreshold,
+      remarks,
+      program,
+      customProgram,
+      destination,
+      poNumber,
+    } = req.body;
+
+    if (partNumber !== undefined) {
+      const cleanPart = String(partNumber).trim().toUpperCase();
+      if (!cleanPart) {
+        return res.status(400).json({ success: false, message: 'Part Number is required' });
+      }
+      item.partNumber = cleanPart;
+    }
+
+    if (mpn !== undefined) {
+      const cleanMpnVal = String(mpn).trim().toUpperCase();
+      if (!cleanMpnVal) {
+        return res.status(400).json({ success: false, message: 'MPN is required' });
+      }
+      item.mpn = cleanMpnVal;
+    }
+
+    if (supplierName !== undefined) {
+      item.supplierName = supplierName ? String(supplierName).trim() : '';
+    }
+
+    if (trackingId !== undefined) {
+      const cleanTrkVal = trackingId ? String(trackingId).trim().toUpperCase() : '';
+      if (cleanTrkVal && cleanTrkVal !== (item.trackingId || '').toUpperCase()) {
+        const dupTrk = await InventoryRecord.findOne({ trackingId: cleanTrkVal, _id: { $ne: item._id } });
+        if (dupTrk) {
+          return res.status(409).json({
+            success: false,
+            message: `Tracking ID '${cleanTrkVal}' is already assigned to another inventory record.`,
+          });
+        }
+      }
+      item.trackingId = cleanTrkVal;
+    }
+
+    if (trackingMode !== undefined) {
+      const cleanMode = String(trackingMode).trim().toUpperCase();
+      if (Object.values(TRACKING_MODES).includes(cleanMode)) {
+        item.trackingMode = cleanMode;
+      }
+    }
 
     if (rack) {
       const cleanRack = rack.trim().toUpperCase();
-      if (cleanRack !== item.rack && !ALLOWED_RACKS_UPPER.includes(cleanRack)) {
+      if (cleanRack !== item.rack && !(await isValidFlaRack(cleanRack))) {
         return res.status(400).json({
           success: false,
-          message: `Invalid Rack '${cleanRack}'. Allowed racks are: ${PREDEFINED_RACKS.join(', ')}.`,
+          message: `Invalid Rack '${cleanRack}'. Allowed racks include: ${PREDEFINED_RACKS.join(', ')}.`,
         });
       }
       item.rack = cleanRack;
@@ -527,13 +606,17 @@ const updatePart = async (req, res, next) => {
 
     if (minStockThreshold !== undefined && minStockThreshold !== '') {
       const parsedThresh = Number(minStockThreshold);
-      if (!isNaN(parsedThresh) && parsedThresh >= 0) {
-        item.minStockThreshold = parsedThresh;
+      if (isNaN(parsedThresh) || parsedThresh < 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Minimum Stock Threshold must be a valid non-negative number.',
+        });
       }
+      item.minStockThreshold = parsedThresh;
     }
 
     if (remarks !== undefined) {
-      item.remarks = remarks.trim();
+      item.remarks = String(remarks).trim();
     }
     if (poNumber !== undefined) {
       item.poNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
@@ -579,6 +662,7 @@ const updatePart = async (req, res, next) => {
       {
         $set: {
           rack: item.rack,
+          pin: item.bin,
           bin: item.bin,
           assignedLocation: item.storageBox,
         },
@@ -640,4 +724,5 @@ module.exports = {
   generateTxnId,
   generateUniqueBarcode,
   generateGuaranteedUniqueBarcode,
+  isValidFlaRack,
 };

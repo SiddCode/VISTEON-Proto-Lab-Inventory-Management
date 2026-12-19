@@ -48,6 +48,11 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                 </span>
                 <h3 className="text-xl font-extrabold text-[#20252B]">{part.partNumber}</h3>
                 <p className="text-xs text-gray-600 font-mono mt-0.5">MPN: {part.mpn}</p>
+                {part.supplierName && (
+                  <p className="text-xs text-gray-700 mt-0.5">
+                    Supplier: <span className="font-semibold">{part.supplierName}</span>
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {part.poNumber && (
@@ -100,7 +105,7 @@ export default function PartDetailsModal({ isOpen, onClose, partId, onReceiveSto
                   <QrCode className="w-3.5 h-3.5 text-[#F58220]" />
                   Tracking ID
                 </span>
-                <span className="font-mono font-bold text-gray-800">{part.trackingId}</span>
+                <span className="font-mono font-bold text-gray-800">{part.trackingId || '—'}</span>
               </div>
               <div>
                 <span className="text-gray-500 flex items-center gap-1 mb-1">

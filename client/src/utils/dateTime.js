@@ -47,3 +47,28 @@ export const formatTimeIST = (value, { includeSeconds = true } = {}) => {
     hour12: true,
   })} IST`;
 };
+
+/**
+ * Returns today's calendar date (YYYY-MM-DD) in Indian Standard Time (Asia/Kolkata).
+ */
+export const getTodayISTDateInput = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+/**
+ * Converts a UTC Date / ISO timestamp into YYYY-MM-DD in Asia/Kolkata for read-only date inputs.
+ */
+export const formatISTDateInput = (value) => {
+  const date = parseValidDate(value);
+  if (!date) return getTodayISTDateInput();
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+};

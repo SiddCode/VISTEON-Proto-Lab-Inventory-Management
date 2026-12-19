@@ -175,7 +175,7 @@ export default function BarcodeModal({ isOpen, onClose, part }) {
                 <div>
                   <span className="field-label text-[8px] text-gray-400 font-bold uppercase block">Tracking ID:</span>
                   <span className="field-val font-mono font-bold text-gray-800 text-[11px] truncate block">
-                    {part.trackingId}
+                    {part.trackingId || '—'}
                   </span>
                 </div>
                 <div>

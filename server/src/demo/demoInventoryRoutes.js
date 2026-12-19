@@ -46,10 +46,18 @@ const parseLocation = (locStr) => {
     const [r, b] = str.split('/');
     return { rack: (r || '').trim().toUpperCase(), bin: (b || 'BIN-01').trim().toUpperCase() };
   }
-  if (/^RACK/i.test(str)) {
+  if (/^(RACK|FG-[KLM]\s*RACK)/i.test(str)) {
     return { rack: str.toUpperCase(), bin: 'BIN-01' };
   }
   return { rack: '', bin: str.toUpperCase() || 'BIN-01' };
+};
+
+const isAllowedDemoFlaRack = (store, rackUpper) => {
+  if (!rackUpper) return false;
+  if (ALLOWED_RACKS_UPPER.includes(rackUpper)) return true;
+  return (store.teamLocations || []).some(
+    (l) => l.owningTeam === 'FLA' && l.active !== false && l.normalizedName === rackUpper
+  );
 };
 
 const normalizeHeader = (h) => (h ? String(h).trim().toLowerCase().replace(/[\s._-]+/g, '') : '');
@@ -246,6 +254,7 @@ const createDemoInventoryRouters = () => {
             };
             const partNumber = get('partnumber', 'partno').toUpperCase();
             const mpn = get('mpn').toUpperCase();
+            const supplierName = get('suppliername', 'supplier', 'vendor', 'vendorname').trim();
             const trackingId = get('trackingid', 'tracking').toUpperCase();
             const rawProgram = get('program', 'customerprogram', 'oem');
             const rawDestination = get('destination', 'destinationteam', 'targetteam', 'dest');
@@ -269,7 +278,6 @@ const createDemoInventoryRouters = () => {
 
             if (!partNumber) rowErrors.push('Part Number is required');
             if (!mpn) rowErrors.push('MPN is required');
-            if (!trackingId) rowErrors.push('Tracking ID is required');
 
             let program = DEFAULT_PROGRAM;
             if (rawProgram && rawProgram.toLowerCase() !== DEFAULT_PROGRAM.toLowerCase()) {
@@ -292,8 +300,8 @@ const createDemoInventoryRouters = () => {
               rowErrors.push(destErr.message);
             }
 
-            if (!ALLOWED_RACKS_UPPER.includes(rack)) {
-              rowErrors.push(`Invalid Rack '${rack || 'empty'}'. Allowed: Rack A, Rack B, Rack C, Rack D`);
+            if (!isAllowedDemoFlaRack(store, rack)) {
+              rowErrors.push(`Invalid Rack '${rack || 'empty'}'. Allowed: ${PREDEFINED_RACKS.join(', ')}`);
             }
             const qty = qtyRaw !== '' ? Number(qtyRaw) : 0;
             if (!Number.isFinite(qty) || qty < 0) rowErrors.push('Quantity must be a non-negative number');
@@ -314,13 +322,15 @@ const createDemoInventoryRouters = () => {
               } else {
                 fileBarcodeSet.add(barcode);
                 const owner = store.inventoryRecords.find((r) => r.active && r.barcode === barcode);
-                if (owner && owner.trackingId !== trackingId) {
-                  rowErrors.push(`Barcode '${barcode}' already belongs to ${owner.trackingId}`);
+                if (owner && (!trackingId || owner.trackingId !== trackingId)) {
+                  rowErrors.push(`Barcode '${barcode}' already belongs to ${owner.trackingId || owner.partNumber}`);
                 }
               }
             }
 
-            const existing = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingId);
+            const existing = trackingId
+              ? store.inventoryRecords.find((r) => r.active && r.trackingId === trackingId)
+              : null;
             const status = existing ? 'EXISTING_DB' : 'NEW';
 
             if (rowErrors.length > 0) {
@@ -336,6 +346,7 @@ const createDemoInventoryRouters = () => {
               rowNumber,
               partNumber,
               mpn,
+              supplierName,
               trackingId,
               program,
               destination,
@@ -411,19 +422,21 @@ const createDemoInventoryRouters = () => {
       }
 
       const trackingUpper = String(row.trackingId || '').trim().toUpperCase();
-      if (!row.partNumber || !row.mpn || !trackingUpper) {
+      if (!row.partNumber || !row.mpn) {
         failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: 'Missing required fields' });
         continue;
       }
 
-      if (batchTrackingSeen.has(trackingUpper)) {
-        skippedCount += 1;
-        continue;
+      if (trackingUpper) {
+        if (batchTrackingSeen.has(trackingUpper)) {
+          skippedCount += 1;
+          continue;
+        }
+        batchTrackingSeen.add(trackingUpper);
       }
-      batchTrackingSeen.add(trackingUpper);
 
       const rackUpper = String(row.rack || '').trim().toUpperCase();
-      if (!ALLOWED_RACKS_UPPER.includes(rackUpper)) {
+      if (!isAllowedDemoFlaRack(store, rackUpper)) {
         failed.push({ rowNumber: row.rowNumber, trackingId: trackingUpper, reason: `Invalid rack '${row.rack}'` });
         continue;
       }
@@ -450,10 +463,13 @@ const createDemoInventoryRouters = () => {
         continue;
       }
 
-      const existing = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
+      const existing = trackingUpper
+        ? store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper)
+        : null;
       if (existing) {
         if (effectiveMode === 'UPDATE_METADATA') {
           existing.mpn = String(row.mpn || existing.mpn).trim().toUpperCase();
+          if (row.supplierName) existing.supplierName = String(row.supplierName).trim();
           existing.program = resolvedProg.program;
           existing.destinationTeam = destInfo.destinationTeam;
           existing.destinationTeamLabel = destInfo.destinationTeamLabel;
@@ -518,6 +534,7 @@ const createDemoInventoryRouters = () => {
         _id: newObjectId(),
         partNumber: String(row.partNumber).trim().toUpperCase(),
         mpn: String(row.mpn).trim().toUpperCase(),
+        supplierName: row.supplierName ? String(row.supplierName).trim() : '',
         trackingId: trackingUpper,
         barcode,
         program: resolvedProg.program,
@@ -595,7 +612,7 @@ const createDemoInventoryRouters = () => {
         actorUser: req.user,
         destinationTeam: destInfo.destinationTeam,
         destinationTeamLabel: destInfo.destinationTeamLabel,
-        dedupeKey: `fla-inward:${trackingUpper}`,
+        dedupeKey: `fla-inward:${trackingUpper || newRec._id}`,
       });
       importedCount += 1;
     }
@@ -634,7 +651,7 @@ const createDemoInventoryRouters = () => {
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((r) =>
-        [r.partNumber, r.mpn, r.trackingId, r.barcode, r.poNumber, r.rack, r.bin, r.storageBox]
+        [r.partNumber, r.mpn, r.supplierName, r.trackingId, r.barcode, r.poNumber, r.rack, r.bin, r.storageBox]
           .filter(Boolean)
           .some((f) => String(f).toLowerCase().includes(needle))
       );
@@ -688,6 +705,9 @@ const createDemoInventoryRouters = () => {
     }));
 
     const activeAll = store.inventoryRecords.filter((r) => r.active);
+    const binSource = rack && rack !== 'ALL'
+      ? activeAll.filter((r) => r.rack === rack.trim().toUpperCase())
+      : activeAll;
     const mergedPrograms = mergeKnownPrograms(
       PREDEFINED_PROGRAMS,
       store.settings?.allowedPrograms || [],
@@ -700,7 +720,7 @@ const createDemoInventoryRouters = () => {
       filters: {
         availablePrograms: mergedPrograms,
         availableRacks: Array.from(new Set(activeAll.map((r) => r.rack).filter(Boolean))).sort(),
-        availableBins: Array.from(new Set(activeAll.map((r) => r.bin).filter(Boolean))).sort(),
+        availableBins: Array.from(new Set(binSource.map((r) => r.bin).filter(Boolean))).sort(),
         availableBoxes: Array.from(new Set(activeAll.map((r) => r.storageBox).filter(Boolean))).sort(),
       },
     });
@@ -735,7 +755,8 @@ const createDemoInventoryRouters = () => {
     const {
       partNumber,
       mpn,
-      trackingId,
+      supplierName = '',
+      trackingId = '',
       program,
       customProgram,
       destination,
@@ -747,13 +768,12 @@ const createDemoInventoryRouters = () => {
       rack,
       bin,
       remarks = '',
-      inwardDate,
     } = req.body;
 
-    if (!partNumber || !mpn || !trackingId || quantity === undefined || !rack || !bin) {
+    if (!partNumber || !mpn || quantity === undefined || !rack || !bin) {
       return res.status(400).json({
         success: false,
-        message: 'Part Number, MPN, Tracking ID, Quantity, Rack, and Bin are required.',
+        message: 'Part Number, MPN, Quantity, Rack, and Bin are required.',
       });
     }
 
@@ -778,10 +798,10 @@ const createDemoInventoryRouters = () => {
     }
 
     const rackUpper = String(rack).trim().toUpperCase();
-    if (!ALLOWED_RACKS_UPPER.includes(rackUpper)) {
+    if (!isAllowedDemoFlaRack(store, rackUpper)) {
       return res.status(400).json({
         success: false,
-        message: `Invalid Rack '${rack}'. Allowed options: Rack A, Rack B, Rack C, Rack D.`,
+        message: `Invalid Rack '${rack}'. Allowed options: ${PREDEFINED_RACKS.join(', ')}.`,
       });
     }
 
@@ -790,18 +810,21 @@ const createDemoInventoryRouters = () => {
       return res.status(400).json({ success: false, message: 'Quantity must be a non-negative number.' });
     }
 
-    const trackingUpper = String(trackingId).trim().toUpperCase();
+    const trackingUpper = trackingId ? String(trackingId).trim().toUpperCase() : '';
     const partUpper = String(partNumber).trim().toUpperCase();
-    const duplicate = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
-    if (duplicate) {
-      return res.status(409).json({
-        success: false,
-        message: `Tracking ID '${trackingUpper}' already exists in Demo inventory.`,
-      });
+    if (trackingUpper) {
+      const duplicate = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          message: `Tracking ID '${trackingUpper}' already exists in Demo inventory.`,
+        });
+      }
     }
 
+    // Authoritative current server timestamp (never trust client-submitted inwardDate)
     const now = new Date();
-    const effectiveDate = resolveInwardTimestamp(inwardDate);
+    const effectiveDate = now;
     const binUpper = String(bin).trim().toUpperCase();
     const barcode = generateDemoBarcode(store);
 
@@ -809,6 +832,7 @@ const createDemoInventoryRouters = () => {
       _id: newObjectId(),
       partNumber: partUpper,
       mpn: String(mpn).trim().toUpperCase(),
+      supplierName: String(supplierName || '').trim(),
       trackingId: trackingUpper,
       barcode,
       program: resolvedProgram.program,
@@ -895,7 +919,7 @@ const createDemoInventoryRouters = () => {
       actorUser: req.user,
       destinationTeam: destInfo.destinationTeam,
       destinationTeamLabel: destInfo.destinationTeamLabel,
-      dedupeKey: `fla-inward:${trackingUpper}`,
+      dedupeKey: `fla-inward:${trackingUpper || newRecord._id}`,
     });
 
     res.status(201).json({
@@ -914,9 +938,64 @@ const createDemoInventoryRouters = () => {
       return res.status(404).json({ success: false, message: 'Inventory record not found' });
     }
 
-    const { partNumber, mpn, program, customProgram, destination, poNumber, rack, bin, minStockThreshold, remarks } = req.body;
-    if (partNumber) record.partNumber = String(partNumber).trim().toUpperCase();
-    if (mpn) record.mpn = String(mpn).trim().toUpperCase();
+    if (req.body.availableQuantity !== undefined && Number(req.body.availableQuantity) !== record.availableQuantity) {
+      return res.status(400).json({
+        success: false,
+        message: 'Direct stock quantity adjustment is prohibited. Use "Receive Stock" or "New Outward" workflows to maintain complete audit history.',
+      });
+    }
+
+    const {
+      partNumber,
+      mpn,
+      supplierName,
+      trackingId,
+      trackingMode,
+      program,
+      customProgram,
+      destination,
+      poNumber,
+      rack,
+      bin,
+      minStockThreshold,
+      remarks,
+    } = req.body;
+
+    if (partNumber !== undefined) {
+      const cleanPart = String(partNumber).trim().toUpperCase();
+      if (!cleanPart) {
+        return res.status(400).json({ success: false, message: 'Part Number is required.' });
+      }
+      record.partNumber = cleanPart;
+    }
+    if (mpn !== undefined) {
+      const cleanMpnVal = String(mpn).trim().toUpperCase();
+      if (!cleanMpnVal) {
+        return res.status(400).json({ success: false, message: 'MPN is required.' });
+      }
+      record.mpn = cleanMpnVal;
+    }
+    if (supplierName !== undefined) {
+      record.supplierName = supplierName ? String(supplierName).trim() : '';
+    }
+    if (trackingId !== undefined) {
+      const cleanTrkVal = trackingId ? String(trackingId).trim().toUpperCase() : '';
+      if (cleanTrkVal && cleanTrkVal !== (record.trackingId || '').toUpperCase()) {
+        const dup = store.inventoryRecords.find(
+          (r) => r.active && String(r._id) !== String(record._id) && r.trackingId === cleanTrkVal
+        );
+        if (dup) {
+          return res.status(409).json({
+            success: false,
+            message: `Tracking ID '${cleanTrkVal}' is already assigned to another inventory record.`,
+          });
+        }
+      }
+      record.trackingId = cleanTrkVal;
+    }
+    if (trackingMode !== undefined && ['QUANTITY', 'SERIALIZED'].includes(String(trackingMode).trim().toUpperCase())) {
+      record.trackingMode = String(trackingMode).trim().toUpperCase();
+    }
     if (poNumber !== undefined) record.poNumber = poNumber ? String(poNumber).trim().toUpperCase() : '';
     if (program !== undefined) {
       try {
@@ -946,14 +1025,26 @@ const createDemoInventoryRouters = () => {
     }
     if (rack !== undefined) {
       const rUpper = String(rack).trim().toUpperCase();
-      if (!ALLOWED_RACKS_UPPER.includes(rUpper)) {
-        return res.status(400).json({ success: false, message: `Invalid Rack '${rack}'. Allowed: Rack A, Rack B, Rack C, Rack D.` });
+      if (!isAllowedDemoFlaRack(store, rUpper)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid Rack '${rack}'. Allowed: ${PREDEFINED_RACKS.join(', ')}.`,
+        });
       }
       record.rack = rUpper;
     }
     if (bin !== undefined) record.bin = String(bin).trim().toUpperCase();
     record.storageBox = `${record.rack} / ${record.bin}`;
-    if (minStockThreshold !== undefined) record.minStockThreshold = Number(minStockThreshold) || 0;
+    if (minStockThreshold !== undefined) {
+      const parsedThresh = Number(minStockThreshold);
+      if (isNaN(parsedThresh) || parsedThresh < 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Minimum Stock Threshold must be a valid non-negative number.',
+        });
+      }
+      record.minStockThreshold = parsedThresh;
+    }
     if (remarks !== undefined) record.remarks = String(remarks).trim();
     record.updatedBy = req.user._id;
     record.updatedAt = new Date();

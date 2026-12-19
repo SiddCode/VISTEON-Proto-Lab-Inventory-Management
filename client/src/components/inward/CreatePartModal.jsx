@@ -1,36 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../common/Modal';
 import BarcodeRenderer from '../common/BarcodeRenderer';
 import { inventoryService } from '../../services/inventoryService';
+import { teamInventoryService } from '../../services/teamInventoryService';
 import { useNotification } from '../../context/NotificationContext';
+import { getTodayISTDateInput } from '../../utils/dateTime';
+import {
+  DEFAULT_PROGRAM,
+  CUSTOM_PROGRAM_OPTION,
+  CUSTOM_BIN_OPTION,
+  FALLBACK_PROGRAMS,
+  DESTINATION_TEAMS,
+  buildFlaRackOptions,
+  getBinsForFlaRack,
+} from '../../utils/flaInwardConfig';
 import { PlusCircle, Info, Lock, CheckCircle2, Printer } from 'lucide-react';
-
-const DEFAULT_PROGRAM = 'Not Assigned';
-const CUSTOM_PROGRAM_OPTION = 'Custom';
-
-const FALLBACK_PROGRAMS = [
-  'Renault Nissan',
-  'Mahindra',
-  'Skoda',
-  'Tata',
-  'TVS',
-  'Royal Enfield',
-  'Honda',
-  'Maruti Suzuki',
-  'PSA',
-];
-
-const PREDEFINED_RACKS = ['Rack A', 'Rack B', 'Rack C', 'Rack D'];
-const DESTINATION_TEAMS = ['WIP PROTO', 'WIP VIPRA', 'WIP WARRANTY'];
 
 export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBarcode }) {
   const { notifySuccess, notifyError } = useNotification();
 
-  const getTodayDate = () => new Date().toISOString().split('T')[0];
-
-  const initialForm = {
+  const buildInitialForm = () => ({
     partNumber: '',
     mpn: '',
+    supplierName: '',
     trackingId: '',
     destination: '',
     poNumber: '',
@@ -40,13 +32,15 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     quantity: '',
     minStockThreshold: '10',
     rack: '',
-    bin: 'BIN-01',
+    bin: '',
+    customBin: '',
     remarks: '',
-    inwardDate: getTodayDate(),
-  };
+    inwardDate: getTodayISTDateInput(),
+  });
 
-  const [formData, setFormData] = useState(initialForm);
+  const [formData, setFormData] = useState(buildInitialForm);
   const [programsList, setProgramsList] = useState(FALLBACK_PROGRAMS);
+  const [flaRacks, setFlaRacks] = useState([]);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [createdItem, setCreatedItem] = useState(null);
@@ -62,11 +56,41 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     }
   };
 
+  const loadFlaLocations = async () => {
+    try {
+      const res = await teamInventoryService.getTeamLocations({
+        team: 'FLA',
+        includeInactive: 'false',
+      });
+      if (res?.success && Array.isArray(res.racks)) {
+        setFlaRacks(res.racks);
+      }
+    } catch {
+      // Fallback safely to fixed FLA rack & bin definitions
+    }
+  };
+
   useEffect(() => {
     if (isOpen) {
+      setFormData((prev) => ({
+        ...prev,
+        inwardDate: getTodayISTDateInput(),
+      }));
       loadPrograms();
+      loadFlaLocations();
     }
   }, [isOpen]);
+
+  const rackOptions = useMemo(() => buildFlaRackOptions(flaRacks), [flaRacks]);
+  const allowedRacksUpper = useMemo(
+    () => rackOptions.map((r) => r.value.toUpperCase()),
+    [rackOptions]
+  );
+
+  const filteredBins = useMemo(
+    () => getBinsForFlaRack(formData.rack, flaRacks),
+    [formData.rack, flaRacks]
+  );
 
   const handleClose = () => {
     setCreatedItem(null);
@@ -74,11 +98,13 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     onClose();
   };
 
+  const resolveSelectedBin = () =>
+    formData.bin === CUSTOM_BIN_OPTION ? formData.customBin.trim().toUpperCase() : formData.bin.trim().toUpperCase();
+
   const validateForm = () => {
     const errs = {};
     if (!formData.partNumber.trim()) errs.partNumber = 'Part Number is required';
     if (!formData.mpn.trim()) errs.mpn = 'MPN (Material Part Number) is required';
-    if (!formData.trackingId.trim()) errs.trackingId = 'Tracking ID is required';
     if (!formData.destination || !DESTINATION_TEAMS.includes(formData.destination)) {
       errs.destination = 'Destination team is required (WIP PROTO, WIP VIPRA, or WIP WARRANTY)';
     }
@@ -110,10 +136,13 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     ) {
       errs.minStockThreshold = 'Minimum Stock Threshold must be 0 or a positive number';
     }
-    if (!formData.rack || !PREDEFINED_RACKS.includes(formData.rack)) {
-      errs.rack = 'Please select a valid Rack (Rack A, Rack B, Rack C, or Rack D)';
+    if (!formData.rack || !allowedRacksUpper.includes(formData.rack.trim().toUpperCase())) {
+      errs.rack = 'Please select a valid FLA Rack';
     }
-    if (!formData.bin.trim()) errs.bin = 'Bin Number / ID is required';
+    const effectiveBin = resolveSelectedBin();
+    if (!effectiveBin) {
+      errs.bin = 'Bin Number / ID is required';
+    }
 
     setErrors(errs);
     return Object.keys(errs).length === 0;
@@ -121,13 +150,39 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-      ...(name === 'program' && value !== CUSTOM_PROGRAM_OPTION ? { customProgram: '' } : {}),
-    }));
+    if (name === 'inwardDate') return; // System-controlled IST date cannot be edited
+
+    setFormData((prev) => {
+      if (name === 'rack') {
+        const nextBins = getBinsForFlaRack(value, flaRacks);
+        const keepExistingBin =
+          prev.bin === CUSTOM_BIN_OPTION ||
+          (prev.bin && nextBins.includes(prev.bin.toUpperCase()));
+        return {
+          ...prev,
+          rack: value,
+          bin: keepExistingBin ? prev.bin : nextBins[0] || '',
+        };
+      }
+      if (name === 'bin') {
+        return {
+          ...prev,
+          bin: value,
+          ...(value !== CUSTOM_BIN_OPTION ? { customBin: '' } : {}),
+        };
+      }
+      return {
+        ...prev,
+        [name]: value,
+        ...(name === 'program' && value !== CUSTOM_PROGRAM_OPTION ? { customProgram: '' } : {}),
+      };
+    });
+
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: null }));
+    }
+    if (name === 'rack' && errors.bin) {
+      setErrors((prev) => ({ ...prev, bin: null }));
     }
     if (name === 'program' && errors.customProgram) {
       setErrors((prev) => ({ ...prev, customProgram: null }));
@@ -141,12 +196,14 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
     setSubmitting(true);
     try {
       const cleanRack = formData.rack.trim().toUpperCase();
-      const cleanBin = formData.bin.trim().toUpperCase();
+      const cleanBin = resolveSelectedBin();
+      const cleanTrackingId = formData.trackingId.trim().toUpperCase();
 
       const payload = {
         partNumber: formData.partNumber.trim().toUpperCase(),
         mpn: formData.mpn.trim().toUpperCase(),
-        trackingId: formData.trackingId.trim().toUpperCase(),
+        supplierName: formData.supplierName.trim(),
+        ...(cleanTrackingId ? { trackingId: cleanTrackingId } : { trackingId: '' }),
         destination: formData.destination,
         ...(formData.poNumber.trim() ? { poNumber: formData.poNumber.trim().toUpperCase() } : {}),
         program: formData.program || DEFAULT_PROGRAM,
@@ -160,7 +217,6 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
         quantity: Number(formData.quantity),
         minStockThreshold: Number(formData.minStockThreshold),
         remarks: formData.remarks.trim(),
-        inwardDate: formData.inwardDate,
       };
 
       const res = await inventoryService.createPart(payload);
@@ -170,7 +226,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
           await loadPrograms();
         }
         setCreatedItem(res.item);
-        setFormData(initialForm);
+        setFormData(buildInitialForm());
         setErrors({});
         onSuccess?.(res.item);
       }
@@ -193,7 +249,8 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                 Component Registered Successfully
               </div>
               <p>
-                <span className="font-semibold">{createdItem.partNumber}</span> ({createdItem.trackingId}) has been saved to FLA Central Inventory at{' '}
+                <span className="font-semibold">{createdItem.partNumber}</span>
+                {createdItem.trackingId ? ` (${createdItem.trackingId})` : ''} has been saved to FLA Central Inventory at{' '}
                 <span className="font-mono font-bold">{createdItem.storageBox}</span>
                 {createdItem.destinationTeamLabel ? (
                   <> and assigned as incoming for <span className="font-bold">{createdItem.destinationTeamLabel}</span>.</>
@@ -303,16 +360,47 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
               </div>
             </div>
 
-            {/* Tracking ID & Required Destination */}
+            {/* Supplier Name & Optional PO Number */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                  Tracking ID (Lot / Serial Unit) <span className="text-red-500">*</span>
+                  Supplier Name <span className="text-gray-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  name="supplierName"
+                  placeholder="e.g. Bosch Automotive / STMicroelectronics"
+                  value={formData.supplierName}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  PO Number <span className="text-gray-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  name="poNumber"
+                  placeholder="e.g. PO-2026-101 (leave blank if unavailable)"
+                  value={formData.poNumber}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+                />
+              </div>
+            </div>
+
+            {/* Optional Tracking ID & Required Destination */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                  Tracking ID (Lot / Serial Unit) <span className="text-gray-400 font-normal">(Optional)</span>
                 </label>
                 <input
                   type="text"
                   name="trackingId"
-                  placeholder="e.g. TRK-RN-9021"
+                  placeholder="e.g. TRK-RN-9021 (optional)"
                   value={formData.trackingId}
                   onChange={handleChange}
                   className={`w-full px-3 py-2 text-sm uppercase font-mono rounded-lg border ${
@@ -347,7 +435,7 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
               </div>
             </div>
 
-            {/* Program & Quantities */}
+            {/* Program, Quantities & Threshold */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
@@ -410,21 +498,6 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
               </div>
             </div>
 
-            {/* Optional PO Number */}
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                PO Number <span className="text-gray-400 font-normal">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                name="poNumber"
-                placeholder="e.g. PO-2026-101 (leave blank if unavailable)"
-                value={formData.poNumber}
-                onChange={handleChange}
-                className="w-full px-3 py-2 text-sm uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
-              />
-            </div>
-
             {/* Custom Program Name Input (shown only when Program === 'Custom') */}
             {formData.program === CUSTOM_PROGRAM_OPTION && (
               <div className="bg-[#FFF3E8]/50 border border-[#F58220]/30 rounded-xl p-3">
@@ -445,7 +518,23 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
               </div>
             )}
 
-            {/* Rack Dropdown, Bin, Inward Date */}
+            {/* Tracking Mode */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
+                Tracking Mode
+              </label>
+              <select
+                name="trackingMode"
+                value={formData.trackingMode}
+                onChange={handleChange}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+              >
+                <option value="QUANTITY">QUANTITY (Lot / Batch Quantity)</option>
+                <option value="SERIALIZED">SERIALIZED (Individual Serialized Unit)</option>
+              </select>
+            </div>
+
+            {/* Rack Dropdown, Filtered Bin Dropdown, Read-only IST Inward Date */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
@@ -462,9 +551,9 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                   <option value="" disabled>
                     Select Rack...
                   </option>
-                  {PREDEFINED_RACKS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {rackOptions.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
                     </option>
                   ))}
                 </select>
@@ -475,29 +564,53 @@ export default function CreatePartModal({ isOpen, onClose, onSuccess, onPrintBar
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
                   Bin Number / ID <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="text"
+                <select
                   name="bin"
-                  placeholder="e.g. BIN-12"
                   value={formData.bin}
                   onChange={handleChange}
+                  disabled={!formData.rack}
                   className={`w-full px-3 py-2 text-sm uppercase rounded-lg border ${
+                    !formData.rack ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white'
+                  } ${
                     errors.bin ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
                   } focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all`}
-                />
+                >
+                  <option value="" disabled>
+                    {formData.rack ? 'Select Bin...' : 'Select Rack First...'}
+                  </option>
+                  {filteredBins.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                  {formData.rack && <option value={CUSTOM_BIN_OPTION}>Custom Bin...</option>}
+                </select>
+                {formData.bin === CUSTOM_BIN_OPTION && (
+                  <input
+                    type="text"
+                    name="customBin"
+                    placeholder="Enter custom Bin ID (e.g. BIN-12)"
+                    value={formData.customBin}
+                    onChange={handleChange}
+                    className="mt-2 w-full px-3 py-1.5 text-xs uppercase rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220]"
+                  />
+                )}
                 {errors.bin && <p className="text-xs text-red-600 mt-1">{errors.bin}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-                  Inward Date <span className="text-red-500">*</span>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
+                  Inward Date (IST)
+                  <Lock className="w-3 h-3 text-gray-400" />
                 </label>
                 <input
                   type="date"
                   name="inwardDate"
                   value={formData.inwardDate}
-                  onChange={handleChange}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+                  readOnly
+                  disabled
+                  title="System-controlled IST inward date (read-only)"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-gray-100 text-gray-600 cursor-not-allowed"
                 />
               </div>
             </div>

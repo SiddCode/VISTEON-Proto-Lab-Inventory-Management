@@ -23,13 +23,18 @@ const inventoryRecordSchema = new mongoose.Schema(
       uppercase: true,
       index: true,
     },
+    supplierName: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
     trackingId: {
       type: String,
-      required: [true, 'Tracking ID is required'],
-      unique: true,
+      required: false,
       trim: true,
       uppercase: true,
-      index: true,
+      default: '',
     },
     barcode: {
       type: String,
@@ -157,7 +162,14 @@ inventoryRecordSchema.pre('validate', function (next) {
   next();
 });
 
-// Compound indexes for common query combinations
+// Compound & partial unique indexes for common query combinations
+inventoryRecordSchema.index(
+  { trackingId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { trackingId: { $type: 'string', $gt: '' } },
+  }
+);
 inventoryRecordSchema.index({ program: 1, availableQuantity: 1 });
 inventoryRecordSchema.index({ partNumber: 1, mpn: 1 });
 inventoryRecordSchema.index({ rack: 1, bin: 1 });

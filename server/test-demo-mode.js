@@ -1059,7 +1059,177 @@ const runSuite = async () => {
 
     console.log('[PASS] 16. Request cancellation RBAC, stock preservation, and FLA notifications verified.');
 
-    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (16/16 Groups, All 5 Roles).');
+    // -------------------------------------------------------------------------
+    // 17. FLA Inward Creation & Edit Parity (Supplier Name, Optional Tracking ID, FG-K/L/M Racks, Authoritative Date)
+    // -------------------------------------------------------------------------
+    const spoofedPastDate = '2020-01-15';
+    const beforeCreateTs = Date.now();
+    const noTrkRes1 = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'DEMO-NOTRK-1',
+        mpn: 'MPN-NT-1',
+        supplierName: 'Bosch India Pvt Ltd',
+        poNumber: 'PO-SUP-101',
+        destination: 'WIP PROTO',
+        program: 'Skoda',
+        quantity: 25,
+        minStockThreshold: 5,
+        rack: 'FG-K Rack',
+        bin: 'FGK-01',
+        inwardDate: spoofedPastDate,
+      },
+      tokens.FLA
+    );
+    assert(noTrkRes1.status === 201 && noTrkRes1.data.success, 'Created part without Tracking ID and with Supplier Name on FG-K Rack');
+    const createdNoTrk1 = noTrkRes1.data.item;
+    assert(createdNoTrk1.trackingId === '', 'Optional Tracking ID stays empty without fake generation');
+    assert(createdNoTrk1.supplierName === 'Bosch India Pvt Ltd', 'Supplier Name saved accurately');
+    assert(createdNoTrk1.poNumber === 'PO-SUP-101', 'Optional PO Number saved accurately');
+    assert(createdNoTrk1.rack === 'FG-K RACK' && createdNoTrk1.bin === 'FGK-01', 'FG-K Rack and Bin saved cleanly');
+    assert(
+      new Date(createdNoTrk1.lastInwardDate).getTime() >= beforeCreateTs - 5000 &&
+        !String(createdNoTrk1.lastInwardDate).startsWith('2020-01-15'),
+      'Backend ignored spoofed client inwardDate and used authoritative current timestamp'
+    );
+
+    // Second creation WITHOUT Tracking ID must also succeed (no uniqueness collision on empty string)
+    const noTrkRes2 = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'DEMO-NOTRK-2',
+        mpn: 'MPN-NT-2',
+        supplierName: 'Continental Automotive',
+        destination: 'WIP VIPRA',
+        program: 'Tata',
+        quantity: 12,
+        minStockThreshold: 3,
+        rack: 'FG-L Rack',
+        bin: 'FGL-01',
+      },
+      tokens.FLA
+    );
+    assert(noTrkRes2.status === 201 && noTrkRes2.data.item.trackingId === '', 'Second part without Tracking ID created on FG-L Rack without collision');
+    assert(noTrkRes1.data.item.barcode !== noTrkRes2.data.item.barcode, 'System-generated barcodes remain strictly unique');
+
+    // FG-M Rack accepted for FLA, NOT present in WIP teams' storage location configs
+    const fgmRes = await apiCall(
+      'POST',
+      '/api/inventory',
+      {
+        partNumber: 'DEMO-FGM-1',
+        mpn: 'MPN-FGM-1',
+        supplierName: 'Denso Corp',
+        destination: 'WIP WARRANTY',
+        program: 'Honda',
+        quantity: 8,
+        minStockThreshold: 2,
+        rack: 'FG-M Rack',
+        bin: 'FGM-01',
+      },
+      tokens.FLA
+    );
+    assert(fgmRes.status === 201 && fgmRes.data.item.rack === 'FG-M RACK', 'FG-M Rack accepted in FLA Inward');
+
+    for (const wipRole of ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY']) {
+      const wipLocRes = await apiCall('GET', `/api/team-locations?team=${wipRole}`, null, tokens[wipRole]);
+      const rackNames = (wipLocRes.data.racks || []).map((r) => String(r.name || '').toUpperCase());
+      assert(
+        !rackNames.some((n) => n.startsWith('FG-')),
+        `Other team (${wipRole}) must NOT receive FLA FG-K/L/M rack additions`
+      );
+    }
+
+    // Verify Inward filter availableBins narrows by selected rack
+    const binFilterRes = await apiCall('GET', '/api/inventory?rack=FG-K%20Rack&limit=5', null, tokens.FLA);
+    assert(
+      binFilterRes.status === 200 &&
+        Array.isArray(binFilterRes.data.filters?.availableBins) &&
+        binFilterRes.data.filters.availableBins.includes('FGK-01') &&
+        !binFilterRes.data.filters.availableBins.includes('FGL-01'),
+      'Inward availableBins filters cleanly according to selected Rack'
+    );
+
+    // Edit metadata test: preserves stock quantity, barcode, and lastInwardDate while updating Supplier, Part, MPN, Tracking ID, Rack/Bin
+    const origBarcode = createdNoTrk1.barcode;
+    const origInwardDate = createdNoTrk1.lastInwardDate;
+    const badStockEdit = await apiCall(
+      'PATCH',
+      `/api/inventory/${createdNoTrk1._id}`,
+      { availableQuantity: 999 },
+      tokens.FLA
+    );
+    assert(badStockEdit.status === 400, 'Direct availableQuantity tampering rejected during Edit');
+
+    const editOkRes = await apiCall(
+      'PATCH',
+      `/api/inventory/${createdNoTrk1._id}`,
+      {
+        partNumber: 'DEMO-NOTRK-1-EDITED',
+        mpn: 'MPN-NT-1-ED',
+        supplierName: 'Bosch Updated Supplier',
+        poNumber: 'PO-UPD-202',
+        trackingId: '',
+        program: 'Mahindra',
+        destination: 'WIP VIPRA',
+        rack: 'FG-L Rack',
+        bin: 'FGL-02',
+        minStockThreshold: 9,
+        remarks: 'Updated via Edit parity test',
+        inwardDate: '2019-05-01',
+        barcode: 'FAKE-BC-999',
+      },
+      tokens.FLA
+    );
+    assert(editOkRes.status === 200 && editOkRes.data.success, 'Edit Part Form PATCH updated full metadata');
+    const editedItem = editOkRes.data.item;
+    assert(
+      editedItem.partNumber === 'DEMO-NOTRK-1-EDITED' &&
+        editedItem.supplierName === 'Bosch Updated Supplier' &&
+        editedItem.poNumber === 'PO-UPD-202' &&
+        editedItem.trackingId === '' &&
+        editedItem.rack === 'FG-L RACK' &&
+        editedItem.bin === 'FGL-02' &&
+        editedItem.minStockThreshold === 9,
+      'Edited fields persisted accurately'
+    );
+    assert(
+      editedItem.availableQuantity === 25 &&
+        editedItem.barcode === origBarcode &&
+        String(editedItem.lastInwardDate) === String(origInwardDate),
+      'Edit preserved Available Quantity (25), System Barcode, and Inward Date'
+    );
+
+    // Bulk Excel import without Tracking ID + Supplier Name + FG-K Rack
+    const optTrkWb = new ExcelJS.Workbook();
+    const optTrkWs = optTrkWb.addWorksheet('OptionalTrk');
+    optTrkWs.addRow(['Part Number', 'MPN', 'Supplier Name', 'Tracking ID', 'Program', 'Destination', 'PO Number', 'Tracking Mode', 'Quantity', 'Minimum Stock Threshold', 'Rack', 'Bin', 'Remarks']);
+    optTrkWs.addRow(['BULK-NOTRK-1', 'MPN-BNT-1', 'Aptiv India', '', 'Skoda', 'WIP PROTO', 'PO-BNT-1', 'QUANTITY', 14, 4, 'FG-K Rack', 'BIN-01', 'No tracking ID']);
+    optTrkWs.addRow(['BULK-NOTRK-2', 'MPN-BNT-2', 'Marelli', '', 'Tata', 'WIP VIPRA', '', 'QUANTITY', 18, 5, 'FG-M Rack', 'BIN-02', 'Second no tracking ID']);
+    const optBuf = Buffer.from(await optTrkWb.xlsx.writeBuffer());
+    const optFd = new FormData();
+    optFd.append('file', new Blob([optBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'opt_trk.xlsx');
+    const optPrevRes = await apiCall('POST', '/api/inventory/import/preview', optFd, tokens.FLA);
+    assert(
+      optPrevRes.status === 200 && optPrevRes.data.summary.validRows === 2 && optPrevRes.data.summary.invalidRows === 0,
+      'Excel bulk import preview accepts rows without Tracking ID + Supplier Name + FG-K/M Racks'
+    );
+    const optConfRes = await apiCall(
+      'POST',
+      '/api/inventory/import/confirm',
+      { rows: optPrevRes.data.allRows, mode: 'SKIP_DUPLICATES' },
+      tokens.FLA
+    );
+    assert(
+      optConfRes.status === 200 && optConfRes.data.summary.imported === 2,
+      'Excel bulk import created both components without Tracking ID and with unique barcodes'
+    );
+
+    console.log('[PASS] 17. FLA Inward Creation/Edit parity, Supplier Name, optional Tracking ID, FG-K/L/M Racks, and IST timestamp verified.');
+
+    console.log('\nALL DEMO MODE VERIFICATION CHECKS PASSED (17/17 Groups, All 5 Roles).');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
