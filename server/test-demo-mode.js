@@ -1742,7 +1742,7 @@ const runSuite = async () => {
     );
     assert(diffMpnRes.status === 201, `Distinct MPN sharing Part Number must create separate component, got ${diffMpnRes.status}`);
 
-    // Submitting identical identity (PART-AGG-50 + MPN-AGG-50 + Skoda) MUST trigger 409 PART_ALREADY_EXISTS
+    // Submitting identical identity (PART-AGG-50 + MPN-AGG-50 + Skoda) MUST create a completely separate record with unique barcode
     const dupDetectRes = await apiCall(
       'POST',
       '/api/inventory',
@@ -1760,17 +1760,94 @@ const runSuite = async () => {
       tokens.FLA
     );
     assert(
-      dupDetectRes.status === 409 &&
-        dupDetectRes.data.code === 'PART_ALREADY_EXISTS' &&
-        String(dupDetectRes.data.existingPart?._id) === String(aggPartId),
-      `Expected 409 PART_ALREADY_EXISTS, got ${dupDetectRes.status}: ${JSON.stringify(dupDetectRes.data)}`
+      dupDetectRes.status === 201 &&
+        dupDetectRes.data.item?.partNumber === 'PART-AGG-50' &&
+        String(dupDetectRes.data.item?._id) !== String(aggPartId) &&
+        Boolean(dupDetectRes.data.item?.barcode) &&
+        dupDetectRes.data.item.barcode !== aggCreateRes.data.item.barcode,
+      `Expected 201 separate record with new unique barcode, got ${dupDetectRes.status}: ${JSON.stringify(dupDetectRes.data)}`
     );
 
-    // Cancel scenario: inventory remains 50 and only 1 component record matches MPN-AGG-50
-    const beforeAddList = await apiCall('GET', `/api/inventory?q=${encodeURIComponent('MPN-AGG-50')}`, null, tokens.FLA);
-    assert(beforeAddList.data.items.length === 1 && beforeAddList.data.items[0].availableQuantity === 50, 'Cancel on duplicate must leave stock at 50 and 1 record');
+    // FLA Inward table displays 2 separate rows matching MPN-AGG-50 with independent quantities & barcodes (50 and 30)
+    const separateListRes = await apiCall('GET', `/api/inventory?q=${encodeURIComponent('MPN-AGG-50')}`, null, tokens.FLA);
+    assert(
+      separateListRes.data.items.length === 2 &&
+        separateListRes.data.items.reduce((s, r) => s + r.availableQuantity, 0) === 80,
+      'Duplicate Part Number must create 2 separate records in FLA inventory without overwriting or merging'
+    );
 
-    // Confirm Additional Inward (+30 -> 80) with idempotency protection
+    // Availability Checker must aggregate all active PART-AGG-50 records into 1 combined row (50 + 10 + 30 = 90)
+    const availAggRes = await apiCall('GET', '/api/availability?q=PART-AGG-50', null, tokens.WIP_PROTO);
+    assert(
+      availAggRes.status === 200 &&
+        availAggRes.data.items.length === 1 &&
+        availAggRes.data.items[0].partNumber === 'PART-AGG-50' &&
+        availAggRes.data.items[0].availableQuantity === 90 &&
+        availAggRes.data.items[0].recordCount === 3,
+      `Availability Checker expected 1 combined row (90 units across 3 lots), got ${JSON.stringify(availAggRes.data)}`
+    );
+
+    // WIP PROTO bulk/single request spanning multiple lots (65 units when max single lot is 50)
+    const multiLotReqRes = await apiCall(
+      'POST',
+      '/api/requests',
+      {
+        inventoryRecordId: availAggRes.data.items[0]._id,
+        requestedQuantity: 65,
+        requiredDate: new Date(Date.now() + 86400000).toISOString().split('T')[0],
+        purpose: 'Combined availability multi-lot issue verification',
+      },
+      tokens.WIP_PROTO
+    );
+    assert(multiLotReqRes.status === 201, `Multi-lot request failed: ${JSON.stringify(multiLotReqRes.data)}`);
+    const multiReqId = multiLotReqRes.data.request._id;
+    const multiAccRes = await apiCall('PATCH', `/api/requests/${multiReqId}/accept`, { acceptedQuantity: 65 }, tokens.FLA);
+    assert(multiAccRes.status === 200, 'FLA accept multi-lot request failed');
+    const multiIssRes = await apiCall('POST', `/api/requests/${multiReqId}/issue`, { issueQuantity: 65 }, tokens.FLA);
+    assert(multiIssRes.status === 200 && multiIssRes.data.request?.status === 'ISSUED', `Multi-lot issue failed: ${JSON.stringify(multiIssRes.data)}`);
+
+    const availAfterMulti = await apiCall('GET', '/api/availability?q=PART-AGG-50', null, tokens.WIP_PROTO);
+    assert(
+      availAfterMulti.status === 200 &&
+        availAfterMulti.data.items.length === 1 &&
+        availAfterMulti.data.items[0].availableQuantity === 25 &&
+        availAfterMulti.data.items[0].myTeamStock === 65,
+      `Post multi-lot issue expected FLA=25 and PROTO=65, got ${JSON.stringify(availAfterMulti.data.items)}`
+    );
+
+    // WIP PROTO cannot outward to FLA or WIP_VIPRA (must strictly go to FG_STORE)
+    const protoToFlaBlocked = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: aggPartId, quantity: 2, destination: 'FLA', remarks: 'Invalid dest test' },
+      tokens.WIP_PROTO
+    );
+    assert(protoToFlaBlocked.status === 400, `Expected 400 for WIP_PROTO -> FLA, got ${protoToFlaBlocked.status}`);
+    const protoToFgAgg = await apiCall(
+      'POST',
+      '/api/stock/outward',
+      { inventoryRecordId: aggPartId, quantity: 3, destination: 'FG_STORE', remarks: 'Prototype dispatch remarks' },
+      tokens.WIP_PROTO
+    );
+    assert(protoToFgAgg.status === 200 && protoToFgAgg.data.destinationTeam === 'FG_STORE', `WIP_PROTO -> FG_STORE failed: ${JSON.stringify(protoToFgAgg.data)}`);
+    const flaFgNotifs = await apiCall('GET', '/api/notifications?q=PART-AGG-50', null, tokens.FLA);
+    const matchingFgNotif = (flaFgNotifs.data.notifications || []).find(
+      (n) => n.type === 'WIP_FG_STORE_OUTWARD' && n.transactionId === protoToFgAgg.data.transaction?.transactionId
+    );
+    assert(
+      Boolean(matchingFgNotif) &&
+        matchingFgNotif.createdByTeam === 'WIP_PROTO' &&
+        matchingFgNotif.destinationTeamLabel === 'FG Store' &&
+        matchingFgNotif.quantity === 3 &&
+        matchingFgNotif.remarks === 'Prototype dispatch remarks',
+      `FLA FG Store notification missing expected details: ${JSON.stringify(matchingFgNotif)}`
+    );
+
+    // Refresh aggPart's current stock before testing direct /api/stock/inward additions
+    const aggCurRes = await apiCall('GET', `/api/inventory/${aggPartId}`, null, tokens.FLA);
+    const aggPreQty = aggCurRes.data.item?.availableQuantity ?? 0;
+
+    // Confirm Additional Inward (+30) via /api/stock/inward with idempotency protection
     await new Promise((r) => setTimeout(r, 20));
     const addInwIdemp = 'demo-inw-idemp-agg-30';
     const addQtyRes = await apiCall(
@@ -1788,11 +1865,11 @@ const runSuite = async () => {
       },
       tokens.FLA
     );
-    assert(addQtyRes.status === 201 && addQtyRes.data.item?.availableQuantity === 80, `Additional inward expected total 80, got ${addQtyRes.data.item?.availableQuantity}`);
+    assert(addQtyRes.status === 201 && addQtyRes.data.item?.availableQuantity === aggPreQty + 30, `Additional inward expected total ${aggPreQty + 30}, got ${addQtyRes.data.item?.availableQuantity}`);
     assert(
-      addQtyRes.data.transaction?.previousQuantity === 50 &&
+      addQtyRes.data.transaction?.previousQuantity === aggPreQty &&
         addQtyRes.data.transaction?.quantity === 30 &&
-        addQtyRes.data.transaction?.newQuantity === 80 &&
+        addQtyRes.data.transaction?.newQuantity === aggPreQty + 30 &&
         addQtyRes.data.transaction?.supplierName === 'Continental India' &&
         addQtyRes.data.transaction?.supplierDetails === 'Bengaluru Lot #2',
       `Additional inward transaction missing history snapshots: ${JSON.stringify(addQtyRes.data.transaction)}`
@@ -1809,7 +1886,7 @@ const runSuite = async () => {
       `check-part must detect normalized PART-AGG-50 case-insensitively, got ${JSON.stringify(liveHitRes.data)}`
     );
 
-    // Re-submit with same idempotencyKey -> must NOT double add (stays 80)
+    // Re-submit with same idempotencyKey -> must NOT double add
     const addQtyDupRes = await apiCall(
       'POST',
       '/api/stock/inward',
@@ -1824,11 +1901,11 @@ const runSuite = async () => {
     assert(
       addQtyDupRes.status === 200 &&
         addQtyDupRes.data.alreadyProcessed === true &&
-        addQtyDupRes.data.item?.availableQuantity === 80,
+        addQtyDupRes.data.item?.availableQuantity === aggPreQty + 30,
       'Duplicate confirm with same idempotencyKey must not double-add stock'
     );
 
-    // Perform a second independent Additional Inward (+20 -> 100) with distinct supplier & location
+    // Perform a second independent Additional Inward (+20) with distinct supplier & location
     await new Promise((r) => setTimeout(r, 20));
     const addQty2Res = await apiCall(
       'POST',
@@ -1846,7 +1923,7 @@ const runSuite = async () => {
       },
       tokens.FLA
     );
-    assert(addQty2Res.status === 201 && addQty2Res.data.item?.availableQuantity === 100, `Second additional inward expected total 100, got ${addQty2Res.data.item?.availableQuantity}`);
+    assert(addQty2Res.status === 201 && addQty2Res.data.item?.availableQuantity === aggPreQty + 50, `Second additional inward expected total ${aggPreQty + 50}, got ${addQty2Res.data.item?.availableQuantity}`);
 
     // Verify View Content details show 3 separate chronological inwardHistory entries (50, 30, 20) & original createdAt preserved
     const aggDetailsRes = await apiCall('GET', `/api/inventory/${aggPartId}`, null, tokens.FLA);

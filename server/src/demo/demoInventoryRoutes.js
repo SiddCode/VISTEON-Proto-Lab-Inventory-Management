@@ -897,37 +897,9 @@ const createDemoInventoryRouters = () => {
     if (trackingUpper) {
       const duplicateByTrk = store.inventoryRecords.find((r) => r.active && r.trackingId === trackingUpper);
       if (duplicateByTrk) {
-        if (duplicateByTrk.partNumber === partUpper && duplicateByTrk.mpn === mpnUpper) {
-          return res.status(409).json({
-            success: false,
-            code: 'PART_ALREADY_EXISTS',
-            message: 'Part Number Already Exists',
-            existingPart: duplicateByTrk,
-          });
-        }
         return res.status(409).json({
           success: false,
           message: `Tracking ID '${trackingUpper}' already exists in inventory (${duplicateByTrk.partNumber}).`,
-        });
-      }
-    }
-
-    if (cleanTrackingMode !== 'SERIALIZED') {
-      const matchedExisting = store.inventoryRecords.find(
-        (r) =>
-          r.active &&
-          r.partNumber === partUpper &&
-          r.mpn === mpnUpper &&
-          String(r.program || '') === String(resolvedProgram.program || '') &&
-          (r.trackingMode || 'QUANTITY') === 'QUANTITY' &&
-          (!trackingUpper || !r.trackingId || r.trackingId === trackingUpper)
-      );
-      if (matchedExisting) {
-        return res.status(409).json({
-          success: false,
-          code: 'PART_ALREADY_EXISTS',
-          message: 'Part Number Already Exists',
-          existingPart: matchedExisting,
         });
       }
     }
@@ -2031,63 +2003,98 @@ const createDemoInventoryRouters = () => {
     const {
       q = '',
       program = 'ALL',
-      rack = 'ALL',
-      bin = 'ALL',
       availability = 'ALL',
+      sortBy = 'partNumber',
+      sortOrder = 'asc',
       page = 1,
       limit = 10,
     } = req.query;
 
-    let list = store.inventoryRecords.filter((r) => r.active);
+    const activeAll = store.inventoryRecords.filter((r) => r.active);
+    let list = activeAll;
+    if (program && program !== 'ALL') {
+      list = list.filter((r) => r.program === program);
+    }
+
     if (q && q.trim()) {
       const needle = q.trim().toLowerCase();
-      list = list.filter((r) =>
-        [r.partNumber, r.mpn, r.trackingId, r.barcode]
+      const matchedParts = new Set(
+        list
+          .filter((r) =>
+            [r.partNumber, r.mpn, r.trackingId, r.barcode]
+              .filter(Boolean)
+              .some((f) => String(f).toLowerCase().includes(needle))
+          )
+          .map((r) => String(r.partNumber || '').trim().toUpperCase())
           .filter(Boolean)
-          .some((f) => String(f).toLowerCase().includes(needle))
+      );
+      list = list.filter((r) =>
+        matchedParts.has(String(r.partNumber || '').trim().toUpperCase())
       );
     }
-    if (program && program !== 'ALL') list = list.filter((r) => r.program === program);
-    if (rack && rack !== 'ALL') list = list.filter((r) => r.rack === rack.trim().toUpperCase());
-    if (bin && bin !== 'ALL') list = list.filter((r) => r.bin === bin.trim().toUpperCase());
 
-    if (availability === 'Available') {
-      list = list.filter((r) => r.availableQuantity > r.minStockThreshold);
-    } else if (availability === 'Low Stock') {
-      list = list.filter((r) => r.availableQuantity > 0 && r.availableQuantity <= r.minStockThreshold);
-    } else if (availability === 'Out of Stock') {
-      list = list.filter((r) => r.availableQuantity === 0);
+    const groupedMap = new Map();
+    for (const rec of list) {
+      const normPart = String(rec.partNumber || '').trim().toUpperCase();
+      if (!normPart) continue;
+      if (!groupedMap.has(normPart)) groupedMap.set(normPart, []);
+      groupedMap.get(normPart).push(rec);
     }
 
-    list.sort((a, b) => a.partNumber.localeCompare(b.partNumber));
-    const { slice, pagination } = paginateArray(list, page, limit);
     const isWip = WIP_ROLES.includes(req.user.role);
+    let aggregated = Array.from(groupedMap.entries()).map(([normPart, recs]) => {
+      const sortedLots = [...recs].sort((a, b) => {
+        const qtyDiff = (Number(b.availableQuantity) || 0) - (Number(a.availableQuantity) || 0);
+        if (qtyDiff !== 0) return qtyDiff;
+        const timeDiff =
+          new Date(b.lastInwardDate || b.createdAt || 0).getTime() -
+          new Date(a.lastInwardDate || a.createdAt || 0).getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return String(b._id).localeCompare(String(a._id));
+      });
+      const primary = sortedLots[0];
+      const totalFlaAvailable = recs.reduce((s, r) => s + (Number(r.availableQuantity) || 0), 0);
+      const minStockThreshold = Math.max(
+        ...recs.map((r) => (Number.isFinite(Number(r.minStockThreshold)) ? Number(r.minStockThreshold) : 10))
+      );
 
-    const items = slice.map((item) => {
-      const bMap = { FLA: item.availableQuantity || 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0 };
+      const uniqueMpns = Array.from(new Set(recs.map((r) => String(r.mpn || '').trim()).filter(Boolean)));
+      const uniquePrograms = Array.from(new Set(recs.map((r) => String(r.program || '').trim()).filter(Boolean)));
+      const uniqueTrackingIds = Array.from(
+        new Set(recs.map((r) => String(r.trackingId || '').trim()).filter(Boolean))
+      );
+
+      const lotIdSet = new Set(recs.map((r) => String(r._id)));
+      const bMap = { WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0 };
       store.teamInventories
-        .filter((b) => String(b.inventoryRecord) === String(item._id) && b.active)
+        .filter((b) => lotIdSet.has(String(b.inventoryRecord)) && b.active)
         .forEach((b) => {
-          bMap[b.owningTeam] = b.availableQuantity || 0;
+          if (bMap[b.owningTeam] !== undefined) {
+            bMap[b.owningTeam] += Number(b.availableQuantity) || 0;
+          }
         });
 
       const base = {
-        _id: item._id,
-        partNumber: item.partNumber,
-        mpn: item.mpn,
-        trackingId: item.trackingId,
-        barcode: item.barcode,
-        program: item.program,
-        poNumber: item.poNumber || '',
-        trackingMode: item.trackingMode,
-        availableQuantity: item.availableQuantity,
-        minStockThreshold: item.minStockThreshold,
-        rack: item.rack,
-        bin: item.bin,
-        storageBox: item.storageBox,
-        lastInwardDate: item.lastInwardDate,
-        flaCentralAvailable: item.availableQuantity,
-        availability: computeAvailabilityStatus(item.availableQuantity, item.minStockThreshold),
+        _id: primary._id,
+        inventoryRecordIds: recs.map((r) => r._id),
+        recordCount: recs.length,
+        partNumber: normPart,
+        mpn: uniqueMpns.join(', ') || primary.mpn || '',
+        trackingId:
+          uniqueTrackingIds.length === 0
+            ? ''
+            : uniqueTrackingIds.length === 1
+            ? uniqueTrackingIds[0]
+            : `${uniqueTrackingIds[0]} (+${uniqueTrackingIds.length - 1})`,
+        barcode: recs.length === 1 ? primary.barcode : '',
+        program: uniquePrograms.join(', ') || primary.program || 'Not Assigned',
+        poNumber: primary.poNumber || '',
+        trackingMode: primary.trackingMode || 'QUANTITY',
+        availableQuantity: totalFlaAvailable,
+        minStockThreshold,
+        lastInwardDate: primary.lastInwardDate,
+        flaCentralAvailable: totalFlaAvailable,
+        availability: computeAvailabilityStatus(totalFlaAvailable, minStockThreshold),
       };
 
       if (isWip) {
@@ -2099,14 +2106,36 @@ const createDemoInventoryRouters = () => {
         wipVipraStock: bMap.WIP_VIPRA || 0,
         wipWarrantyStock: bMap.WIP_WARRANTY || 0,
         totalConsolidatedStock:
-          (item.availableQuantity || 0) +
+          totalFlaAvailable +
           (bMap.WIP_PROTO || 0) +
           (bMap.WIP_VIPRA || 0) +
           (bMap.WIP_WARRANTY || 0),
       };
     });
 
-    const activeAll = store.inventoryRecords.filter((r) => r.active);
+    const availNorm = String(availability || 'ALL').trim().toUpperCase().replace(/\s+/g, '_');
+    if (availNorm === 'AVAILABLE') {
+      aggregated = aggregated.filter((r) => r.availableQuantity > r.minStockThreshold);
+    } else if (availNorm === 'IN_STOCK') {
+      aggregated = aggregated.filter((r) => r.availableQuantity > 0);
+    } else if (availNorm === 'LOW_STOCK') {
+      aggregated = aggregated.filter((r) => r.availableQuantity > 0 && r.availableQuantity <= r.minStockThreshold);
+    } else if (availNorm === 'OUT_OF_STOCK') {
+      aggregated = aggregated.filter((r) => r.availableQuantity === 0);
+    }
+
+    const allowedSortFields = ['partNumber', 'mpn', 'trackingId', 'program', 'availableQuantity'];
+    const safeSortBy = allowedSortFields.includes(sortBy) ? sortBy : 'partNumber';
+    const dir = sortOrder === 'desc' ? -1 : 1;
+    aggregated.sort((a, b) => {
+      if (safeSortBy === 'availableQuantity') {
+        return ((a.availableQuantity || 0) - (b.availableQuantity || 0)) * dir;
+      }
+      return String(a[safeSortBy] || '').localeCompare(String(b[safeSortBy] || '')) * dir;
+    });
+
+    const { slice: items, pagination } = paginateArray(aggregated, page, limit);
+
     const mergedPrograms = mergeKnownPrograms(
       PREDEFINED_PROGRAMS,
       store.settings?.allowedPrograms || [],
@@ -2118,15 +2147,6 @@ const createDemoInventoryRouters = () => {
       pagination,
       filters: {
         availablePrograms: mergedPrograms,
-        availableRacks: Array.from(
-          new Set([
-            ...(store.teamLocations || [])
-              .filter((l) => l.owningTeam === 'FLA' && l.active !== false)
-              .map((l) => l.normalizedName),
-            ...activeAll.map((r) => r.rack).filter(Boolean),
-          ])
-        ).sort(),
-        availableBins: Array.from(new Set(activeAll.map((r) => r.bin).filter(Boolean))).sort(),
       },
     });
   });

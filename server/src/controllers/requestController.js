@@ -139,6 +139,79 @@ const populateRequestQuery = (query) =>
     .populate('issuedBy', 'name email team');
 
 /**
+ * Hydrates populated `inventoryRecord` and `items[].inventoryRecord` on request documents
+ * with the live combined FLA Central stock across all active lots sharing each Part Number.
+ */
+const attachCombinedPartStock = async (requestDocs) => {
+  const list = Array.isArray(requestDocs) ? requestDocs : [requestDocs];
+  if (list.length === 0) return list;
+
+  const partSet = new Set();
+  for (const r of list) {
+    if (!r) continue;
+    if (r.inventoryRecord?.partNumber) partSet.add(String(r.inventoryRecord.partNumber).trim().toUpperCase());
+    if (r.partNumber && !r.isBulk) partSet.add(String(r.partNumber).trim().toUpperCase());
+    for (const it of r.items || []) {
+      const pn = it.inventoryRecord?.partNumber || it.partNumber;
+      if (pn) partSet.add(String(pn).trim().toUpperCase());
+    }
+  }
+
+  const partSumMap = new Map();
+  const partCountMap = new Map();
+  if (partSet.size > 0) {
+    const agg = await InventoryRecord.aggregate([
+      { $match: { active: true, partNumber: { $in: Array.from(partSet) } } },
+      {
+        $group: {
+          _id: '$partNumber',
+          totalAvailable: { $sum: '$availableQuantity' },
+          lotCount: { $sum: 1 },
+        },
+      },
+    ]);
+    for (const row of agg) {
+      const k = String(row._id || '').trim().toUpperCase();
+      partSumMap.set(k, row.totalAvailable || 0);
+      partCountMap.set(k, row.lotCount || 1);
+    }
+  }
+
+  const hydratedList = list.map((doc) => {
+    if (!doc) return doc;
+    const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+    if (obj.inventoryRecord && typeof obj.inventoryRecord === 'object') {
+      const k = String(obj.inventoryRecord.partNumber || obj.partNumber || '').trim().toUpperCase();
+      if (partSumMap.has(k)) {
+        obj.inventoryRecord.availableQuantity = partSumMap.get(k);
+        obj.inventoryRecord.recordCount = partCountMap.get(k) || 1;
+        if ((partCountMap.get(k) || 1) > 1) {
+          obj.inventoryRecord.storageBox = `Multiple FLA Lots (${partCountMap.get(k)})`;
+        }
+      }
+    }
+    if (Array.isArray(obj.items)) {
+      obj.items = obj.items.map((it) => {
+        if (it.inventoryRecord && typeof it.inventoryRecord === 'object') {
+          const k = String(it.inventoryRecord.partNumber || it.partNumber || '').trim().toUpperCase();
+          if (partSumMap.has(k)) {
+            it.inventoryRecord.availableQuantity = partSumMap.get(k);
+            it.inventoryRecord.recordCount = partCountMap.get(k) || 1;
+            if ((partCountMap.get(k) || 1) > 1) {
+              it.inventoryRecord.storageBox = `Multiple FLA Lots (${partCountMap.get(k)})`;
+            }
+          }
+        }
+        return it;
+      });
+    }
+    return obj;
+  });
+
+  return Array.isArray(requestDocs) ? hydratedList : hydratedList[0];
+};
+
+/**
  * Shared validation + creation for single or multi-item (bulk) requests.
  * Requesting team is ALWAYS derived from authenticated user token, never body.
  */
@@ -226,6 +299,24 @@ const submitValidatedRequest = async ({
   });
   const dbMap = new Map(dbRecords.map((rec) => [String(rec._id), rec]));
 
+  // Aggregate combined FLA Central availability across all active lots sharing each Part Number
+  const inputPartNumbers = Array.from(
+    new Set(dbRecords.map((r) => String(r.partNumber || '').trim().toUpperCase()).filter(Boolean))
+  );
+  const allLotsForParts =
+    inputPartNumbers.length > 0
+      ? await InventoryRecord.find({ partNumber: { $in: inputPartNumbers }, active: true }).lean()
+      : [];
+  const partAvailabilityMap = new Map();
+  for (const lot of allLotsForParts) {
+    const normPart = String(lot.partNumber || '').trim().toUpperCase();
+    const prev = partAvailabilityMap.get(normPart) || { totalAvailable: 0, minThreshold: 0 };
+    prev.totalAvailable += Number(lot.availableQuantity) || 0;
+    const lotThresh = Number.isFinite(Number(lot.minStockThreshold)) ? Number(lot.minStockThreshold) : 10;
+    if (lotThresh > prev.minThreshold) prev.minThreshold = lotThresh;
+    partAvailabilityMap.set(normPart, prev);
+  }
+
   const itemErrors = [];
   const builtItems = [];
   let totalRequested = 0;
@@ -240,29 +331,36 @@ const submitValidatedRequest = async ({
       continue;
     }
 
-    if (inv.availableQuantity <= 0) {
+    const normPart = String(inv.partNumber || '').trim().toUpperCase();
+    const partSummary = partAvailabilityMap.get(normPart) || {
+      totalAvailable: inv.availableQuantity || 0,
+      minThreshold: inv.minStockThreshold ?? 10,
+    };
+    const combinedAvailable = partSummary.totalAvailable;
+    const minThresh = partSummary.minThreshold;
+
+    if (combinedAvailable <= 0) {
       itemErrors.push({
         inventoryRecordId: input.inventoryRecordId,
         partNumber: inv.partNumber,
         availableQuantity: 0,
-        message: `${inv.partNumber} (${inv.trackingId}) is currently Out of Stock.`,
+        message: `${inv.partNumber} is currently Out of Stock.`,
       });
       continue;
     }
 
-    if (input.requestedQuantity > inv.availableQuantity) {
+    if (input.requestedQuantity > combinedAvailable) {
       itemErrors.push({
         inventoryRecordId: input.inventoryRecordId,
         partNumber: inv.partNumber,
-        availableQuantity: inv.availableQuantity,
+        availableQuantity: combinedAvailable,
         requestedQuantity: input.requestedQuantity,
-        message: `${inv.partNumber}: requested ${input.requestedQuantity} exceeds available FLA stock (${inv.availableQuantity}).`,
+        message: `${inv.partNumber}: requested ${input.requestedQuantity} exceeds available FLA stock (${combinedAvailable}).`,
       });
       continue;
     }
 
-    const remainingAfter = inv.availableQuantity - input.requestedQuantity;
-    const minThresh = inv.minStockThreshold ?? 10;
+    const remainingAfter = combinedAvailable - input.requestedQuantity;
     const hasThreshWarn = remainingAfter <= minThresh;
     const warnMsg = hasThreshWarn
       ? `Warning: This request will reduce stock below the minimum stock threshold of ${minThresh} units. Remaining stock will be ${remainingAfter} units.`
@@ -282,7 +380,7 @@ const submitValidatedRequest = async ({
       requestedQuantity: input.requestedQuantity,
       acceptedQuantity: 0,
       issuedQuantity: 0,
-      flaAvailableAtRequest: inv.availableQuantity,
+      flaAvailableAtRequest: combinedAvailable,
       minThresholdAtRequest: minThresh,
       remainingAfterRequest: remainingAfter,
       thresholdWarning: hasThreshWarn,
@@ -361,7 +459,8 @@ const submitValidatedRequest = async ({
   });
 
   const populated = await populateRequestQuery(ComponentRequest.findById(newRequest._id));
-  return { newRequest: populated || newRequest, isSingle };
+  const hydrated = populated ? await attachCombinedPartStock(populated) : newRequest;
+  return { newRequest: hydrated, isSingle };
 };
 
 // @desc    Submit a single or multi-item component request (WIP teams only)
@@ -536,11 +635,12 @@ const getRequests = async (req, res, next) => {
       ]),
     ]);
 
-    const requests = [];
+    const requestsRawItems = [];
     for (const r of requestsRaw) {
       await ensureItemsInitialized(r, false);
-      requests.push(r);
+      requestsRawItems.push(r);
     }
+    const requests = await attachCombinedPartStock(requestsRawItems);
 
     const statusCounts = {
       ALL: 0,
@@ -598,10 +698,11 @@ const getRequestById = async (req, res, next) => {
     }
 
     await ensureItemsInitialized(requestDoc, false);
+    const hydrated = await attachCombinedPartStock(requestDoc);
 
     res.json({
       success: true,
-      request: requestDoc,
+      request: hydrated,
     });
   } catch (err) {
     next(err);
@@ -742,6 +843,7 @@ const acceptRequest = async (req, res, next) => {
     await requestDoc.save();
 
     const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+    const hydrated = populated ? await attachCombinedPartStock(populated) : requestDoc;
 
     logInfo('REQUEST', 'Component request accepted', {
       operation: 'ACCEPT_REQUEST',
@@ -756,7 +858,7 @@ const acceptRequest = async (req, res, next) => {
     res.json({
       success: true,
       message: `Request ${requestDoc.requestId} reviewed (${requestDoc.acceptedQuantity} total units approved). Ready for physical issue.`,
-      request: populated || requestDoc,
+      request: hydrated,
     });
   } catch (err) {
     next(err);
@@ -850,6 +952,7 @@ const decideRequestItem = async (req, res, next) => {
     await requestDoc.save();
 
     const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+    const hydrated = populated ? await attachCombinedPartStock(populated) : requestDoc;
 
     logInfo('REQUEST', 'Component request line-item decision recorded', {
       operation: act === 'ACCEPT' ? 'ACCEPT_REQUEST_ITEM' : 'REJECT_REQUEST_ITEM',
@@ -864,7 +967,7 @@ const decideRequestItem = async (req, res, next) => {
     res.json({
       success: true,
       message: `${targetItem.partNumber} ${act === 'ACCEPT' ? `approved (${targetItem.acceptedQuantity} units)` : 'rejected'} in ${requestDoc.requestId}.`,
-      request: populated || requestDoc,
+      request: hydrated,
     });
   } catch (err) {
     next(err);
@@ -1099,13 +1202,25 @@ const issueRequestComponents = async (req, res, next) => {
       const { targetItem, parsedIssueQty, itemRemarks } = entry;
       const expectedIssuedQty = targetItem.issuedQuantity || 0;
 
-      // Pre-check live FLA Central stock
-      const inventoryItem = await InventoryRecord.findOne({
-        _id: targetItem.inventoryRecord,
+      // Pre-check live FLA Central stock across the primary record and any sibling active lots of the same Part Number
+      const partLots = await InventoryRecord.find({
+        partNumber: String(targetItem.partNumber || '').trim().toUpperCase(),
         active: true,
-      });
+      }).sort({ lastInwardDate: 1, createdAt: 1, _id: 1 });
 
-      if (!inventoryItem) {
+      const orderedLots = [];
+      const primaryLot = partLots.find((l) => String(l._id) === String(targetItem.inventoryRecord));
+      if (primaryLot && (primaryLot.availableQuantity || 0) > 0) {
+        orderedLots.push(primaryLot);
+      }
+      for (const lot of partLots) {
+        if (String(lot._id) === String(targetItem.inventoryRecord)) continue;
+        if ((lot.availableQuantity || 0) > 0) {
+          orderedLots.push(lot);
+        }
+      }
+
+      if (partLots.length === 0) {
         failedItems.push({
           itemId: String(targetItem._id),
           partNumber: targetItem.partNumber,
@@ -1115,14 +1230,15 @@ const issueRequestComponents = async (req, res, next) => {
         continue;
       }
 
-      if (inventoryItem.availableQuantity < parsedIssueQty) {
+      const combinedAvailable = orderedLots.reduce((s, l) => s + (l.availableQuantity || 0), 0);
+      if (combinedAvailable < parsedIssueQty) {
         failedItems.push({
           itemId: String(targetItem._id),
           partNumber: targetItem.partNumber,
           statusCode: 400,
-          availableQuantity: inventoryItem.availableQuantity,
+          availableQuantity: combinedAvailable,
           remainingAccepted: (targetItem.acceptedQuantity || 0) - expectedIssuedQty,
-          message: `Insufficient stock in FLA Central Inventory for ${targetItem.partNumber}! Requested issue: ${parsedIssueQty}, Currently Available: ${inventoryItem.availableQuantity}.`,
+          message: `Insufficient stock in FLA Central Inventory for ${targetItem.partNumber}! Requested issue: ${parsedIssueQty}, Currently Available: ${combinedAvailable}.`,
         });
         continue;
       }
@@ -1158,39 +1274,64 @@ const issueRequestComponents = async (req, res, next) => {
         continue;
       }
 
-      // ATOMIC TRANSFER: Deduct from FLA Central Inventory & add to requestingTeam's TeamInventory
-      let transferResult;
-      try {
-        transferResult = await executeAtomicTeamTransfer({
-          inventoryRecordId: targetItem.inventoryRecord,
-          sourceTeam: 'FLA',
-          destinationTeam,
-          quantity: parsedIssueQty,
-          user: req.user,
-          requestDoc,
-          remarks: itemRemarks,
-        });
-      } catch (transferErr) {
-        // Roll back the CAS issuedQuantity claim on failure so item remains cleanly issuable
-        await ComponentRequest.updateOne(
-          { _id: requestDoc._id, 'items._id': targetItem._id },
-          {
-            $inc: {
-              'items.$.issuedQuantity': -parsedIssueQty,
-              issuedQuantity: -parsedIssueQty,
-            },
-          }
-        );
+      // ATOMIC TRANSFER across eligible lots of this Part Number until parsedIssueQty is fulfilled
+      const lotResults = [];
+      let remainingToAllocate = parsedIssueQty;
+      let committedQty = 0;
+      let transferError = null;
 
-        failedItems.push({
-          itemId: String(targetItem._id),
-          partNumber: targetItem.partNumber,
-          statusCode: transferErr.statusCode || 400,
-          availableQuantity: transferErr.availableQuantity,
-          message: transferErr.message,
-        });
-        continue;
+      for (const lot of orderedLots) {
+        if (remainingToAllocate <= 0) break;
+        const take = Math.min(lot.availableQuantity || 0, remainingToAllocate);
+        if (take <= 0) continue;
+
+        try {
+          const singleRes = await executeAtomicTeamTransfer({
+            inventoryRecordId: lot._id,
+            sourceTeam: 'FLA',
+            destinationTeam,
+            quantity: take,
+            user: req.user,
+            requestDoc,
+            remarks: itemRemarks,
+          });
+          lotResults.push({ lot, take, transferResult: singleRes });
+          remainingToAllocate -= take;
+          committedQty += take;
+        } catch (err) {
+          transferError = err;
+          break;
+        }
       }
+
+      if (remainingToAllocate > 0 || lotResults.length === 0) {
+        const rollbackDelta = parsedIssueQty - committedQty;
+        if (rollbackDelta > 0) {
+          await ComponentRequest.updateOne(
+            { _id: requestDoc._id, 'items._id': targetItem._id },
+            {
+              $inc: {
+                'items.$.issuedQuantity': -rollbackDelta,
+                issuedQuantity: -rollbackDelta,
+              },
+            }
+          );
+        }
+
+        if (committedQty === 0) {
+          failedItems.push({
+            itemId: String(targetItem._id),
+            partNumber: targetItem.partNumber,
+            statusCode: transferError?.statusCode || 400,
+            availableQuantity: transferError?.availableQuantity ?? combinedAvailable,
+            message: transferError?.message || `Failed to issue stock for ${targetItem.partNumber}.`,
+          });
+          continue;
+        }
+      }
+
+      const primaryResult = lotResults[0].transferResult;
+      const actualIssuedForItem = committedQty;
 
       // Record successful transfer immediately in ComponentRequest so no partial-batch loss can occur
       const freshDoc = await ComponentRequest.findById(requestDoc._id);
@@ -1206,16 +1347,19 @@ const issueRequestComponents = async (req, res, next) => {
       if (itemRemarks) {
         updatedItem.flaRemarks = itemRemarks;
       }
-      const histEntry = {
-        transaction: transferResult.sourceTransaction._id,
-        transactionId: transferResult.sourceTransaction.transactionId,
-        quantity: parsedIssueQty,
-        remarks: itemRemarks,
-        issuedBy: req.user._id,
-        issuedByName: req.user.name,
-        issuedAt: now,
-      };
-      updatedItem.issueHistory.push(histEntry);
+      for (const { take, transferResult } of lotResults) {
+        const histEntry = {
+          transaction: transferResult.sourceTransaction._id,
+          transactionId: transferResult.sourceTransaction.transactionId,
+          quantity: take,
+          remarks: itemRemarks,
+          issuedBy: req.user._id,
+          issuedByName: req.user.name,
+          issuedAt: now,
+        };
+        updatedItem.issueHistory.push(histEntry);
+        freshDoc.issueHistory.push(histEntry);
+      }
 
       freshDoc.issuedBy = req.user._id;
       freshDoc.issuedByName = req.user.name;
@@ -1223,7 +1367,6 @@ const issueRequestComponents = async (req, res, next) => {
       if (globalNote) {
         freshDoc.flaRemarks = globalNote;
       }
-      freshDoc.issueHistory.push(histEntry);
       recomputeParentFromItems(freshDoc);
       await freshDoc.save();
 
@@ -1232,18 +1375,19 @@ const issueRequestComponents = async (req, res, next) => {
         itemId: String(updatedItem._id),
         partNumber: updatedItem.partNumber,
         mpn: updatedItem.mpn,
-        issuedQuantity: parsedIssueQty,
+        issuedQuantity: actualIssuedForItem,
         status: updatedItem.status,
-        transferId: transferResult.transferId,
-        sourceTransaction: transferResult.sourceTransaction,
-        destinationTransaction: transferResult.destinationTransaction,
-        destinationBalance: transferResult.destinationBalance,
-        sourceBalance: transferResult.sourceBalance,
-        masterRecord: transferResult.masterRecord,
+        transferId: primaryResult.transferId,
+        sourceTransaction: primaryResult.sourceTransaction,
+        destinationTransaction: primaryResult.destinationTransaction,
+        destinationBalance: primaryResult.destinationBalance,
+        sourceBalance: primaryResult.sourceBalance,
+        masterRecord: primaryResult.masterRecord,
       });
     }
 
     const populatedFinal = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+    const hydratedFinal = populatedFinal ? await attachCombinedPartStock(populatedFinal) : requestDoc;
 
     if (issuedItems.length === 0) {
       const firstFail = failedItems[0] || { statusCode: 400, message: 'No items could be issued.' };
@@ -1253,7 +1397,7 @@ const issueRequestComponents = async (req, res, next) => {
         availableQuantity: firstFail.availableQuantity,
         remainingAccepted: firstFail.remainingAccepted,
         failedItems,
-        request: populatedFinal || requestDoc,
+        request: hydratedFinal,
       });
     }
 
@@ -1287,7 +1431,7 @@ const issueRequestComponents = async (req, res, next) => {
       partialFailure: failedItems.length > 0,
       message: summaryMsg,
       transferId: firstSuccess.transferId,
-      request: populatedFinal || requestDoc,
+      request: hydratedFinal,
       issuedItems,
       failedItems,
       // Single-item convenience properties preserved for backward compatibility

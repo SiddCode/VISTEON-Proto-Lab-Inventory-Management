@@ -218,14 +218,20 @@ const evaluateUploadedRows = async (extractedRows, { combineDuplicates = false }
     recordsByPart.set(rec.partNumber, list);
   }
 
-  const matchFlaRecord = (partNumber, mpn) => {
+  const matchFlaGroup = (partNumber, mpn) => {
     const candidates = recordsByPart.get(partNumber) || [];
     if (candidates.length === 0) return null;
-    if (mpn) {
-      const exactMpn = candidates.find((c) => c.mpn === mpn);
-      if (exactMpn) return exactMpn;
-    }
-    return candidates[0];
+    const totalAvailable = candidates.reduce((s, c) => s + (Number(c.availableQuantity) || 0), 0);
+    const minThreshold = Math.max(
+      ...candidates.map((c) => (Number.isFinite(Number(c.minStockThreshold)) ? Number(c.minStockThreshold) : 10))
+    );
+    const exactMpn = mpn ? candidates.find((c) => c.mpn === mpn) : null;
+    const primary = exactMpn || candidates[0];
+    return {
+      primary,
+      totalAvailable,
+      minThreshold,
+    };
   };
 
   // Pre-pass: check basic row validity & group valid rows by partNumber for duplicate handling
@@ -341,7 +347,10 @@ const evaluateUploadedRows = async (extractedRows, { combineDuplicates = false }
     }
 
     const dupInfo = duplicatePartNumbers.find((d) => d.partNumber === row.partNumber);
-    const matched = matchFlaRecord(row.partNumber, row.mpn);
+    const matchInfo = matchFlaGroup(row.partNumber, row.mpn);
+    const matched = matchInfo?.primary || null;
+    const combinedAvailable = matchInfo?.totalAvailable ?? 0;
+    const combinedThreshold = matchInfo?.minThreshold ?? 10;
 
     if (!combineDuplicates && dupInfo) {
       return {
@@ -353,9 +362,9 @@ const evaluateUploadedRows = async (extractedRows, { combineDuplicates = false }
         program: matched?.program || '—',
         inventoryRecordId: matched ? String(matched._id) : null,
         requiredQuantity: row.requiredQuantity,
-        flaAvailable: matched ? matched.availableQuantity : null,
-        minStockThreshold: matched ? matched.minStockThreshold : null,
-        remainingAfterRequest: matched ? matched.availableQuantity - row.requiredQuantity : null,
+        flaAvailable: matched ? combinedAvailable : null,
+        minStockThreshold: matched ? combinedThreshold : null,
+        remainingAfterRequest: matched ? combinedAvailable - row.requiredQuantity : null,
         status: 'DUPLICATE_ROW',
         statusLabel: 'Duplicate Part Number',
         thresholdWarning: false,
@@ -389,8 +398,8 @@ const evaluateUploadedRows = async (extractedRows, { combineDuplicates = false }
       };
     }
 
-    const flaAvailable = matched.availableQuantity;
-    const minThresh = matched.minStockThreshold ?? 10;
+    const flaAvailable = combinedAvailable;
+    const minThresh = combinedThreshold;
 
     if (flaAvailable <= 0) {
       return {

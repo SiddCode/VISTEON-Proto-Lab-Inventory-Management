@@ -438,49 +438,13 @@ const createPart = async (req, res, next) => {
       });
     }
 
-    // 1. Check Tracking ID uniqueness / duplicate component match when supplied
+    // 1. Check Tracking ID uniqueness when supplied (non-empty Tracking IDs must stay unique)
     if (cleanTrackingId) {
       const existingByTracking = await InventoryRecord.findOne({ trackingId: cleanTrackingId }).lean();
       if (existingByTracking) {
-        if (
-          existingByTracking.active &&
-          existingByTracking.partNumber === cleanPartNumber &&
-          existingByTracking.mpn === cleanMpn
-        ) {
-          return res.status(409).json({
-            success: false,
-            code: 'PART_ALREADY_EXISTS',
-            message: 'Part Number Already Exists',
-            existingPart: existingByTracking,
-          });
-        }
         return res.status(409).json({
           success: false,
           message: `Tracking ID '${cleanTrackingId}' is already registered in the system (${existingByTracking.partNumber}). Tracking IDs must be strictly unique.`,
-        });
-      }
-    }
-
-    // 2. Existing component identity check (Part Number + MPN + Program + Tracking identity)
-    // Never combine separate components that differ by MPN, Program, Serialized mode, or distinct non-empty Tracking ID
-    if (cleanTrackingMode !== 'SERIALIZED') {
-      const identityMatches = await InventoryRecord.find({
-        active: true,
-        partNumber: cleanPartNumber,
-        mpn: cleanMpn,
-        program: resolvedProgram.program,
-        trackingMode: 'QUANTITY',
-      }).lean();
-
-      const matchedExisting = identityMatches.find(
-        (rec) => !cleanTrackingId || !rec.trackingId || rec.trackingId === cleanTrackingId
-      );
-      if (matchedExisting) {
-        return res.status(409).json({
-          success: false,
-          code: 'PART_ALREADY_EXISTS',
-          message: 'Part Number Already Exists',
-          existingPart: matchedExisting,
         });
       }
     }

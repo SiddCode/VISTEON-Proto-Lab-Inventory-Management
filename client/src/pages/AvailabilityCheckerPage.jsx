@@ -53,12 +53,8 @@ export default function AvailabilityCheckerPage() {
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') || '');
   const [requiredQuantityInput, setRequiredQuantityInput] = useState('1');
   const [programFilter, setProgramFilter] = useState('ALL');
-  const [rackFilter, setRackFilter] = useState('ALL');
-  const [binFilter, setBinFilter] = useState('ALL');
   const [availabilityFilter, setAvailabilityFilter] = useState('ALL');
   const [availablePrograms, setAvailablePrograms] = useState([]);
-  const [availableRacks, setAvailableRacks] = useState([]);
-  const [availableBins, setAvailableBins] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
   const [pagination, setPagination] = useState({ totalPages: 1, totalItems: 0, limit: 10 });
@@ -95,8 +91,6 @@ export default function AvailabilityCheckerPage() {
       };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (programFilter !== 'ALL') params.program = programFilter;
-      if (rackFilter !== 'ALL') params.rack = rackFilter;
-      if (binFilter !== 'ALL') params.bin = binFilter;
       if (availabilityFilter !== 'ALL') params.availability = availabilityFilter;
 
       const res = await availabilityService.checkAvailability(params);
@@ -104,8 +98,6 @@ export default function AvailabilityCheckerPage() {
         setItems(res.items || []);
         setPagination(res.pagination || { totalPages: 1, totalItems: 0, limit: pageLimit });
         if (res.filters?.availablePrograms) setAvailablePrograms(res.filters.availablePrograms);
-        if (res.filters?.availableRacks) setAvailableRacks(res.filters.availableRacks);
-        if (res.filters?.availableBins) setAvailableBins(res.filters.availableBins);
       }
     } catch (err) {
       console.error('Failed to check availability:', err);
@@ -116,7 +108,7 @@ export default function AvailabilityCheckerPage() {
 
   useEffect(() => {
     fetchAvailability();
-  }, [currentPage, pageLimit, programFilter, rackFilter, binFilter, availabilityFilter]);
+  }, [currentPage, pageLimit, programFilter, availabilityFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -147,8 +139,6 @@ export default function AvailabilityCheckerPage() {
     setSearchQuery('');
     setRequiredQuantityInput('1');
     setProgramFilter('ALL');
-    setRackFilter('ALL');
-    setBinFilter('ALL');
     setAvailabilityFilter('ALL');
     setCurrentPage(1);
   };
@@ -335,8 +325,8 @@ export default function AvailabilityCheckerPage() {
           </div>
           <p className="text-xs text-gray-500 mt-1">
             {isWip
-              ? 'Check live FLA Central stock, add multiple components to your Request Cart, and submit a single bulk request.'
-              : 'Real-time component availability lookup across all OEM programs and storage racks'}
+              ? 'Check live FLA Central stock aggregated per Part Number, add components to your Request Cart, and submit a single bulk request.'
+              : 'Real-time combined component availability lookup by Part Number across all OEM programs'}
           </p>
         </div>
 
@@ -535,7 +525,7 @@ export default function AvailabilityCheckerPage() {
 
       {/* Search & Filters Bar */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
           <div className="lg:col-span-2 relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
@@ -583,34 +573,6 @@ export default function AvailabilityCheckerPage() {
           </select>
 
           <select
-            value={rackFilter}
-            onChange={(e) => {
-              setRackFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
-          >
-            <option value="ALL">All Racks</option>
-            {availableRacks.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
-
-          <select
-            value={binFilter}
-            onChange={(e) => {
-              setBinFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
-          >
-            <option value="ALL">All Bins</option>
-            {availableBins.map((b) => (
-              <option key={b} value={b}>{b}</option>
-            ))}
-          </select>
-
-          <select
             value={availabilityFilter}
             onChange={(e) => {
               setAvailabilityFilter(e.target.value);
@@ -625,7 +587,7 @@ export default function AvailabilityCheckerPage() {
           </select>
         </div>
 
-        {(searchQuery || requiredQuantityInput !== '1' || programFilter !== 'ALL' || rackFilter !== 'ALL' || binFilter !== 'ALL' || availabilityFilter !== 'ALL') && (
+        {(searchQuery || requiredQuantityInput !== '1' || programFilter !== 'ALL' || availabilityFilter !== 'ALL') && (
           <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs text-gray-500">
             <span>Filtered availability results</span>
             <button onClick={clearFilters} className="text-[#F58220] hover:underline font-semibold">
@@ -659,17 +621,15 @@ export default function AvailabilityCheckerPage() {
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking ID</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>MPN</th>
                 <th className={`${TH_STICKY_TOP} py-3 px-3`}>Tracking Mode</th>
-                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Rack</th>
-                <th className={`${TH_STICKY_TOP} py-3 px-3`}>Bin</th>
                 <th className={`${TH_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
-                Array.from({ length: 6 }).map((_, idx) => <SkeletonRow key={idx} cols={isWip ? 14 : 15} />)
+                Array.from({ length: 6 }).map((_, idx) => <SkeletonRow key={idx} cols={isWip ? 12 : 13} />)
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={isWip ? 14 : 15}>
+                  <td colSpan={isWip ? 12 : 13}>
                     <EmptyState
                       title="No Matching Components Found"
                       description="Try clearing search filters or check with FLA for stock registration."
@@ -713,7 +673,12 @@ export default function AvailabilityCheckerPage() {
                         <span className="block truncate" title={item.partNumber}>{item.partNumber}</span>
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-black text-sm text-[#20252B]">
-                        {item.availableQuantity}
+                        <span>{item.availableQuantity}</span>
+                        {item.recordCount > 1 && (
+                          <span className="block font-sans text-[10px] font-semibold text-gray-500">
+                            {item.recordCount} lots combined
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-bold text-sm text-[#F58220]">
                         {effectiveRequiredQty}
@@ -764,15 +729,13 @@ export default function AvailabilityCheckerPage() {
                           <td className="py-3 px-3 text-right font-mono font-bold text-teal-800">{item.wipWarrantyStock || 0}</td>
                         </>
                       )}
-                      <td className="py-3 px-3 font-mono font-semibold text-gray-700">{item.trackingId}</td>
+                      <td className="py-3 px-3 font-mono font-semibold text-gray-700">{item.trackingId || '—'}</td>
                       <td className="py-3 px-3 font-mono text-gray-600">{item.mpn}</td>
                       <td className="py-3 px-3">
                         <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] font-bold">
                           {item.trackingMode || 'QUANTITY'}
                         </span>
                       </td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{item.rack}</td>
-                      <td className="py-3 px-3 font-mono text-gray-700">{item.bin}</td>
                       <td
                         className={`${TD_FROZEN_ACTIONS_RIGHT} py-3 px-2 sm:px-3 text-center ${
                           cartEntry

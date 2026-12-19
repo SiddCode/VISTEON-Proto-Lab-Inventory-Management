@@ -102,15 +102,19 @@ export default function SubmitRequestModal({ isOpen, onClose, component, onSucce
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-gray-400 block">Tracking ID</span>
-              <span className="font-mono font-semibold text-gray-700">{component.trackingId}</span>
+              <span className="font-mono font-semibold text-gray-700">{component.trackingId || '—'}</span>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-gray-400 block">OEM Program</span>
               <span className="font-semibold text-gray-800">{component.program}</span>
             </div>
             <div>
-              <span className="text-[10px] uppercase font-bold text-gray-400 block">Location (Rack / Bin)</span>
-              <span className="font-mono text-gray-700">{component.rack} / {component.bin}</span>
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">Source Inventory</span>
+              <span className="font-semibold text-gray-700">
+                {component.recordCount > 1
+                  ? `FLA Central (${component.recordCount} Lots Combined)`
+                  : 'FLA Central Inventory'}
+              </span>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-gray-400 block">Requesting Team</span>

@@ -43,6 +43,66 @@ const extractCellText = (cellValue) => {
 const createDemoRequestRouter = () => {
   const router = express.Router();
 
+  const hydrateDemoRequest = (store, reqDoc) => {
+    if (!reqDoc) return reqDoc;
+    const partStockMap = new Map();
+    const recMap = new Map();
+    const lotsCountMap = new Map();
+
+    for (const inv of store.inventoryRecords) {
+      recMap.set(String(inv._id), inv);
+      if (!inv.active) continue;
+      const normPart = String(inv.partNumber || '').trim().toUpperCase();
+      partStockMap.set(normPart, (partStockMap.get(normPart) || 0) + (Number(inv.availableQuantity) || 0));
+      lotsCountMap.set(normPart, (lotsCountMap.get(normPart) || 0) + 1);
+    }
+
+    const buildInvStub = (invRef, fallbackPartNumber) => {
+      if (!invRef) return null;
+      const rawId = invRef._id ? String(invRef._id) : String(invRef);
+      const matched = recMap.get(rawId) || (typeof invRef === 'object' ? invRef : null);
+      const normPart = String((matched?.partNumber || fallbackPartNumber || '')).trim().toUpperCase();
+      const combinedAvail = partStockMap.has(normPart)
+        ? partStockMap.get(normPart)
+        : (matched?.availableQuantity ?? 0);
+      const lotCount = lotsCountMap.get(normPart) || 1;
+      if (!matched) {
+        return { _id: rawId, partNumber: normPart, availableQuantity: combinedAvail, recordCount: lotCount };
+      }
+      return {
+        _id: matched._id,
+        partNumber: matched.partNumber,
+        mpn: matched.mpn,
+        trackingId: matched.trackingId,
+        barcode: matched.barcode,
+        program: matched.program,
+        availableQuantity: combinedAvail,
+        minStockThreshold: matched.minStockThreshold,
+        rack: matched.rack,
+        bin: matched.bin,
+        storageBox: lotCount > 1 ? `Multiple FLA Lots (${lotCount})` : (matched.storageBox || ''),
+        trackingMode: matched.trackingMode,
+        recordCount: lotCount,
+      };
+    };
+
+    const hydratedItems = Array.isArray(reqDoc.items)
+      ? reqDoc.items.map((it) => ({
+          ...it,
+          inventoryRecord: buildInvStub(it.inventoryRecord, it.partNumber),
+        }))
+      : [];
+
+    return {
+      ...reqDoc,
+      inventoryRecord: buildInvStub(reqDoc.inventoryRecord, reqDoc.partNumber),
+      items: hydratedItems,
+      requestedBy: populateUserStub(store, reqDoc.requestedBy),
+      reviewedBy: populateUserStub(store, reqDoc.reviewedBy),
+      issuedBy: populateUserStub(store, reqDoc.issuedBy),
+    };
+  };
+
   const submitValidatedDemoRequest = ({
     req,
     rawItems,
@@ -101,19 +161,28 @@ const createDemoRequestRouter = () => {
         itemErrors.push(`Component '${idStr}' not found in FLA Central Inventory.`);
         continue;
       }
-      if (inv.availableQuantity <= 0) {
+      const normPart = String(inv.partNumber || '').trim().toUpperCase();
+      const matchingLots = store.inventoryRecords.filter(
+        (r) => r.active && String(r.partNumber || '').trim().toUpperCase() === normPart
+      );
+      const combinedAvailable = matchingLots.reduce((s, r) => s + (Number(r.availableQuantity) || 0), 0);
+      const combinedThreshold = Math.max(
+        ...matchingLots.map((r) => (Number.isFinite(Number(r.minStockThreshold)) ? Number(r.minStockThreshold) : 0))
+      );
+
+      if (combinedAvailable <= 0) {
         itemErrors.push(`${inv.partNumber} is Out of Stock in FLA Central Inventory.`);
         continue;
       }
-      if (qty > inv.availableQuantity) {
+      if (qty > combinedAvailable) {
         itemErrors.push(
-          `Only ${inv.availableQuantity} units available for ${inv.partNumber}. Requested ${qty}.`
+          `Only ${combinedAvailable} units available for ${inv.partNumber}. Requested ${qty}.`
         );
         continue;
       }
 
-      const remainingAfter = inv.availableQuantity - qty;
-      const thresholdTriggered = remainingAfter <= (inv.minStockThreshold || 0);
+      const remainingAfter = combinedAvailable - qty;
+      const thresholdTriggered = remainingAfter <= combinedThreshold;
       if (thresholdTriggered) hasThresholdWarning = true;
 
       requestItems.push({
@@ -133,12 +202,12 @@ const createDemoRequestRouter = () => {
         status: REQUEST_STATUSES.PENDING,
         rejectionReason: '',
         flaRemarks: '',
-        flaAvailableAtRequest: inv.availableQuantity,
-        minStockThresholdAtRequest: inv.minStockThreshold || 0,
+        flaAvailableAtRequest: combinedAvailable,
+        minStockThresholdAtRequest: combinedThreshold,
         remainingAfterRequest: remainingAfter,
         thresholdWarningTriggered: thresholdTriggered,
         thresholdWarningMessage: thresholdTriggered
-          ? `Warning: This request will reduce stock below minimum threshold (${inv.minStockThreshold}). Remaining: ${remainingAfter}.`
+          ? `Warning: This request will reduce stock below minimum threshold (${combinedThreshold}). Remaining: ${remainingAfter}.`
           : '',
         itemPurpose: String(raw.purpose || purpose || '').trim(),
         issueHistory: [],
@@ -290,10 +359,22 @@ const createDemoRequestRouter = () => {
 
         const store = ensureDemoInitialized();
         const activeParts = store.inventoryRecords.filter((r) => r.active);
-        const byPart = new Map();
+        const lotsByPart = new Map();
         activeParts.forEach((p) => {
-          if (!byPart.has(p.partNumber)) byPart.set(p.partNumber, p);
+          const normPart = String(p.partNumber || '').trim().toUpperCase();
+          if (!lotsByPart.has(normPart)) lotsByPart.set(normPart, []);
+          lotsByPart.get(normPart).push(p);
         });
+        const getPartGroupInfo = (partNumber) => {
+          const lots = lotsByPart.get(String(partNumber || '').trim().toUpperCase()) || [];
+          if (lots.length === 0) return null;
+          const sorted = [...lots].sort((a, b) => (b.availableQuantity || 0) - (a.availableQuantity || 0));
+          return {
+            primary: sorted[0],
+            totalAvailable: lots.reduce((s, l) => s + (Number(l.availableQuantity) || 0), 0),
+            minThreshold: Math.max(...lots.map((l) => Number(l.minStockThreshold ?? 10))),
+          };
+        };
 
         // Duplicate detection
         const counts = {};
@@ -328,7 +409,10 @@ const createDemoRequestRouter = () => {
         const seenParts = new Set();
         const previewRows = workingRows.map((r) => {
           const qty = Number(r.rawQty);
-          const rec = r.partNumber ? byPart.get(r.partNumber) : null;
+          const groupInfo = r.partNumber ? getPartGroupInfo(r.partNumber) : null;
+          const rec = groupInfo?.primary || null;
+          const combinedAvail = groupInfo?.totalAvailable ?? 0;
+          const combinedThresh = groupInfo?.minThreshold ?? 0;
 
           if (!r.partNumber || !r.rawQty || !Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) {
             return {
@@ -336,8 +420,8 @@ const createDemoRequestRouter = () => {
               partNumber: r.partNumber,
               mpn: r.mpn || rec?.mpn || '',
               requiredQuantity: Number.isFinite(qty) ? qty : 0,
-              flaAvailable: rec ? rec.availableQuantity : null,
-              minStockThreshold: rec ? rec.minStockThreshold : null,
+              flaAvailable: rec ? combinedAvail : null,
+              minStockThreshold: rec ? combinedThresh : null,
               remainingAfterRequest: null,
               status: 'INVALID_ROW',
               canSubmit: false,
@@ -352,8 +436,8 @@ const createDemoRequestRouter = () => {
               partNumber: r.partNumber,
               mpn: rec?.mpn || r.mpn,
               requiredQuantity: qty,
-              flaAvailable: rec?.availableQuantity ?? null,
-              minStockThreshold: rec?.minStockThreshold ?? null,
+              flaAvailable: rec ? combinedAvail : null,
+              minStockThreshold: rec ? combinedThresh : null,
               remainingAfterRequest: null,
               status: 'DUPLICATE_ROW',
               canSubmit: false,
@@ -379,7 +463,7 @@ const createDemoRequestRouter = () => {
             };
           }
 
-          if (rec.availableQuantity <= 0) {
+          if (combinedAvail <= 0) {
             return {
               rowNumber: r.rowNumber,
               inventoryRecordId: rec._id,
@@ -388,7 +472,7 @@ const createDemoRequestRouter = () => {
               program: rec.program,
               requiredQuantity: qty,
               flaAvailable: 0,
-              minStockThreshold: rec.minStockThreshold,
+              minStockThreshold: combinedThresh,
               remainingAfterRequest: 0,
               status: 'OUT_OF_STOCK',
               canSubmit: false,
@@ -397,7 +481,7 @@ const createDemoRequestRouter = () => {
             };
           }
 
-          if (qty > rec.availableQuantity) {
+          if (qty > combinedAvail) {
             return {
               rowNumber: r.rowNumber,
               inventoryRecordId: rec._id,
@@ -405,18 +489,18 @@ const createDemoRequestRouter = () => {
               mpn: rec.mpn,
               program: rec.program,
               requiredQuantity: qty,
-              flaAvailable: rec.availableQuantity,
-              minStockThreshold: rec.minStockThreshold,
-              remainingAfterRequest: rec.availableQuantity - qty,
+              flaAvailable: combinedAvail,
+              minStockThreshold: combinedThresh,
+              remainingAfterRequest: combinedAvail - qty,
               status: 'INSUFFICIENT_STOCK',
               canSubmit: false,
-              message: `Only ${rec.availableQuantity} units are available. You requested ${qty} units.`,
+              message: `Only ${combinedAvail} units are available. You requested ${qty} units.`,
               purpose: r.purpose,
             };
           }
 
-          const remaining = rec.availableQuantity - qty;
-          const isLowWarning = remaining <= (rec.minStockThreshold || 0);
+          const remaining = combinedAvail - qty;
+          const isLowWarning = remaining <= combinedThresh;
           return {
             rowNumber: r.rowNumber,
             inventoryRecordId: rec._id,
@@ -424,16 +508,16 @@ const createDemoRequestRouter = () => {
             mpn: rec.mpn,
             program: rec.program,
             requiredQuantity: qty,
-            flaAvailable: rec.availableQuantity,
-            minStockThreshold: rec.minStockThreshold || 0,
+            flaAvailable: combinedAvail,
+            minStockThreshold: combinedThresh,
             remainingAfterRequest: remaining,
             status: isLowWarning ? 'LOW_STOCK_WARNING' : 'AVAILABLE',
             canSubmit: true,
             warningMessage: isLowWarning
-              ? `Warning: This request will reduce stock below the minimum stock threshold of ${rec.minStockThreshold} units. Remaining stock will be ${remaining} units.`
+              ? `Warning: This request will reduce stock below the minimum stock threshold of ${combinedThresh} units. Remaining stock will be ${remaining} units.`
               : '',
             message: isLowWarning
-              ? `Warning: Remaining stock (${remaining}) <= minimum threshold (${rec.minStockThreshold}).`
+              ? `Warning: Remaining stock (${remaining}) <= minimum threshold (${combinedThresh}).`
               : 'Available in FLA Central Inventory.',
             purpose: r.purpose,
           };
@@ -566,12 +650,7 @@ const createDemoRequestRouter = () => {
 
     filtered.sort((a, b) => new Date(b.requestedAt) - new Date(a.requestedAt));
     const { slice, pagination } = paginateArray(filtered, page, limit);
-    const requests = slice.map((r) => ({
-      ...r,
-      requestedBy: populateUserStub(store, r.requestedBy),
-      reviewedBy: populateUserStub(store, r.reviewedBy),
-      issuedBy: populateUserStub(store, r.issuedBy),
-    }));
+    const requests = slice.map((r) => hydrateDemoRequest(store, r));
 
     res.json({ success: true, requests, statusCounts, pagination });
   });
@@ -599,7 +678,7 @@ const createDemoRequestRouter = () => {
       res.status(201).json({
         success: true,
         message: `Component request ${created.requestId} submitted successfully.`,
-        request: created,
+        request: hydrateDemoRequest(ensureDemoInitialized(), created),
       });
     } catch (err) {
       if (err.statusCode) {
@@ -633,7 +712,7 @@ const createDemoRequestRouter = () => {
       res.status(201).json({
         success: true,
         message: `Bulk request ${created.requestId} (${created.itemCount} components) submitted to FLA.`,
-        request: created,
+        request: hydrateDemoRequest(ensureDemoInitialized(), created),
       });
     } catch (err) {
       if (err.statusCode) {
@@ -658,12 +737,7 @@ const createDemoRequestRouter = () => {
     }
     res.json({
       success: true,
-      request: {
-        ...requestDoc,
-        requestedBy: populateUserStub(store, requestDoc.requestedBy),
-        reviewedBy: populateUserStub(store, requestDoc.reviewedBy),
-        issuedBy: populateUserStub(store, requestDoc.issuedBy),
-      },
+      request: hydrateDemoRequest(store, requestDoc),
     });
   });
 
@@ -746,7 +820,7 @@ const createDemoRequestRouter = () => {
     res.json({
       success: true,
       message: `Request ${requestDoc.requestId} accepted (no stock deducted until Issue Components).`,
-      request: requestDoc,
+      request: hydrateDemoRequest(store, requestDoc),
     });
   });
 
@@ -800,7 +874,7 @@ const createDemoRequestRouter = () => {
       actorId: req.user ? String(req.user._id) : null,
     });
 
-    res.json({ success: true, message: `Item ${item.partNumber} updated.`, request: requestDoc });
+    res.json({ success: true, message: `Item ${item.partNumber} updated.`, request: hydrateDemoRequest(store, requestDoc) });
   });
 
   router.patch('/:id/reject', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
@@ -845,7 +919,7 @@ const createDemoRequestRouter = () => {
       actorId: req.user ? String(req.user._id) : null,
     });
 
-    res.json({ success: true, message: `Request ${requestDoc.requestId} rejected.`, request: requestDoc });
+    res.json({ success: true, message: `Request ${requestDoc.requestId} rejected.`, request: hydrateDemoRequest(store, requestDoc) });
   });
 
   router.post('/:id/issue', protectDemo, authorizeDemo('ADMIN', 'FLA'), (req, res) => {
@@ -924,16 +998,32 @@ const createDemoRequestRouter = () => {
         });
       }
 
-      // Pre-validate FLA stock before mutating any line item
+      const getOrderedLotsForTarget = (targetItem) => {
+        const normPart = String(targetItem.partNumber || '').trim().toUpperCase();
+        const partLots = store.inventoryRecords
+          .filter((r) => r.active && String(r.partNumber || '').trim().toUpperCase() === normPart)
+          .sort((a, b) => new Date(a.lastInwardDate || a.createdAt || 0) - new Date(b.lastInwardDate || b.createdAt || 0));
+        const ordered = [];
+        const primary = partLots.find((l) => String(l._id) === String(targetItem.inventoryRecord));
+        if (primary && (primary.availableQuantity || 0) > 0) ordered.push(primary);
+        for (const lot of partLots) {
+          if (String(lot._id) === String(targetItem.inventoryRecord)) continue;
+          if ((lot.availableQuantity || 0) > 0) ordered.push(lot);
+        }
+        return ordered;
+      };
+
+      // Pre-validate aggregated FLA stock before mutating any line item
       for (const { targetItem, qty } of targetEntries) {
         if (!Number.isFinite(qty) || qty <= 0) {
           return res.status(400).json({ success: false, message: `Invalid issue quantity for ${targetItem.partNumber}.` });
         }
-        const inv = store.inventoryRecords.find((r) => String(r._id) === String(targetItem.inventoryRecord) && r.active);
-        if (!inv || inv.availableQuantity < qty) {
+        const orderedLots = getOrderedLotsForTarget(targetItem);
+        const totalAvail = orderedLots.reduce((s, l) => s + (l.availableQuantity || 0), 0);
+        if (totalAvail < qty) {
           return res.status(400).json({
             success: false,
-            message: `Insufficient FLA Central stock for ${targetItem.partNumber}. Available: ${inv?.availableQuantity || 0}, Attempted: ${qty}.`,
+            message: `Insufficient FLA Central stock for ${targetItem.partNumber}. Available: ${totalAvail}, Attempted: ${qty}.`,
           });
         }
       }
@@ -942,17 +1032,50 @@ const createDemoRequestRouter = () => {
       const transfers = [];
 
       for (const { targetItem, qty, itemRemarks } of targetEntries) {
-        const result = executeDemoTeamTransfer({
-          inventoryRecordId: targetItem.inventoryRecord,
-          destinationTeam: destTeamKey,
-          quantity: qty,
-          processedByUser: req.user,
-          requestId: requestDoc.requestId,
-          componentRequestId: requestDoc._id,
-          remarks: itemRemarks || `Issued to ${destTeamDisplay} under ${requestDoc.requestId}`,
-          purpose: targetItem.itemPurpose || requestDoc.purpose || '',
-          transferDate: issuedNow,
-        });
+        const orderedLots = getOrderedLotsForTarget(targetItem);
+        let remainingToIssue = qty;
+        let lastResult = null;
+        targetItem.issueHistory = targetItem.issueHistory || [];
+
+        for (const lot of orderedLots) {
+          if (remainingToIssue <= 0) break;
+          const take = Math.min(lot.availableQuantity || 0, remainingToIssue);
+          if (take <= 0) continue;
+
+          const result = executeDemoTeamTransfer({
+            inventoryRecordId: lot._id,
+            destinationTeam: destTeamKey,
+            quantity: take,
+            processedByUser: req.user,
+            requestId: requestDoc.requestId,
+            componentRequestId: requestDoc._id,
+            remarks: itemRemarks || `Issued to ${destTeamDisplay} under ${requestDoc.requestId}`,
+            purpose: targetItem.itemPurpose || requestDoc.purpose || '',
+            transferDate: issuedNow,
+          });
+          lastResult = result;
+          remainingToIssue -= take;
+
+          targetItem.issueHistory.push({
+            transferId: result.transferId,
+            transactionId: result.outwardTransaction.transactionId,
+            receiptTransactionId: result.transferInTransaction.transactionId,
+            quantity: take,
+            previousTeamStock: result.previousTeamStock,
+            totalStockAfterIssue: result.totalStockAfterIssue,
+            issuedBy: req.user._id,
+            issuedByName: req.user.name,
+            issuedAt: issuedNow,
+            remarks: itemRemarks || '',
+          });
+
+          transfers.push({
+            partNumber: targetItem.partNumber,
+            transferId: result.transferId,
+            quantity: take,
+            destinationTeam: destTeamKey,
+          });
+        }
 
         targetItem.issuedQuantity = (targetItem.issuedQuantity || 0) + qty;
         targetItem.status =
@@ -962,26 +1085,6 @@ const createDemoRequestRouter = () => {
         targetItem.issuedBy = req.user._id;
         targetItem.issuedByName = req.user.name;
         targetItem.issuedAt = issuedNow;
-        targetItem.issueHistory = targetItem.issueHistory || [];
-        targetItem.issueHistory.push({
-          transferId: result.transferId,
-          transactionId: result.outwardTransaction.transactionId,
-          receiptTransactionId: result.transferInTransaction.transactionId,
-          quantity: qty,
-          previousTeamStock: result.previousTeamStock,
-          totalStockAfterIssue: result.totalStockAfterIssue,
-          issuedBy: req.user._id,
-          issuedByName: req.user.name,
-          issuedAt: issuedNow,
-          remarks: itemRemarks || '',
-        });
-
-        transfers.push({
-          partNumber: targetItem.partNumber,
-          transferId: result.transferId,
-          quantity: qty,
-          destinationTeam: destTeamKey,
-        });
       }
 
       requestDoc.issuedBy = req.user._id;
@@ -1005,7 +1108,7 @@ const createDemoRequestRouter = () => {
       res.json({
         success: true,
         message: `Issued ${transfers.length} component(s) into ${destTeamDisplay} Inventory.`,
-        request: requestDoc,
+        request: hydrateDemoRequest(store, requestDoc),
         transfers,
       });
     } finally {
@@ -1130,7 +1233,7 @@ const createDemoRequestRouter = () => {
       res.json({
         success: true,
         message: `Request ${requestDoc.requestId} cancelled successfully.`,
-        request: requestDoc,
+        request: hydrateDemoRequest(store, requestDoc),
       });
     } finally {
       store.activeIssueLocks.delete(requestIdKey);

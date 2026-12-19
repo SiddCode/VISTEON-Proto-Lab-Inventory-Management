@@ -400,6 +400,11 @@ export default function NotificationsPage() {
                                 Item: {n.itemName}
                               </span>
                             )}
+                            {n.remarks && n.remarks !== n.itemName && (
+                              <span className="text-[11px] text-gray-600 block mt-0.5">
+                                Description / Remarks: <span className="font-medium text-gray-800">{n.remarks}</span>
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
