@@ -1,7 +1,7 @@
 const path = require('path');
 const stream = require('stream');
 const ExcelJS = require('exceljs');
-const InventoryRecord = require('../models/InventoryRecord');
+const inventoryRepository = require('../repositories/inventoryRepository');
 const { submitValidatedRequest } = require('./requestController');
 
 const ALLOWED_EXTENSIONS = ['.xlsx', '.csv'];
@@ -203,12 +203,7 @@ const evaluateUploadedRows = async (extractedRows, { combineDuplicates = false }
   // ONLY match against FLA Central Inventory (InventoryRecord where active: true)
   const dbRecords =
     uniquePartNumbers.length > 0
-      ? await InventoryRecord.find({
-          partNumber: { $in: uniquePartNumbers },
-          active: true,
-        })
-          .sort({ availableQuantity: -1, createdAt: 1 })
-          .lean()
+      ? await inventoryRepository.findActiveByPartNumbers(uniquePartNumbers)
       : [];
 
   const recordsByPart = new Map();
@@ -535,13 +530,7 @@ const downloadSampleRequestTemplate = async (req, res, next) => {
     });
 
     // Read-only lookup for realistic active FLA sample parts (never modifies inventory)
-    const activeSampleParts = await InventoryRecord.find({
-      active: true,
-      availableQuantity: { $gte: 5 },
-    })
-      .sort({ availableQuantity: -1 })
-      .limit(3)
-      .lean();
+    const activeSampleParts = await inventoryRepository.findSamplePartsMinQty(5, 3);
 
     const sampleRows =
       activeSampleParts.length > 0

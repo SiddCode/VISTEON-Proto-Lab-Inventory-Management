@@ -3,9 +3,9 @@ const router = express.Router();
 const seedDatabase = require('../utils/seedData');
 const { protect, authorize } = require('../middleware/auth');
 
-// @desc    Trigger seed data reset
+// @desc    Trigger idempotent database initialization / ADMIN reset
 // @route   POST /api/seed
-// @access  Public or Admin (can be called to initialize application)
+// @access  Private/Admin
 router.post('/', protect, authorize('ADMIN'), async (req, res, next) => {
   try {
     const forceReset = req.query.reset === 'true';

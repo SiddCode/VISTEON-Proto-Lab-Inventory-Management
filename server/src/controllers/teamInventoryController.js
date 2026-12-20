@@ -1,57 +1,15 @@
-const TeamInventory = require('../models/TeamInventory');
-const TeamStorageLocation = require('../models/TeamStorageLocation');
-const InventoryRecord = require('../models/InventoryRecord');
-const StockTransaction = require('../models/StockTransaction');
+const teamInventoryRepository = require('../repositories/teamInventoryRepository');
+const teamLocationRepository = require('../repositories/teamLocationRepository');
+const stockTransactionRepository = require('../repositories/stockTransactionRepository');
 const {
-  INVENTORY_TEAMS,
   BALANCE_OWNING_TEAMS,
-  INVENTORY_TEAM_LABELS,
   WIP_ROLES,
   TRANSACTION_TYPES,
 } = require('../config/constants');
 const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
 
-// Compute aggregate stock totals across all 4 team inventories from MongoDB
-const getTeamInventoryTotals = async () => {
-  const agg = await TeamInventory.aggregate([
-    { $match: { active: true } },
-    {
-      $group: {
-        _id: '$owningTeam',
-        totalUnits: { $sum: '$availableQuantity' },
-        skuCount: {
-          $sum: { $cond: [{ $gt: ['$availableQuantity', 0] }, 1, 0] },
-        },
-        recordCount: { $sum: 1 },
-      },
-    },
-  ]);
-
-  const totals = {
-    FLA: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.FLA },
-    WIP_PROTO: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_PROTO },
-    WIP_VIPRA: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_VIPRA },
-    WIP_WARRANTY: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.WIP_WARRANTY },
-    FG_STORE: { totalUnits: 0, skuCount: 0, recordCount: 0, label: INVENTORY_TEAM_LABELS.FG_STORE },
-  };
-
-  agg.forEach((row) => {
-    if (totals[row._id]) {
-      totals[row._id].totalUnits = row.totalUnits;
-      totals[row._id].skuCount = row.skuCount;
-      totals[row._id].recordCount = row.recordCount;
-    }
-  });
-
-  const consolidatedTotalUnits =
-    totals.FLA.totalUnits +
-    totals.WIP_PROTO.totalUnits +
-    totals.WIP_VIPRA.totalUnits +
-    totals.WIP_WARRANTY.totalUnits +
-    totals.FG_STORE.totalUnits;
-
-  return { totals, consolidatedTotalUnits };
-};
+// Compute aggregate stock totals across all team inventories from SQL Server
+const getTeamInventoryTotals = async () => teamInventoryRepository.getTeamInventoryTotals();
 
 // @desc    Get team-specific inventory balances (WIP strictly locked to own team; FLA/ADMIN can view all 4)
 // @route   GET /api/team-inventory
@@ -76,120 +34,33 @@ const getTeamInventory = async (req, res, next) => {
     // Security enforcement: WIP teams can NEVER query another team's inventory
     const effectiveTeam = isWip ? role : team;
 
-    const query = { active: true };
-    if (effectiveTeam && effectiveTeam !== 'ALL') {
-      if (!BALANCE_OWNING_TEAMS.includes(effectiveTeam)) {
-        return res.status(400).json({
-          success: false,
-          message: `Invalid inventory team '${effectiveTeam}'.`,
-        });
-      }
-      query.owningTeam = effectiveTeam;
-    }
-
-    if (includeZero !== 'true' && (isWip || effectiveTeam !== 'FLA')) {
-      query.availableQuantity = { $gt: 0 };
-    }
-
-    if (locationStatus && locationStatus !== 'ALL') {
-      query.locationStatus = locationStatus;
-    }
-
-    if (rack && rack !== 'ALL') {
-      query.rack = new RegExp(`^${rack.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-    }
-
-    if (pin && pin !== 'ALL') {
-      query.pin = new RegExp(`^${pin.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-    }
-
-    // Filter master component fields when search or program filter is applied
-    if ((q && q.trim()) || (program && program !== 'ALL')) {
-      const masterQuery = { active: true };
-      if (program && program !== 'ALL') {
-        masterQuery.program = program;
-      }
-      if (q && q.trim()) {
-        const searchRegex = new RegExp(q.trim(), 'i');
-        masterQuery.$or = [
-          { partNumber: searchRegex },
-          { mpn: searchRegex },
-          { trackingId: searchRegex },
-          { barcode: searchRegex },
-          { poNumber: searchRegex },
-        ];
-      }
-      const matchingMasterIds = await InventoryRecord.find(masterQuery, '_id').lean();
-      query.inventoryRecord = { $in: matchingMasterIds.map((m) => m._id) };
+    if (effectiveTeam && effectiveTeam !== 'ALL' && !BALANCE_OWNING_TEAMS.includes(effectiveTeam)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid inventory team '${effectiveTeam}'.`,
+      });
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const baseTeamFilter = {
-      active: true,
-      availableQuantity: { $gt: 0 },
-      ...(effectiveTeam && effectiveTeam !== 'ALL' ? { owningTeam: effectiveTeam } : {}),
-    };
-    const pinBaseFilter = {
-      ...baseTeamFilter,
-      ...(rack && rack !== 'ALL'
-        ? { rack: new RegExp(`^${rack.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
-        : {}),
-    };
-
-    const [items, totalItems, teamAgg, distinctRacks, distinctPins, activeTeamLocations] = await Promise.all([
-      TeamInventory.find(query)
-        .sort(
-          effectiveTeam === 'FLA'
-            ? { receivedDate: -1, _id: -1 }
-            : { locationStatus: 1, updatedAt: -1, _id: -1 }
-        )
-        .skip(skip)
-        .limit(limitNum)
-        .populate(
-          'inventoryRecord',
-          'partNumber mpn trackingId barcode program poNumber trackingMode minStockThreshold rack bin storageBox'
-        )
-        .populate('lastTransferredBy', 'name team')
-        .populate('locationAssignedBy', 'name team')
-        .lean(),
-      TeamInventory.countDocuments(query),
-      TeamInventory.aggregate([
-        { $match: query },
-        {
-          $group: {
-            _id: null,
-            totalUnits: { $sum: '$availableQuantity' },
-            activeSkus: { $sum: { $cond: [{ $gt: ['$availableQuantity', 0] }, 1, 0] } },
-            pendingLocations: {
-              $sum: {
-                $cond: [
-                  {
-                    $and: [
-                      { $gt: ['$availableQuantity', 0] },
-                      { $eq: ['$locationStatus', 'LOCATION_PENDING'] },
-                    ],
-                  },
-                  1,
-                  0,
-                ],
-              },
-            },
-          },
-        },
-      ]),
-      TeamInventory.distinct('rack', baseTeamFilter),
-      TeamInventory.distinct('pin', pinBaseFilter),
-      TeamStorageLocation.find({ owningTeam: effectiveTeam, active: true }, 'name').lean(),
+    const [{ items, totalItems, summary, distinctRacks, distinctPins }, activeTeamLocations] = await Promise.all([
+      teamInventoryRepository.findTeamInventory({
+        effectiveTeam,
+        isWip,
+        q,
+        program,
+        rack,
+        pin,
+        locationStatus,
+        includeZero: includeZero === 'true',
+        page: pageNum,
+        limit: limitNum,
+      }),
+      effectiveTeam && effectiveTeam !== 'ALL'
+        ? teamLocationRepository.findRacks({ owningTeam: effectiveTeam, includeInactive: false })
+        : Promise.resolve([]),
     ]);
-
-    const summary = {
-      totalUnits: teamAgg.length > 0 ? teamAgg[0].totalUnits : 0,
-      activeSkus: teamAgg.length > 0 ? teamAgg[0].activeSkus : 0,
-      pendingLocations: teamAgg.length > 0 ? teamAgg[0].pendingLocations : 0,
-    };
 
     const activeConfigRackNames = activeTeamLocations.map((l) => l.name).filter(Boolean);
     const mergedTeamRacksMap = new Map();
@@ -235,73 +106,18 @@ const getConsolidatedInventory = async (req, res, next) => {
   try {
     const { q = '', program = 'ALL', page = 1, limit = 10 } = req.query;
 
-    const masterQuery = { active: true };
-    if (program && program !== 'ALL') {
-      masterQuery.program = program;
-    }
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim(), 'i');
-      masterQuery.$or = [
-        { partNumber: searchRegex },
-        { mpn: searchRegex },
-        { trackingId: searchRegex },
-        { barcode: searchRegex },
-        { supplierName: searchRegex },
-        { supplierLocation: searchRegex },
-      ];
-    }
-
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const [records, totalItems, { totals, consolidatedTotalUnits }] = await Promise.all([
-      InventoryRecord.find(
-        masterQuery,
-        '_id partNumber mpn trackingId barcode program trackingMode availableQuantity minStockThreshold rack bin storageBox lastInwardDate'
-      )
-        .sort({ lastInwardDate: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .lean(),
-      InventoryRecord.countDocuments(masterQuery),
+    const [{ items, totalItems }, { totals, consolidatedTotalUnits }] = await Promise.all([
+      teamInventoryRepository.findConsolidatedInventory({
+        q,
+        program,
+        page: pageNum,
+        limit: limitNum,
+      }),
       getTeamInventoryTotals(),
     ]);
-
-    const recordIds = records.map((r) => r._id);
-    const balances = await TeamInventory.find({
-      inventoryRecord: { $in: recordIds },
-      active: true,
-    }).lean();
-
-    const balanceMap = new Map();
-    balances.forEach((b) => {
-      const idStr = String(b.inventoryRecord);
-      if (!balanceMap.has(idStr)) {
-        balanceMap.set(idStr, { FLA: 0, WIP_PROTO: 0, WIP_VIPRA: 0, WIP_WARRANTY: 0, FG_STORE: 0 });
-      }
-      balanceMap.get(idStr)[b.owningTeam] = b.availableQuantity || 0;
-    });
-
-    const items = records.map((r) => {
-      const b = balanceMap.get(String(r._id)) || {
-        FLA: r.availableQuantity || 0,
-        WIP_PROTO: 0,
-        WIP_VIPRA: 0,
-        WIP_WARRANTY: 0,
-        FG_STORE: 0,
-      };
-      const totalConsolidated = b.FLA + b.WIP_PROTO + b.WIP_VIPRA + b.WIP_WARRANTY + (b.FG_STORE || 0);
-      return {
-        ...r,
-        flaCentral: b.FLA,
-        wipProto: b.WIP_PROTO,
-        wipVipra: b.WIP_VIPRA,
-        wipWarranty: b.WIP_WARRANTY,
-        fgStore: b.FG_STORE || 0,
-        totalConsolidated,
-      };
-    });
 
     res.json({
       success: true,
@@ -330,40 +146,19 @@ const getIncomingAssignedItems = async (req, res, next) => {
     const { team = isWip ? role : 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
     const effectiveTeam = isWip ? role : team;
-    const query = { active: true, availableQuantity: { $gt: 0 } };
-    if (effectiveTeam && effectiveTeam !== 'ALL') {
-      if (!WIP_ROLES.includes(effectiveTeam)) {
-        return res.status(400).json({ success: false, message: `Invalid destination team '${effectiveTeam}'.` });
-      }
-      query.destinationTeam = effectiveTeam;
-    } else {
-      query.destinationTeam = { $in: WIP_ROLES };
-    }
-
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim(), 'i');
-      query.$or = [
-        { partNumber: searchRegex },
-        { mpn: searchRegex },
-        { trackingId: searchRegex },
-        { barcode: searchRegex },
-        { poNumber: searchRegex },
-      ];
+    if (effectiveTeam && effectiveTeam !== 'ALL' && !WIP_ROLES.includes(effectiveTeam)) {
+      return res.status(400).json({ success: false, message: `Invalid destination team '${effectiveTeam}'.` });
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const [items, totalItems] = await Promise.all([
-      InventoryRecord.find(query)
-        .sort({ createdAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .populate('createdBy', 'name role team')
-        .lean(),
-      InventoryRecord.countDocuments(query),
-    ]);
+    const { items, totalItems } = await teamInventoryRepository.findIncomingAssigned({
+      effectiveTeam,
+      q,
+      page: pageNum,
+      limit: limitNum,
+    });
 
     res.json({
       success: true,
@@ -390,82 +185,18 @@ const getTeamTransfers = async (req, res, next) => {
     const isWip = WIP_ROLES.includes(role);
     const { type = 'ALL', team = 'ALL', q = '', page = 1, limit = 10 } = req.query;
 
-    const INWARD_TYPES = [TRANSACTION_TYPES.INWARD, TRANSACTION_TYPES.TRANSFER_IN];
-    const OUTWARD_TYPES = [TRANSACTION_TYPES.OUTWARD, TRANSACTION_TYPES.TEAM_RETURN];
-    const query = {};
-
-    if (isWip) {
-      if (type === 'INWARD' || type === TRANSACTION_TYPES.TRANSFER_IN) {
-        query.type = { $in: INWARD_TYPES };
-        query.destinationTeam = role;
-      } else if (type === 'OUTWARD' || type === TRANSACTION_TYPES.TEAM_RETURN) {
-        query.type = { $in: OUTWARD_TYPES };
-        query.sourceTeam = role;
-      } else {
-        query.$or = [
-          { type: { $in: INWARD_TYPES }, destinationTeam: role },
-          { type: { $in: OUTWARD_TYPES }, sourceTeam: role },
-        ];
-      }
-    } else {
-      if (type === 'INWARD' || type === TRANSACTION_TYPES.TRANSFER_IN) {
-        query.type = { $in: INWARD_TYPES };
-      } else if (type === 'OUTWARD' || type === TRANSACTION_TYPES.TEAM_RETURN) {
-        query.type = { $in: OUTWARD_TYPES };
-      } else if (type !== 'ALL') {
-        query.type = type;
-      } else {
-        query.type = {
-          $in: [...INWARD_TYPES, ...OUTWARD_TYPES],
-        };
-      }
-
-      if (team !== 'ALL') {
-        query.$or = [{ sourceTeam: team }, { destinationTeam: team }];
-      }
-    }
-
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim(), 'i');
-      const searchCond = [
-        { transferId: searchRegex },
-        { transactionId: searchRegex },
-        { requestId: searchRegex },
-        { partNumber: searchRegex },
-        { mpn: searchRegex },
-        { trackingId: searchRegex },
-        { barcode: searchRegex },
-        { supplierName: searchRegex },
-        { supplierLocation: searchRegex },
-      ];
-      if (query.$or) {
-        query.$and = [{ $or: query.$or }, { $or: searchCond }];
-        delete query.$or;
-      } else {
-        query.$or = searchCond;
-      }
-    }
-
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const [rawTransactions, totalItems] = await Promise.all([
-      StockTransaction.find(query)
-        .sort({ transactionDate: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .populate('processedBy', 'name team')
-        .lean(),
-      StockTransaction.countDocuments(query),
-    ]);
-
-    const transactions = rawTransactions.map((t) => ({
-      ...t,
-      rawType: t.type,
-      displayType: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
-      type: INWARD_TYPES.includes(t.type) ? 'INWARD' : 'OUTWARD',
-    }));
+    const { transactions, totalItems } = await stockTransactionRepository.findTeamTransfers({
+      isWip,
+      role,
+      type,
+      team,
+      q,
+      page: pageNum,
+      limit: limitNum,
+    });
 
     res.json({
       success: true,
@@ -552,10 +283,7 @@ const returnToFla = async (req, res, next) => {
 // @access  Private (Owning Team or ADMIN; NEVER overwrites FLA InventoryRecord rack/bin for WIP teams)
 const assignTeamLocation = async (req, res, next) => {
   try {
-    const balance = await TeamInventory.findById(req.params.id).populate(
-      'inventoryRecord',
-      'partNumber mpn trackingId barcode program'
-    );
+    const balance = await teamInventoryRepository.findBalanceByIdPopulated(req.params.id);
     if (!balance || !balance.active) {
       return res.status(404).json({
         success: false,
@@ -598,10 +326,10 @@ const assignTeamLocation = async (req, res, next) => {
     }
 
     // Strictly validate Rack & Pin/Bin belong to THIS balance's owningTeam and are ACTIVE
-    const rackConfig = await TeamStorageLocation.findOne({
-      owningTeam: balance.owningTeam,
-      normalizedName: cleanRack.toUpperCase(),
-    });
+    const rackConfig = await teamLocationRepository.findRackByTeamAndName(
+      balance.owningTeam,
+      cleanRack.toUpperCase()
+    );
     if (!rackConfig) {
       return res.status(400).json({
         success: false,
@@ -634,53 +362,24 @@ const assignTeamLocation = async (req, res, next) => {
     const fromRack = balance.rack || 'Location Pending';
     const fromPin = balance.pin || 'Location Pending';
     const wasPending = balance.locationStatus !== 'ASSIGNED';
-    const now = new Date();
 
-    balance.rack = rackConfig.name;
-    balance.pin = pinConfig.code;
-    balance.bin = pinConfig.code;
-    balance.assignedLocation = `${rackConfig.name} / ${pinConfig.code}`;
-    balance.locationStatus = 'ASSIGNED';
-    balance.locationAssignedAt = now;
-    balance.locationAssignedBy = req.user._id;
-    balance.locationAssignedByName = req.user.name;
-
-    balance.locationHistory.push({
-      action: wasPending ? 'ASSIGNED' : 'RELOCATED',
+    const updatedBalance = await teamInventoryRepository.assignBalanceLocationTransactional({
+      balanceId: balance._id,
+      rackName: rackConfig.name,
+      pinCode: pinConfig.code,
+      remarks,
+      wasPending,
       fromRack,
       fromPin,
-      toRack: rackConfig.name,
-      toPin: pinConfig.code,
-      remarks: String(remarks || '').trim(),
-      changedBy: req.user._id,
-      changedByName: req.user.name,
-      changedAt: now,
+      inventoryRecordId: balance.inventoryRecord?._id || balance.inventoryRecord,
+      owningTeam: balance.owningTeam,
+      user: req.user,
     });
-
-    await balance.save();
-
-    // Update destination Rack & Pin on existing issue records for this team balance
-    // WITHOUT altering original issue timestamp, quantity, or issuer identity.
-    await StockTransaction.updateMany(
-      {
-        inventoryRecord: balance.inventoryRecord?._id || balance.inventoryRecord,
-        destinationTeam: balance.owningTeam,
-        type: { $in: [TRANSACTION_TYPES.TRANSFER_IN, TRANSACTION_TYPES.OUTWARD] },
-      },
-      {
-        $set: {
-          destinationBalance: balance._id,
-          destinationRack: rackConfig.name,
-          destinationPin: pinConfig.code,
-          destinationLocationStatus: 'ASSIGNED',
-        },
-      }
-    );
 
     res.json({
       success: true,
       message: `${wasPending ? 'Assigned' : 'Relocated'} ${balance.inventoryRecord?.partNumber || 'component'} in ${balance.owningTeam} to ${rackConfig.name} / ${pinConfig.code}.`,
-      balance,
+      balance: updatedBalance,
     });
   } catch (err) {
     next(err);

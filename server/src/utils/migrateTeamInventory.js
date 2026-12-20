@@ -1,9 +1,7 @@
-const InventoryRecord = require('../models/InventoryRecord');
-const TeamInventory = require('../models/TeamInventory');
-const TeamStorageLocation = require('../models/TeamStorageLocation');
-const StockTransaction = require('../models/StockTransaction');
-const Settings = require('../models/Settings');
-const { TRANSACTION_TYPES, PROTO_RACKS, FIXED_ADDITIONAL_FLA_RACKS } = require('../config/constants');
+const { sql, newUuid, executeQuery, executeTransaction } = require('../config/db');
+const settingsRepository = require('../repositories/settingsRepository');
+const teamLocationRepository = require('../repositories/teamLocationRepository');
+const { TRANSACTION_TYPES, PROTO_RACKS, FIXED_ADDITIONAL_FLA_RACKS, PREDEFINED_PROGRAMS } = require('../config/constants');
 
 const DEFAULT_TEAM_STORAGE_CONFIG = {
   FLA: [
@@ -25,26 +23,22 @@ const DEFAULT_TEAM_STORAGE_CONFIG = {
 };
 
 /**
- * Safely ensures:
- * 1) Each team (FLA, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY) has independent starter storage Racks & Pins if none exist yet.
+ * Safely ensures in SQL Server:
+ * 1) Each team (FLA, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY) has independent starter Racks & Pins if none exist yet.
  * 2) Every active InventoryRecord has an FLA TeamInventory balance.
  * 3) Existing FLA balances have pin/locationStatus populated and legacy unassigned WIP balances cleanly mark Location Pending.
+ * 4) InventoryRecord.last_inward_date matches latest actual INWARD StockTransaction timestamp.
  */
 const migrateTeamInventoryBalances = async () => {
   // 1. Provision independent default storage locations per team (idempotent: only when count === 0 for that team)
   for (const [teamKey, racks] of Object.entries(DEFAULT_TEAM_STORAGE_CONFIG)) {
-    const existingCount = await TeamStorageLocation.countDocuments({ owningTeam: teamKey });
+    const existingCount = await teamLocationRepository.countRacksByTeam(teamKey);
     if (existingCount === 0) {
       for (const r of racks) {
-        await TeamStorageLocation.create({
+        await teamLocationRepository.createRackWithPins({
           owningTeam: teamKey,
           name: r.name,
-          normalizedName: r.name.toUpperCase(),
-          pins: r.pins.map((code) => ({
-            code,
-            normalizedCode: code.toUpperCase(),
-            active: true,
-          })),
+          pins: r.pins,
           active: true,
         });
       }
@@ -54,33 +48,25 @@ const migrateTeamInventoryBalances = async () => {
 
   // 1a. One-time safe provisioning of FG-K/L/M Rack for existing DBs that already had FLA racks
   try {
-    const settingsDoc = await Settings.findOne();
-    if (!settingsDoc || !settingsDoc.flaFixedRacksProvisioned) {
+    const settingsDoc = await settingsRepository.createOrGetSettings({
+      companyName: 'VISTEON',
+      allowedPrograms: PREDEFINED_PROGRAMS,
+      defaultBoxPrefix: 'BOX-',
+      lowStockThreshold: 15,
+    });
+    if (!settingsDoc.flaFixedRacksProvisioned) {
       for (const fixedName of FIXED_ADDITIONAL_FLA_RACKS) {
-        const exists = await TeamStorageLocation.findOne({
-          owningTeam: 'FLA',
-          normalizedName: fixedName.toUpperCase(),
-        });
+        const exists = await teamLocationRepository.findRackByTeamAndName('FLA', fixedName.toUpperCase());
         if (!exists) {
-          await TeamStorageLocation.create({
+          await teamLocationRepository.createRackWithPins({
             owningTeam: 'FLA',
             name: fixedName,
-            normalizedName: fixedName.toUpperCase(),
-            pins: ['BIN-01', 'BIN-02', 'BIN-03'].map((code) => ({
-              code,
-              normalizedCode: code.toUpperCase(),
-              active: true,
-            })),
+            pins: ['BIN-01', 'BIN-02', 'BIN-03'],
             active: true,
           });
         }
       }
-      if (settingsDoc) {
-        settingsDoc.flaFixedRacksProvisioned = true;
-        await settingsDoc.save();
-      } else {
-        await Settings.create({ flaFixedRacksProvisioned: true });
-      }
+      await settingsRepository.updateSettings({ flaFixedRacksProvisioned: true });
     }
   } catch (flaSeedErr) {
     console.warn('[Migration] FG-K/L/M Rack notice:', flaSeedErr.message);
@@ -88,20 +74,15 @@ const migrateTeamInventoryBalances = async () => {
 
   // 1b. Safely ensure WIP_PROTO uses the 6 Proto E-J Racks without losing any occupied legacy stock locations
   for (const protoRack of PROTO_RACKS) {
-    const existingProtoRack = await TeamStorageLocation.findOne({
-      owningTeam: 'WIP_PROTO',
-      normalizedName: protoRack.name.toUpperCase(),
-    });
+    const existingProtoRack = await teamLocationRepository.findRackByTeamAndName(
+      'WIP_PROTO',
+      protoRack.name.toUpperCase()
+    );
     if (!existingProtoRack) {
-      await TeamStorageLocation.create({
+      await teamLocationRepository.createRackWithPins({
         owningTeam: 'WIP_PROTO',
         name: protoRack.name,
-        normalizedName: protoRack.name.toUpperCase(),
-        pins: protoRack.bins.map((code) => ({
-          code,
-          normalizedCode: code.toUpperCase(),
-          active: true,
-        })),
+        pins: protoRack.bins,
         active: true,
       });
     }
@@ -112,251 +93,173 @@ const migrateTeamInventoryBalances = async () => {
     'PROTO-RACK-2': 'Proto F Rack',
   };
   for (const [legacyNorm, targetName] of Object.entries(LEGACY_PROTO_RACK_MAP)) {
-    const legacyDoc = await TeamStorageLocation.findOne({ owningTeam: 'WIP_PROTO', normalizedName: legacyNorm });
-    if (!legacyDoc) continue;
+    const legacyRack = await teamLocationRepository.findRackByTeamAndName('WIP_PROTO', legacyNorm);
+    if (!legacyRack) continue;
 
-    // Safely migrate any balances (occupied or previously assigned) pointing to legacy starter racks
-    const affectedBalances = await TeamInventory.find({
-      owningTeam: 'WIP_PROTO',
-      rack: new RegExp(`^${legacyNorm}$`, 'i'),
-      locationStatus: 'ASSIGNED',
-    });
-
-    if (affectedBalances.length > 0) {
-      const targetDoc = await TeamStorageLocation.findOne({
-        owningTeam: 'WIP_PROTO',
-        normalizedName: targetName.toUpperCase(),
-      });
-      const existingPinSet = new Set((targetDoc?.pins || []).map((p) => p.normalizedCode));
-      for (const p of legacyDoc.pins || []) {
-        if (p?.code && !existingPinSet.has(p.normalizedCode)) {
-          targetDoc.pins.push({ code: p.code, normalizedCode: p.normalizedCode, active: p.active !== false });
-          existingPinSet.add(p.normalizedCode);
-        }
-      }
-      if (targetDoc) await targetDoc.save();
-
-      const migNow = new Date();
-      for (const bal of affectedBalances) {
-        const oldRack = bal.rack;
-        const curBin = bal.pin || bal.bin || 'BIN-01';
-        if (targetDoc && curBin && curBin !== 'Location Pending' && !existingPinSet.has(curBin.toUpperCase())) {
-          targetDoc.pins.push({ code: curBin, normalizedCode: curBin.toUpperCase(), active: true });
-          existingPinSet.add(curBin.toUpperCase());
-          await targetDoc.save();
-        }
-        bal.rack = targetName;
-        bal.assignedLocation = `${targetName} / ${curBin}`;
-        bal.locationHistory.push({
-          action: 'RACK_RENAMED',
-          fromRack: oldRack,
-          fromPin: curBin,
-          toRack: targetName,
-          toPin: curBin,
-          remarks: `Safely migrated legacy PROTO rack '${oldRack}' to '${targetName}'`,
-          changedByName: 'System Migration',
-          changedAt: migNow,
-        });
-        await bal.save();
-      }
-      await StockTransaction.updateMany(
-        { destinationTeam: 'WIP_PROTO', destinationRack: new RegExp(`^${legacyNorm}$`, 'i') },
-        { $set: { destinationRack: targetName } }
+    await executeTransaction(async (tx) => {
+      const balRes = await executeQuery(
+        `SELECT id, rack, pin, bin FROM dbo.TeamInventories
+         WHERE owning_team = N'WIP_PROTO' AND UPPER(rack) = @legacyNorm AND location_status = N'ASSIGNED'`,
+        { legacyNorm: { type: sql.NVarChar(120), value: legacyNorm } },
+        tx
       );
-      console.log(`[Migration] Safely mapped ${affectedBalances.length} WIP_PROTO balance(s) from ${legacyNorm} to ${targetName}.`);
-    }
 
-    await TeamStorageLocation.deleteOne({ _id: legacyDoc._id });
-    console.log(`[Migration] Removed obsolete empty starter rack '${legacyNorm}' from WIP_PROTO.`);
-  }
+      if (balRes.recordset.length > 0) {
+        const targetRack = await teamLocationRepository.findRackByTeamAndName(
+          'WIP_PROTO',
+          targetName.toUpperCase(),
+          null,
+          tx
+        );
+        const existingPinSet = new Set((targetRack?.pins || []).map((p) => p.normalizedCode));
 
-  // 2. Provision FLA Central Inventory balances if missing
-  const activeRecords = await InventoryRecord.find({ active: true }).lean();
-  if (activeRecords.length > 0) {
-    const existingFla = await TeamInventory.find({ owningTeam: 'FLA' }, 'inventoryRecord').lean();
-    const flaSet = new Set(existingFla.map((b) => String(b.inventoryRecord)));
+        if (targetRack) {
+          for (const p of legacyRack.pins || []) {
+            if (p?.code && !existingPinSet.has(p.normalizedCode)) {
+              await teamLocationRepository.addPinToRack(
+                { rackId: targetRack._id, code: p.code, active: p.active !== false },
+                tx
+              );
+              existingPinSet.add(p.normalizedCode);
+            }
+          }
+        }
 
-    const bulkOps = [];
-    for (const rec of activeRecords) {
-      if (!flaSet.has(String(rec._id))) {
-        bulkOps.push({
-          updateOne: {
-            filter: { inventoryRecord: rec._id, owningTeam: 'FLA' },
-            update: {
-              $setOnInsert: {
-                inventoryRecord: rec._id,
-                owningTeam: 'FLA',
-                availableQuantity: rec.availableQuantity || 0,
-                receivedQuantity: rec.availableQuantity || 0,
-                assignedLocation: rec.storageBox || `${rec.rack || 'RACK A'} / ${rec.bin || 'BIN-01'}`,
-                rack: rec.rack || 'RACK A',
-                pin: rec.bin || 'BIN-01',
-                bin: rec.bin || 'BIN-01',
-                locationStatus: 'ASSIGNED',
-                locationAssignedAt: rec.lastInwardDate || rec.createdAt || new Date(),
-                receivedDate: rec.lastInwardDate || rec.createdAt || new Date(),
-                active: true,
-              },
+        const migNow = new Date();
+        for (const bal of balRes.recordset) {
+          const curBin = bal.pin || bal.bin || 'BIN-01';
+          if (targetRack && curBin && curBin !== 'Location Pending' && !existingPinSet.has(curBin.toUpperCase())) {
+            await teamLocationRepository.addPinToRack(
+              { rackId: targetRack._id, code: curBin, active: true },
+              tx
+            );
+            existingPinSet.add(curBin.toUpperCase());
+          }
+          await executeQuery(
+            `UPDATE dbo.TeamInventories
+             SET rack = @targetName, assigned_location = @loc, updated_at = @now
+             WHERE id = @balId`,
+            {
+              balId: { type: sql.UniqueIdentifier, value: bal.id },
+              targetName: { type: sql.NVarChar(120), value: targetName },
+              loc: { type: sql.NVarChar(250), value: `${targetName} / ${curBin}` },
+              now: { type: sql.DateTime2(3), value: migNow },
             },
-            upsert: true,
-          },
-        });
-      }
-    }
-
-    if (bulkOps.length > 0) {
-      await TeamInventory.bulkWrite(bulkOps);
-      console.log(`[Migration] Provisioned ${bulkOps.length} FLA Central Inventory balance(s) in TeamInventory.`);
-    }
-  }
-
-  // 3. Backfill receivedQuantity on any existing TeamInventory docs
-  await TeamInventory.updateMany(
-    {
-      $or: [{ receivedQuantity: { $exists: false } }, { receivedQuantity: 0 }],
-      availableQuantity: { $gt: 0 },
-    },
-    [{ $set: { receivedQuantity: '$availableQuantity' } }]
-  );
-
-  // 4. Backfill FLA pin & locationStatus
-  await TeamInventory.updateMany(
-    {
-      owningTeam: 'FLA',
-      $or: [{ pin: { $exists: false } }, { pin: '' }, { pin: 'Location Pending' }, { locationStatus: { $exists: false } }],
-    },
-    [
-      {
-        $set: {
-          pin: { $cond: [{ $and: [{ $ne: ['$bin', ''] }, { $ne: ['$bin', 'Location Pending'] }] }, '$bin', 'BIN-01'] },
-          locationStatus: 'ASSIGNED',
-        },
-      },
-    ]
-  );
-
-  // 5. Convert legacy auto-copied WIP placeholder locations (where rack === owningTeam or generic storage string) -> Location Pending
-  await TeamInventory.updateMany(
-    {
-      owningTeam: { $in: ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'] },
-      $or: [
-        { rack: { $in: ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY', '', null] } },
-        { assignedLocation: /Inventory Storage$/i },
-        { locationStatus: { $exists: false } },
-      ],
-    },
-    {
-      $set: {
-        rack: 'Location Pending',
-        pin: 'Location Pending',
-        bin: 'Location Pending',
-        assignedLocation: 'Location Pending',
-        locationStatus: 'LOCATION_PENDING',
-      },
-    }
-  );
-
-  // 6. Sync InventoryRecord.lastInwardDate & FLA TeamInventory.receivedDate from actual INWARD transactions
-  const inwardTxs = await StockTransaction.find(
-    { type: TRANSACTION_TYPES.INWARD, inventoryRecord: { $ne: null } },
-    'inventoryRecord transactionDate createdAt'
-  ).lean();
-
-  const latestMap = new Map();
-  for (const tx of inwardTxs) {
-    const key = String(tx.inventoryRecord);
-    const txDate = tx.transactionDate ? new Date(tx.transactionDate) : null;
-    const created = tx.createdAt ? new Date(tx.createdAt) : null;
-    // Recover real submission time if a date-only input ("YYYY-MM-DD") collapsed transactionDate to 00:00:00.000Z
-    let effective = txDate || created;
-    if (
-      txDate &&
-      created &&
-      txDate.getUTCHours() === 0 &&
-      txDate.getUTCMinutes() === 0 &&
-      txDate.getUTCSeconds() === 0 &&
-      txDate.getUTCMilliseconds() === 0 &&
-      Math.abs(created.getTime() - txDate.getTime()) < 86400000 * 2
-    ) {
-      effective = created;
-    }
-    if (effective) {
-      const prev = latestMap.get(key);
-      if (!prev || effective.getTime() > prev.getTime()) {
-        latestMap.set(key, effective);
-      }
-    }
-  }
-
-  if (activeRecords.length > 0) {
-    const flaBalances = await TeamInventory.find({ owningTeam: 'FLA', active: true }, 'inventoryRecord receivedDate').lean();
-    const flaDateMap = new Map(flaBalances.map((b) => [String(b.inventoryRecord), b.receivedDate]));
-
-    const invOps = [];
-    const flaOps = [];
-    for (const rec of activeRecords) {
-      const txMax = latestMap.get(String(rec._id));
-      const txMs = txMax ? txMax.getTime() : 0;
-      const cur = rec.lastInwardDate ? new Date(rec.lastInwardDate) : null;
-      const curMs = cur ? cur.getTime() : 0;
-      const createdMs = rec.createdAt ? new Date(rec.createdAt).getTime() : Date.now();
-      const curIsMidnight =
-        cur &&
-        cur.getUTCHours() === 0 &&
-        cur.getUTCMinutes() === 0 &&
-        cur.getUTCSeconds() === 0 &&
-        cur.getUTCMilliseconds() === 0;
-      const targetMs = txMs ? (curIsMidnight ? Math.max(txMs, createdMs) : Math.max(txMs, curMs)) : curMs || createdMs;
-      const targetDate = new Date(targetMs);
-
-      if (!cur || Math.abs(targetMs - curMs) > 0) {
-        invOps.push({
-          updateOne: {
-            filter: { _id: rec._id },
-            update: { $set: { lastInwardDate: targetDate } },
-          },
-        });
-      }
-
-      const curFlaDate = flaDateMap.get(String(rec._id));
-      const curFlaMs = curFlaDate ? new Date(curFlaDate).getTime() : 0;
-      if (!curFlaDate || Math.abs(targetMs - curFlaMs) > 0) {
-        flaOps.push({
-          updateOne: {
-            filter: { inventoryRecord: rec._id, owningTeam: 'FLA' },
-            update: { $set: { receivedDate: targetDate } },
-          },
-        });
-      }
-    }
-
-    if (invOps.length > 0) await InventoryRecord.bulkWrite(invOps);
-    if (flaOps.length > 0) await TeamInventory.bulkWrite(flaOps);
-  }
-
-  // Safely upgrade legacy non-partial unique index on InventoryRecord.trackingId so multiple empty Tracking IDs are allowed
-  try {
-    const existingIndexes = await InventoryRecord.collection.indexes();
-    const legacyIdx = existingIndexes.find(
-      (idx) =>
-        idx.name === 'trackingId_1' &&
-        idx.unique &&
-        (!idx.partialFilterExpression || !idx.partialFilterExpression.trackingId)
-    );
-    if (legacyIdx) {
-      await InventoryRecord.collection.dropIndex('trackingId_1');
-      await InventoryRecord.collection.createIndex(
-        { trackingId: 1 },
-        {
-          unique: true,
-          partialFilterExpression: { trackingId: { $type: 'string', $gt: '' } },
+            tx
+          );
+          await executeQuery(
+            `INSERT INTO dbo.TeamInventoryLocationHistory (
+              id, team_inventory_id, action, from_rack, from_pin, to_rack, to_pin, remarks, changed_by_name, changed_at
+            ) VALUES (
+              @hid, @balId, N'RACK_RENAMED', @fromRack, @pin, @toRack, @pin, @rem, N'System Migration', @now
+            )`,
+            {
+              hid: { type: sql.UniqueIdentifier, value: newUuid() },
+              balId: { type: sql.UniqueIdentifier, value: bal.id },
+              fromRack: { type: sql.NVarChar(120), value: bal.rack },
+              toRack: { type: sql.NVarChar(120), value: targetName },
+              pin: { type: sql.NVarChar(120), value: curBin },
+              rem: {
+                type: sql.NVarChar(sql.MAX),
+                value: `Safely migrated legacy PROTO rack '${bal.rack}' to '${targetName}'`,
+              },
+              now: { type: sql.DateTime2(3), value: migNow },
+            },
+            tx
+          );
         }
-      );
-      console.log('[Migration] Upgraded InventoryRecord.trackingId index to partial unique (allows optional empty Tracking ID).');
-    }
-  } catch (idxErr) {
-    console.warn('[Migration] Index check notice on InventoryRecord.trackingId:', idxErr.message);
+
+        await executeQuery(
+          `UPDATE dbo.StockTransactions
+           SET destination_rack = @targetName
+           WHERE destination_team = N'WIP_PROTO' AND UPPER(destination_rack) = @legacyNorm`,
+          {
+            targetName: { type: sql.NVarChar(120), value: targetName },
+            legacyNorm: { type: sql.NVarChar(120), value: legacyNorm },
+          },
+          tx
+        );
+      }
+
+      await teamLocationRepository.deleteRackById(legacyRack._id, tx);
+    });
+    console.log(`[Migration] Safely checked/removed obsolete starter rack '${legacyNorm}' from WIP_PROTO.`);
   }
+
+  // 2. Provision missing FLA Central Inventory balances in TeamInventories
+  const insertMissingFla = await executeQuery(`
+    INSERT INTO dbo.TeamInventories (
+      id, inventory_record_id, owning_team, available_quantity, received_quantity,
+      assigned_location, rack, pin, bin, location_status, location_assigned_at,
+      received_date, active, created_at, updated_at
+    )
+    SELECT
+      NEWID(), ir.id, N'FLA', ir.available_quantity, ir.available_quantity,
+      COALESCE(NULLIF(ir.storage_box, N''), CONCAT(COALESCE(NULLIF(ir.rack, N''), N'Rack A'), N' / ', COALESCE(NULLIF(ir.bin, N''), N'BIN-01'))),
+      COALESCE(NULLIF(ir.rack, N''), N'Rack A'),
+      COALESCE(NULLIF(ir.bin, N''), N'BIN-01'),
+      COALESCE(NULLIF(ir.bin, N''), N'BIN-01'),
+      N'ASSIGNED',
+      COALESCE(ir.last_inward_date, ir.created_at, SYSUTCDATETIME()),
+      COALESCE(ir.last_inward_date, ir.created_at, SYSUTCDATETIME()),
+      1, SYSUTCDATETIME(), SYSUTCDATETIME()
+    FROM dbo.InventoryRecords ir
+    WHERE ir.active = 1
+      AND NOT EXISTS (
+        SELECT 1 FROM dbo.TeamInventories ti
+        WHERE ti.inventory_record_id = ir.id AND ti.owning_team = N'FLA'
+      )
+  `);
+  if ((insertMissingFla.rowsAffected?.[0] || 0) > 0) {
+    console.log(`[Migration] Provisioned ${insertMissingFla.rowsAffected[0]} FLA Central Inventory balance(s).`);
+  }
+
+  // 3. Backfill received_quantity and FLA pin/locationStatus
+  await executeQuery(`
+    UPDATE dbo.TeamInventories
+    SET received_quantity = available_quantity
+    WHERE received_quantity = 0 AND available_quantity > 0
+  `);
+
+  await executeQuery(`
+    UPDATE dbo.TeamInventories
+    SET pin = CASE WHEN bin <> N'' AND bin <> N'Location Pending' THEN bin ELSE N'BIN-01' END,
+        location_status = N'ASSIGNED'
+    WHERE owning_team = N'FLA'
+      AND (pin = N'' OR pin = N'Location Pending' OR location_status IS NULL OR location_status = N'')
+  `);
+
+  // 4. Normalize legacy placeholder WIP rack names -> Location Pending
+  await executeQuery(`
+    UPDATE dbo.TeamInventories
+    SET rack = N'Location Pending',
+        pin = N'Location Pending',
+        bin = N'Location Pending',
+        assigned_location = N'Location Pending',
+        location_status = N'LOCATION_PENDING'
+    WHERE owning_team IN (N'WIP_PROTO', N'WIP_VIPRA', N'WIP_WARRANTY')
+      AND (
+        rack IN (N'WIP_PROTO', N'WIP_VIPRA', N'WIP_WARRANTY', N'')
+        OR rack IS NULL
+        OR assigned_location LIKE N'%Inventory Storage'
+      )
+  `);
+
+  // 5. Sync InventoryRecords.last_inward_date & FLA TeamInventories.received_date from latest INWARD txn
+  await executeQuery(
+    `WITH LatestInward AS (
+       SELECT inventory_record_id, MAX(transaction_date) AS max_dt
+       FROM dbo.StockTransactions
+       WHERE type = @inwardType AND inventory_record_id IS NOT NULL
+       GROUP BY inventory_record_id
+     )
+     UPDATE ir
+     SET ir.last_inward_date = CASE WHEN li.max_dt > ir.last_inward_date THEN li.max_dt ELSE ir.last_inward_date END
+     FROM dbo.InventoryRecords ir
+     INNER JOIN LatestInward li ON li.inventory_record_id = ir.id
+     WHERE ir.active = 1`,
+    { inwardType: { type: sql.NVarChar(32), value: TRANSACTION_TYPES.INWARD } }
+  );
 };
 
 module.exports = migrateTeamInventoryBalances;

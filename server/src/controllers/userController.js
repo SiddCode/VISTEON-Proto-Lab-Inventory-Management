@@ -1,4 +1,4 @@
-const User = require('../models/User');
+const userRepository = require('../repositories/userRepository');
 const { FIXED_TEAM_ACCOUNTS, USER_ROLES } = require('../config/constants');
 const { logInfo } = require('../config/logger');
 
@@ -7,10 +7,7 @@ const { logInfo } = require('../config/logger');
 // @access  Private/Admin
 const getUsers = async (req, res, next) => {
   try {
-    const users = await User.find({ role: { $in: USER_ROLES }, accountKey: { $in: USER_ROLES } })
-      .select('-password')
-      .sort({ createdAt: 1 })
-      .lean();
+    const users = await userRepository.findFixedUsers(USER_ROLES);
 
     // Order strictly by the 5 fixed account slots
     const order = FIXED_TEAM_ACCOUNTS.map((a) => a.accountKey);
@@ -47,7 +44,7 @@ const createUserBlocked = async (req, res) => {
 // @access  Private/Admin
 const updateFixedUser = async (req, res, next) => {
   try {
-    const targetUser = await User.findById(req.params.id).select('+password');
+    const targetUser = await userRepository.findById(req.params.id, { includePassword: false });
     if (!targetUser || !USER_ROLES.includes(targetUser.role)) {
       return res.status(404).json({
         success: false,
@@ -69,22 +66,25 @@ const updateFixedUser = async (req, res, next) => {
       });
     }
 
+    let nextName = targetUser.name;
     if (name !== undefined && String(name).trim()) {
-      targetUser.name = String(name).trim();
+      nextName = String(name).trim();
     }
 
+    let nextEmail = targetUser.email;
     if (email !== undefined && String(email).trim()) {
       const cleanEmail = String(email).toLowerCase().trim();
-      const conflict = await User.findOne({ email: cleanEmail, _id: { $ne: targetUser._id } });
+      const conflict = await userRepository.findEmailConflict(cleanEmail, targetUser._id);
       if (conflict) {
         return res.status(400).json({
           success: false,
           message: `Email '${cleanEmail}' is already in use by another account.`,
         });
       }
-      targetUser.email = cleanEmail;
+      nextEmail = cleanEmail;
     }
 
+    let nextActive = targetUser.active;
     if (active !== undefined) {
       if (targetUser.role === 'ADMIN' && active === false) {
         return res.status(400).json({
@@ -92,9 +92,10 @@ const updateFixedUser = async (req, res, next) => {
           message: 'The primary ADMIN account cannot be deactivated.',
         });
       }
-      targetUser.active = Boolean(active);
+      nextActive = Boolean(active);
     }
 
+    let passwordResetVal = null;
     if (newPassword !== undefined && String(newPassword).trim() !== '') {
       if (String(newPassword).length < 6) {
         return res.status(400).json({
@@ -102,31 +103,36 @@ const updateFixedUser = async (req, res, next) => {
           message: 'New password must be at least 6 characters long.',
         });
       }
-      targetUser.password = String(newPassword);
+      passwordResetVal = String(newPassword);
     }
 
-    await targetUser.save();
+    const updated = await userRepository.updateUser(targetUser._id, {
+      name: nextName,
+      email: nextEmail,
+      active: nextActive,
+      newPassword: passwordResetVal,
+    });
 
     logInfo('AUTH', 'Fixed team account updated by ADMIN', {
       actorId: req.user ? String(req.user._id) : null,
-      targetUserId: String(targetUser._id),
-      targetRole: targetUser.role,
-      active: targetUser.active,
-      passwordReset: Boolean(newPassword && String(newPassword).trim() !== ''),
+      targetUserId: String(updated._id),
+      targetRole: updated.role,
+      active: updated.active,
+      passwordReset: Boolean(passwordResetVal),
     });
 
     res.json({
       success: true,
-      message: `Account ${targetUser.team} (${targetUser.email}) updated successfully.`,
+      message: `Account ${updated.team} (${updated.email}) updated successfully.`,
       user: {
-        _id: targetUser._id,
-        accountKey: targetUser.accountKey,
-        name: targetUser.name,
-        email: targetUser.email,
-        role: targetUser.role,
-        team: targetUser.team,
-        active: targetUser.active,
-        updatedAt: targetUser.updatedAt,
+        _id: updated._id,
+        accountKey: updated.accountKey,
+        name: updated.name,
+        email: updated.email,
+        role: updated.role,
+        team: updated.team,
+        active: updated.active,
+        updatedAt: updated.updatedAt,
       },
     });
   } catch (err) {

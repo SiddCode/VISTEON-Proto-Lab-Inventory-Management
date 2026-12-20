@@ -25,7 +25,7 @@ const formatIstDateTime = (dateVal) => {
 
 /**
  * Builds consistent FLA notification metadata and message for a cancelled request
- * across both MongoDB and DEMO modes.
+ * across both MSSQL and DEMO modes.
  */
 const buildCancellationNotificationData = ({
   requestDoc,

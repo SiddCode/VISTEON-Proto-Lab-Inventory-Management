@@ -1,7 +1,6 @@
-const StockTransaction = require('../models/StockTransaction');
-const TeamInventory = require('../models/TeamInventory');
+const stockTransactionRepository = require('../repositories/stockTransactionRepository');
+const teamInventoryRepository = require('../repositories/teamInventoryRepository');
 const {
-  TRANSACTION_TYPES,
   INVENTORY_TEAMS,
   WIP_ROLES,
   INVENTORY_TEAM_LABELS,
@@ -104,7 +103,7 @@ const serializeIssueRecord = (txn, fallbackBalanceMap = new Map()) => {
     rack,
     pin,
     locationStatus,
-    balanceId: bal?._id || txn.destinationBalance || null,
+    balanceId: bal?._id || txn.destinationBalance?._id || txn.destinationBalance || null,
   };
 };
 
@@ -139,26 +138,8 @@ const getIssueHistory = async (req, res, next) => {
       }
     }
 
-    const query = {
-      type: TRANSACTION_TYPES.TRANSFER_IN,
-    };
-
-    if (isWip) {
-      query.destinationTeam = role;
-    } else if (role === 'FLA') {
-      if (team && team !== 'ALL') {
-        const targetKey = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
-        if (!INVENTORY_TEAMS.includes(targetKey)) {
-          return res.status(400).json({ success: false, message: `Invalid destination team '${team}'.` });
-        }
-        query.destinationTeam = targetKey;
-        if (targetKey !== 'FLA') {
-          query.sourceTeam = 'FLA';
-        }
-      } else {
-        query.$or = [{ sourceTeam: 'FLA' }, { destinationTeam: 'FLA' }];
-      }
-    } else if (team && team !== 'ALL') {
+    let resolvedTeam = 'ALL';
+    if (!isWip && team && team !== 'ALL') {
       const targetKey = TEAM_DISPLAY_TO_KEY[String(team).trim()] || String(team).trim().toUpperCase();
       if (!INVENTORY_TEAMS.includes(targetKey)) {
         return res.status(400).json({
@@ -166,98 +147,44 @@ const getIssueHistory = async (req, res, next) => {
           message: `Invalid destination team '${team}'.`,
         });
       }
-      query.destinationTeam = targetKey;
+      resolvedTeam = targetKey;
     }
 
+    let resolvedSource = 'ALL';
     if (!isWip && sourceTeam && sourceTeam !== 'ALL') {
       const srcKey = TEAM_DISPLAY_TO_KEY[String(sourceTeam).trim()] || String(sourceTeam).trim().toUpperCase();
       if (INVENTORY_TEAMS.includes(srcKey)) {
-        query.sourceTeam = srcKey;
-      }
-    }
-
-    if (partNumber && partNumber.trim()) {
-      query.partNumber = new RegExp(partNumber.trim(), 'i');
-    }
-
-    if (issueId && issueId.trim()) {
-      const idRegex = new RegExp(issueId.trim(), 'i');
-      query.$and = query.$and || [];
-      query.$and.push({
-        $or: [{ transferId: idRegex }, { transactionId: idRegex }, { requestId: idRegex }],
-      });
-    }
-
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim(), 'i');
-      query.$and = query.$and || [];
-      query.$and.push({
-        $or: [
-          { transferId: searchRegex },
-          { transactionId: searchRegex },
-          { requestId: searchRegex },
-          { partNumber: searchRegex },
-          { mpn: searchRegex },
-          { trackingId: searchRegex },
-          { barcode: searchRegex },
-          { purpose: searchRegex },
-          { remarks: searchRegex },
-          { processedByName: searchRegex },
-        ],
-      });
-    }
-
-    if (fromDate || toDate) {
-      const dateCond = {};
-      if (fromDate) {
-        dateCond.$gte = new Date(`${fromDate}T00:00:00.000+05:30`);
-      }
-      if (toDate) {
-        dateCond.$lte = new Date(`${toDate}T23:59:59.999+05:30`);
-      }
-      if (!isNaN(dateCond.$gte?.getTime() ?? 0) && !isNaN(dateCond.$lte?.getTime() ?? 0)) {
-        query.transactionDate = dateCond;
+        resolvedSource = srcKey;
       }
     }
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const [txns, totalItems, totalsAgg] = await Promise.all([
-      StockTransaction.find(query)
-        .sort({ transactionDate: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .populate('processedBy', 'name email team')
-        .populate('destinationBalance', 'rack pin bin locationStatus availableQuantity owningTeam')
-        .lean(),
-      StockTransaction.countDocuments(query),
-      StockTransaction.aggregate([
-        { $match: query },
-        {
-          $group: {
-            _id: null,
-            totalQuantityIssued: { $sum: '$quantity' },
-          },
-        },
-      ]),
-    ]);
+    const { txns, totalItems, totalQuantityIssued } = await stockTransactionRepository.getIssueHistoryData({
+      role,
+      team: resolvedTeam,
+      sourceTeam: resolvedSource,
+      q,
+      partNumber,
+      issueId,
+      fromDate,
+      toDate,
+      page: pageNum,
+      limit: limitNum,
+    });
 
     // Fallback lookup for any pre-link transactions
-    const unlinkedKeys = txns
-      .filter((t) => !t.destinationBalance)
-      .map((t) => t.inventoryRecord);
+    const unlinkedKeys = Array.from(
+      new Set(txns.filter((t) => !t.destinationBalance).map((t) => t.inventoryRecord).filter(Boolean))
+    );
     const fallbackBalanceMap = new Map();
     if (unlinkedKeys.length > 0) {
-      const fallbackBalances = await TeamInventory.find({
-        inventoryRecord: { $in: unlinkedKeys },
-        owningTeam: { $in: WIP_ROLES },
-      })
-        .select('inventoryRecord owningTeam rack pin bin locationStatus availableQuantity')
-        .lean();
+      const fallbackBalances = await teamInventoryRepository.findByInventoryRecordIds(unlinkedKeys);
       for (const b of fallbackBalances) {
-        fallbackBalanceMap.set(`${String(b.inventoryRecord)}::${b.owningTeam}`, b);
+        if (WIP_ROLES.includes(b.owningTeam)) {
+          fallbackBalanceMap.set(`${String(b.inventoryRecord)}::${b.owningTeam}`, b);
+        }
       }
     }
 
@@ -268,7 +195,7 @@ const getIssueHistory = async (req, res, next) => {
       issues,
       summary: {
         totalIssues: totalItems,
-        totalQuantityIssued: totalsAgg.length > 0 ? totalsAgg[0].totalQuantityIssued : 0,
+        totalQuantityIssued,
       },
       pagination: {
         totalItems,
@@ -287,14 +214,7 @@ const getIssueHistory = async (req, res, next) => {
 // @access  Private (All 5 accounts)
 const getIssueHistoryById = async (req, res, next) => {
   try {
-    const txn = await StockTransaction.findOne({
-      _id: req.params.id,
-      type: TRANSACTION_TYPES.TRANSFER_IN,
-      sourceTeam: 'FLA',
-    })
-      .populate('processedBy', 'name email team')
-      .populate('destinationBalance', 'rack pin bin locationStatus availableQuantity owningTeam')
-      .lean();
+    const txn = await stockTransactionRepository.findIssueHistoryById(req.params.id);
 
     if (!txn) {
       return res.status(404).json({
@@ -312,15 +232,12 @@ const getIssueHistoryById = async (req, res, next) => {
     }
 
     const fallbackMap = new Map();
-    if (!txn.destinationBalance) {
-      const b = await TeamInventory.findOne({
-        inventoryRecord: txn.inventoryRecord,
+    if (!txn.destinationBalance && txn.inventoryRecord) {
+      const balances = await teamInventoryRepository.findByInventoryRecordIds([txn.inventoryRecord], {
         owningTeam: txn.destinationTeam,
-      })
-        .select('inventoryRecord owningTeam rack pin bin locationStatus availableQuantity')
-        .lean();
-      if (b) {
-        fallbackMap.set(`${String(b.inventoryRecord)}::${b.owningTeam}`, b);
+      });
+      if (balances[0]) {
+        fallbackMap.set(`${String(balances[0].inventoryRecord)}::${balances[0].owningTeam}`, balances[0]);
       }
     }
 

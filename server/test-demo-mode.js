@@ -1,13 +1,15 @@
 /**
  * Comprehensive Automated Verification Suite for VISTEON DEMO Mode (Ephemeral In-Memory Mode)
  *
- * Sets DEMO_MODE=true BEFORE loading `src/server.js` (bypassing MongoDB cleanly),
+ * Sets DEMO_MODE=true BEFORE loading `src/server.js` (bypassing SQL Server cleanly),
  * exercising all 5 fixed roles (ADMIN, FLA, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY) and all 12 safeguards.
  */
 process.env.DEMO_MODE = 'true';
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_runner_ephemeral_jwt_secret_for_demo_suite_verification_2026';
-process.env.MONGO_URI = 'mongodb://127.0.0.1:1/must_never_connect_in_demo_mode';
+process.env.MSSQL_SERVER = '127.0.0.1';
+process.env.MSSQL_PORT = '1';
+process.env.MSSQL_DATABASE = 'must_never_connect_in_demo_mode';
 
 // Inject test-only demo passwords cleanly via environment variables (zero fallback defaults in app code)
 process.env.DEMO_ADMIN_PASSWORD = process.env.DEMO_ADMIN_PASSWORD || 'TestAdminPass#901';
@@ -18,7 +20,7 @@ process.env.DEMO_WARRANTY_PASSWORD = process.env.DEMO_WARRANTY_PASSWORD || 'Test
 
 const { spawnSync } = require('child_process');
 const path = require('path');
-const mongoose = require('mongoose');
+const { isDbConnected } = require('./src/config/db');
 const { getValidatedDemoCredentials } = require('./src/demo/demoStore');
 const app = require('./src/server');
 
@@ -58,15 +60,15 @@ const runSuite = async () => {
 
   try {
     // 1. Health & Runtime Mode Check
-    assert(mongoose.connection.readyState === 0, 'Mongoose connection must remain disconnected (0) in DEMO_MODE=true');
+    assert(isDbConnected() === false, 'SQL Server connection must remain disconnected in DEMO_MODE=true');
     const healthRes = await apiCall('GET', '/api/health');
     const health = healthRes.data;
     assert(healthRes.status === 200, `Health HTTP status expected 200, got ${healthRes.status}`);
     assert(health.status === 'healthy', 'Health must be healthy');
     assert(health.mode === 'DEMO', 'Mode must be DEMO');
     assert(health.ephemeral === true, 'Ephemeral must be true');
-    assert(health.database?.readyState === 0, 'MongoDB readyState must remain 0');
-    console.log('[PASS] 1. Express app loaded in DEMO_MODE=true with zero MongoDB connection.');
+    assert(health.database?.readyState === 0, 'Database readyState must remain 0');
+    console.log('[PASS] 1. Express app loaded in DEMO_MODE=true with zero database connection.');
 
     // Root health check returns JSON with mode DEMO
     const rootProbe = await apiCall('GET', '/', null, null, { Accept: 'application/json' });

@@ -17,35 +17,37 @@ const errorHandler = (err, req, res, _next) => {
     stack: err?.stack,
   });
 
-  // Mongoose bad ObjectId
-  if (err?.name === 'CastError') {
+  // SQL Server invalid syntax / conversion failed (e.g., malformed UNIQUEIDENTIFIER)
+  const sqlNumber = err?.number ?? err?.originalError?.info?.number ?? err?.precedingErrors?.[0]?.number;
+  if (sqlNumber === 8169 || err?.name === 'CastError') {
     return res.status(404).json({
       success: false,
       requestId,
-      message: `Resource not found with id of ${sanitizeString(String(err.value || ''))}`,
+      message: `Resource not found with invalid identifier.`,
     });
   }
 
-  // Mongoose duplicate key
-  if (err?.code === 11000) {
-    const field = Object.keys(err.keyValue || {})[0] || 'field';
-    const value = err.keyValue?.[field] ?? '';
-    return res.status(400).json({
+  // SQL Server unique key / unique index violation (2627, 2601)
+  if (sqlNumber === 2627 || sqlNumber === 2601) {
+    return res.status(409).json({
       success: false,
       requestId,
-      message: `Duplicate field value entered: ${field} '${sanitizeString(String(value))}' already exists.`,
-      field,
+      message: 'Duplicate record violates a unique constraint.',
     });
   }
 
-  // Mongoose validation error
-  if (err?.name === 'ValidationError') {
-    const messages = Object.values(err.errors || {}).map((val) => val.message);
-    return res.status(400).json({
+  // SQL Server connection / configuration error
+  if (
+    err?.name === 'ConnectionError' ||
+    err?.name === 'MssqlConfigError' ||
+    err?.code === 'ESOCKET' ||
+    err?.code === 'ECONNRESET' ||
+    err?.code === 'ELOGIN'
+  ) {
+    return res.status(503).json({
       success: false,
       requestId,
-      message: messages.join('. '),
-      errors: messages,
+      message: 'Database service is temporarily unavailable. Please verify SQL Server connectivity.',
     });
   }
 

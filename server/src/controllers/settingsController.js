@@ -1,7 +1,7 @@
-const Settings = require('../models/Settings');
-const InventoryRecord = require('../models/InventoryRecord');
-const StockTransaction = require('../models/StockTransaction');
-const User = require('../models/User');
+const settingsRepository = require('../repositories/settingsRepository');
+const userRepository = require('../repositories/userRepository');
+const inventoryRepository = require('../repositories/inventoryRepository');
+const stockTransactionRepository = require('../repositories/stockTransactionRepository');
 const { PREDEFINED_PROGRAMS } = require('../config/constants');
 
 // @desc    Get system settings
@@ -9,20 +9,17 @@ const { PREDEFINED_PROGRAMS } = require('../config/constants');
 // @access  Private
 const getSettings = async (req, res, next) => {
   try {
-    let settings = await Settings.findOne();
-    if (!settings) {
-      settings = await Settings.create({
-        companyName: 'VISTEON',
-        allowedPrograms: PREDEFINED_PROGRAMS,
-        defaultBoxPrefix: 'BOX-',
-        lowStockThreshold: 10,
-      });
-    }
+    const settings = await settingsRepository.createOrGetSettings({
+      companyName: 'VISTEON',
+      allowedPrograms: PREDEFINED_PROGRAMS,
+      defaultBoxPrefix: 'BOX-',
+      lowStockThreshold: 10,
+    });
 
     const [userCount, inventoryCount, txnCount] = await Promise.all([
-      User.countDocuments({ active: true }),
-      InventoryRecord.countDocuments({ active: true }),
-      StockTransaction.countDocuments(),
+      userRepository.countActiveUsers(),
+      inventoryRepository.countActiveRecords(),
+      stockTransactionRepository.countAllTransactions(),
     ]);
 
     res.json({
@@ -46,22 +43,18 @@ const getSettings = async (req, res, next) => {
 // @access  Private/Admin
 const updateSettings = async (req, res, next) => {
   try {
-    let settings = await Settings.findOne();
-    if (!settings) {
-      settings = new Settings();
-    }
+    const { companyName, companyLogo, defaultBoxPrefix, lowStockThreshold, allowedPrograms } = req.body || {};
 
-    const { companyName, companyLogo, defaultBoxPrefix, lowStockThreshold, allowedPrograms } = req.body;
-
-    if (companyName) settings.companyName = companyName.trim();
-    if (companyLogo !== undefined) settings.companyLogo = companyLogo;
-    if (defaultBoxPrefix) settings.defaultBoxPrefix = defaultBoxPrefix.trim().toUpperCase();
-    if (lowStockThreshold !== undefined) settings.lowStockThreshold = Number(lowStockThreshold);
+    const updates = {};
+    if (companyName) updates.companyName = String(companyName).trim();
+    if (companyLogo !== undefined) updates.companyLogo = companyLogo;
+    if (defaultBoxPrefix) updates.defaultBoxPrefix = String(defaultBoxPrefix).trim().toUpperCase();
+    if (lowStockThreshold !== undefined) updates.lowStockThreshold = Number(lowStockThreshold);
     if (allowedPrograms && Array.isArray(allowedPrograms)) {
-      settings.allowedPrograms = allowedPrograms;
+      updates.allowedPrograms = allowedPrograms;
     }
 
-    await settings.save();
+    const settings = await settingsRepository.updateSettings(updates);
 
     res.json({
       success: true,

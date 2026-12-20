@@ -2,10 +2,9 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const rateLimit = require('express-rate-limit');
-const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
-const connectDB = require('./config/db');
+const { connectDB, closeDB, getDbHealth } = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
 const requestLogger = require('./middleware/requestLogger');
 const { isDemoMode } = require('./config/runtimeMode');
@@ -42,7 +41,7 @@ if (DEMO_ACTIVE) {
   try {
     const { ensureDemoInitialized } = require('./demo/demoStore');
     ensureDemoInitialized();
-    logInfo('STARTUP', 'DEMO_MODE=true active — MongoDB connection and seeding disabled (ephemeral in-memory mode)', {
+    logInfo('STARTUP', 'DEMO_MODE=true active — SQL Server connection and seeding disabled (ephemeral in-memory mode)', {
       mode: 'DEMO',
     });
   } catch (demoErr) {
@@ -57,9 +56,9 @@ if (DEMO_ACTIVE) {
     throw demoErr;
   }
 } else {
-  // Connect to MongoDB (Production / Local DB Mode)
+  // Connect to Microsoft SQL Server (Production / Local DB Mode)
   connectDB().then(async () => {
-    // Idempotent initial seed check: ensure default accounts exist without overwriting production data
+    // Idempotent initial seed check: ensure schema, default settings, and 5 fixed accounts exist without overwriting existing data
     try {
       const seedDatabase = require('./utils/seedData');
       await seedDatabase({ forceReset: false });
@@ -69,9 +68,9 @@ if (DEMO_ACTIVE) {
       });
     }
   }).catch((err) => {
-    logError('DATABASE', 'Initial MongoDB connection failure at startup', {
+    logError('DATABASE', 'Initial MSSQL connection failure at startup', {
       errorName: err?.name || 'DatabaseError',
-      errorMessage: err?.message || 'Database connection failed',
+      errorMessage: err?.message || 'Microsoft SQL Server connection failed',
     });
   });
 }
@@ -157,7 +156,7 @@ app.get('/', (req, res) => {
 });
 
 // 2. Comprehensive Health Check (GET /api/health)
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   if (DEMO_ACTIVE) {
     const { ensureDemoInitialized } = require('./demo/demoStore');
     const demoState = ensureDemoInitialized();
@@ -172,6 +171,7 @@ app.get('/api/health', (req, res) => {
       demoInitializedAt: demoState.initializedAt,
       demoLastResetAt: demoState.lastResetAt,
       database: {
+        engine: 'disabled',
         status: 'disabled-demo-mode',
         readyState: 0,
         name: null,
@@ -180,14 +180,8 @@ app.get('/api/health', (req, res) => {
     });
   }
 
-  const readyState = mongoose.connection.readyState;
-  const stateMap = {
-    0: 'disconnected',
-    1: 'connected',
-    2: 'connecting',
-    3: 'disconnecting',
-  };
-  const isConnected = readyState === 1;
+  const dbHealth = await getDbHealth();
+  const isConnected = dbHealth.readyState === 1;
 
   const healthData = {
     status: isConnected ? 'healthy' : 'unhealthy',
@@ -197,10 +191,12 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     database: {
-      status: stateMap[readyState] || 'unknown',
-      readyState,
-      name: mongoose.connection.name || 'visteon_inventory',
-      host: mongoose.connection.host || 'unknown',
+      engine: 'mssql',
+      status: dbHealth.status,
+      readyState: dbHealth.readyState,
+      name: dbHealth.name,
+      host: dbHealth.host,
+      ...(dbHealth.error ? { error: dbHealth.error } : {}),
     },
   };
 
@@ -270,9 +266,8 @@ const gracefulShutdown = async (signal, exitCode = 0) => {
         httpServer.close(() => resolve());
       });
     }
-    if (!DEMO_ACTIVE && mongoose.connection.readyState !== 0) {
-      await mongoose.connection.close();
-      logInfo('DATABASE', 'MongoDB connection closed cleanly during shutdown');
+    if (!DEMO_ACTIVE) {
+      await closeDB();
     }
   } catch (shutdownErr) {
     logError('SHUTDOWN', 'Error encountered while closing resources during shutdown', {

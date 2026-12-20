@@ -1,5 +1,5 @@
-const mongoose = require('mongoose');
-const User = require('../models/User');
+const userRepo = require('../repositories/userRepository');
+const { isValidUuid } = require('../config/db');
 const { USER_ROLES, ROLE_TO_TEAM } = require('../config/constants');
 const { extractBearerToken, verifyAccessToken } = require('../config/jwtConfig');
 const { setRequestActorContext, logWarn } = require('../config/logger');
@@ -22,7 +22,7 @@ const protect = async (req, res, next) => {
   try {
     const decoded = verifyAccessToken(token, { demo: false });
 
-    if (!mongoose.Types.ObjectId.isValid(decoded.sub)) {
+    if (!isValidUuid(decoded.sub)) {
       logWarn('AUTH', 'Authentication failed: Invalid subject claim', {
         method: req.method,
         path: req.path,
@@ -34,7 +34,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    const user = await User.findById(decoded.sub).select('-password');
+    const user = await userRepo.findById(decoded.sub, { includePassword: false });
 
     if (!user) {
       logWarn('AUTH', 'Authentication failed: Subject user not found', {
@@ -118,14 +118,11 @@ const authorize = (...roles) => {
       });
       return res.status(403).json({
         success: false,
-        message: `User role '${req.user?.role}' is not authorized to perform this action.`,
+        message: `User role '${req.user ? req.user.role : 'unknown'}' is not authorized to access this route`,
       });
     }
     next();
   };
 };
 
-module.exports = {
-  protect,
-  authorize,
-};
+module.exports = { protect, authorize };

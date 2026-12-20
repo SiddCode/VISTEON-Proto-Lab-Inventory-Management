@@ -1,11 +1,10 @@
-const TeamStorageLocation = require('../models/TeamStorageLocation');
-const TeamInventory = require('../models/TeamInventory');
-const StockTransaction = require('../models/StockTransaction');
+const teamLocationRepository = require('../repositories/teamLocationRepository');
+const teamInventoryRepository = require('../repositories/teamInventoryRepository');
+const { isUniqueConstraintError } = require('../config/db');
 const {
   INVENTORY_TEAMS,
   WIP_ROLES,
   TEAM_DISPLAY_TO_KEY,
-  TRANSACTION_TYPES,
 } = require('../config/constants');
 const { logInfo } = require('../config/logger');
 
@@ -65,29 +64,6 @@ const resolveLocationTeamScope = (req, requestedTeam, { isWrite = false } = {}) 
   return expectedOwnTeam;
 };
 
-// Helper: count active components stored per (rackUpper, pinUpper) for one team
-const getOccupancyMaps = async (owningTeam) => {
-  const balances = await TeamInventory.find(
-    { owningTeam, active: true, availableQuantity: { $gt: 0 }, locationStatus: 'ASSIGNED' },
-    'rack pin availableQuantity'
-  ).lean();
-
-  const rackCounts = new Map();
-  const pinCounts = new Map();
-
-  for (const b of balances) {
-    const rKey = (b.rack || '').trim().toUpperCase();
-    const pKey = (b.pin || '').trim().toUpperCase();
-    if (!rKey || rKey === 'LOCATION PENDING') continue;
-    rackCounts.set(rKey, (rackCounts.get(rKey) || 0) + 1);
-    if (pKey && pKey !== 'LOCATION PENDING') {
-      const combo = `${rKey}::${pKey}`;
-      pinCounts.set(combo, (pinCounts.get(combo) || 0) + 1);
-    }
-  }
-  return { rackCounts, pinCounts };
-};
-
 // @desc    List storage Racks & Pins for an inventory team (with occupancy counts)
 // @route   GET /api/team-locations
 // @access  Private (All 5 accounts, strictly scoped)
@@ -97,14 +73,9 @@ const getTeamLocations = async (req, res, next) => {
     const owningTeam = resolveLocationTeamScope(req, team, { isWrite: false });
     const effectiveIncludeInactive = req.user.role === 'ADMIN' && includeInactive === 'true';
 
-    const query = { owningTeam };
-    if (!effectiveIncludeInactive) {
-      query.active = true;
-    }
-
     const [racksRaw, { rackCounts, pinCounts }] = await Promise.all([
-      TeamStorageLocation.find(query).sort({ normalizedName: 1 }).lean(),
-      getOccupancyMaps(owningTeam),
+      teamLocationRepository.findRacks({ owningTeam, includeInactive: effectiveIncludeInactive }),
+      teamInventoryRepository.getOccupancyMaps(owningTeam),
     ]);
 
     const racks = racksRaw.map((r) => {
@@ -147,7 +118,7 @@ const createRack = async (req, res, next) => {
   try {
     const { team, name, description = '', pins = [], active = true } = req.body || {};
     const owningTeam = resolveLocationTeamScope(req, team, { isWrite: true });
-    const isActive = active === false || active === 'false' || active === 0 || active === '0' ? false : true;
+    const isActive = !(active === false || active === 'false' || active === 0 || active === '0');
 
     const cleanName = name ? String(name).trim() : '';
     if (!cleanName || cleanName.toUpperCase() === 'LOCATION PENDING') {
@@ -157,10 +128,7 @@ const createRack = async (req, res, next) => {
       });
     }
 
-    const existing = await TeamStorageLocation.findOne({
-      owningTeam,
-      normalizedName: cleanName.toUpperCase(),
-    });
+    const existing = await teamLocationRepository.findRackByTeamAndName(owningTeam, cleanName.toUpperCase());
     if (existing) {
       return res.status(409).json({
         success: false,
@@ -186,15 +154,13 @@ const createRack = async (req, res, next) => {
       }
     }
 
-    const created = await TeamStorageLocation.create({
+    const created = await teamLocationRepository.createRackWithPins({
       owningTeam,
       name: cleanName,
-      normalizedName: cleanName.toUpperCase(),
       description: String(description || '').trim(),
       pins: cleanPins,
       active: isActive,
-      createdBy: req.user._id,
-      updatedBy: req.user._id,
+      userId: req.user._id,
     });
 
     logInfo('RACK_LOCATION', 'Storage rack created', {
@@ -214,7 +180,7 @@ const createRack = async (req, res, next) => {
     if (err.statusCode) {
       return res.status(err.statusCode).json({ success: false, message: err.message });
     }
-    if (err.code === 11000) {
+    if (isUniqueConstraintError(err)) {
       return res.status(409).json({
         success: false,
         message: 'Duplicate Rack name for this team.',
@@ -229,7 +195,7 @@ const createRack = async (req, res, next) => {
 // @access  Private (ADMIN only)
 const updateRack = async (req, res, next) => {
   try {
-    const rackDoc = await TeamStorageLocation.findById(req.params.rackId);
+    const rackDoc = await teamLocationRepository.findRackById(req.params.rackId);
     if (!rackDoc) {
       return res.status(404).json({ success: false, message: 'Rack location not found.' });
     }
@@ -239,89 +205,54 @@ const updateRack = async (req, res, next) => {
     const { name, description, active } = req.body || {};
     const oldName = rackDoc.name;
 
-    // Deactivation is permitted even when stock exists (existing assignments & stock remain intact)
+    let nextActive;
     if (active !== undefined) {
-      rackDoc.active = !(active === false || active === 'false' || active === 0 || active === '0');
+      nextActive = !(active === false || active === 'false' || active === 0 || active === '0');
     }
 
-    if (description !== undefined) {
-      rackDoc.description = String(description).trim();
-    }
-
-    let renamed = false;
+    let nextName;
     if (name !== undefined && String(name).trim() !== oldName) {
-      const nextName = String(name).trim();
-      if (!nextName || nextName.toUpperCase() === 'LOCATION PENDING') {
+      const candidateName = String(name).trim();
+      if (!candidateName || candidateName.toUpperCase() === 'LOCATION PENDING') {
         return res.status(400).json({
           success: false,
           message: 'A valid non-empty Rack name is required.',
         });
       }
-      const dup = await TeamStorageLocation.findOne({
-        owningTeam: rackDoc.owningTeam,
-        normalizedName: nextName.toUpperCase(),
-        _id: { $ne: rackDoc._id },
-      });
+      const dup = await teamLocationRepository.findRackByTeamAndName(
+        rackDoc.owningTeam,
+        candidateName.toUpperCase(),
+        rackDoc._id
+      );
       if (dup) {
         return res.status(409).json({
           success: false,
-          message: `Another Rack named '${nextName}' already exists for ${rackDoc.owningTeam}.`,
+          message: `Another Rack named '${candidateName}' already exists for ${rackDoc.owningTeam}.`,
         });
       }
-      rackDoc.name = nextName;
-      rackDoc.normalizedName = nextName.toUpperCase();
-      renamed = true;
+      nextName = candidateName;
     }
 
-    rackDoc.updatedBy = req.user._id;
-    await rackDoc.save();
-
-    // If Rack renamed, update TeamInventory records for this team ONLY (never InventoryRecord)
-    if (renamed) {
-      const affected = await TeamInventory.find({
-        owningTeam: rackDoc.owningTeam,
-        rack: oldName,
-        locationStatus: 'ASSIGNED',
-      });
-      const now = new Date();
-      for (const bal of affected) {
-        bal.rack = rackDoc.name;
-        bal.assignedLocation = `${rackDoc.name} / ${bal.pin}`;
-        bal.locationHistory.push({
-          action: 'RACK_RENAMED',
-          fromRack: oldName,
-          fromPin: bal.pin,
-          toRack: rackDoc.name,
-          toPin: bal.pin,
-          remarks: `Rack renamed in ${rackDoc.owningTeam} configuration`,
-          changedBy: req.user._id,
-          changedByName: req.user.name,
-          changedAt: now,
-        });
-        await bal.save();
-      }
-      await StockTransaction.updateMany(
-        {
-          destinationTeam: rackDoc.owningTeam,
-          destinationRack: oldName,
-          type: { $in: [TRANSACTION_TYPES.TRANSFER_IN, TRANSACTION_TYPES.OUTWARD] },
-        },
-        { $set: { destinationRack: rackDoc.name } }
-      );
-    }
+    const { rack: updated, renamed } = await teamLocationRepository.updateRackAndSyncBalances({
+      rackId: rackDoc._id,
+      name: nextName,
+      description,
+      active: nextActive,
+      user: req.user,
+    });
 
     logInfo('RACK_LOCATION', 'Storage rack updated', {
       operation: renamed ? 'RACK_RENAMED' : 'UPDATE_RACK',
-      team: rackDoc.owningTeam,
-      rackName: rackDoc.name,
-      active: rackDoc.active,
+      team: updated.owningTeam,
+      rackName: updated.name,
+      active: updated.active,
       actorId: req.user ? String(req.user._id) : null,
     });
 
     res.json({
       success: true,
-      message: `Rack '${rackDoc.name}' updated cleanly.`,
-      rack: rackDoc,
+      message: `Rack '${updated.name}' updated cleanly.`,
+      rack: updated,
     });
   } catch (err) {
     if (err.statusCode) {
@@ -333,17 +264,17 @@ const updateRack = async (req, res, next) => {
 
 // @desc    Delete an empty Rack location
 // @route   DELETE /api/team-locations/racks/:rackId
-// @access  Private (Team owner or ADMIN)
+// @access  Private (ADMIN only)
 const deleteRack = async (req, res, next) => {
   try {
-    const rackDoc = await TeamStorageLocation.findById(req.params.rackId);
+    const rackDoc = await teamLocationRepository.findRackById(req.params.rackId);
     if (!rackDoc) {
       return res.status(404).json({ success: false, message: 'Rack location not found.' });
     }
 
     resolveLocationTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
-    const { rackCounts } = await getOccupancyMaps(rackDoc.owningTeam);
+    const { rackCounts } = await teamInventoryRepository.getOccupancyMaps(rackDoc.owningTeam);
     const count = rackCounts.get(rackDoc.normalizedName) || 0;
     if (count > 0) {
       return res.status(400).json({
@@ -352,7 +283,7 @@ const deleteRack = async (req, res, next) => {
       });
     }
 
-    await TeamStorageLocation.deleteOne({ _id: rackDoc._id });
+    await teamLocationRepository.deleteRackById(rackDoc._id);
 
     logInfo('RACK_LOCATION', 'Empty storage rack deleted', {
       operation: 'DELETE_RACK',
@@ -375,10 +306,10 @@ const deleteRack = async (req, res, next) => {
 
 // @desc    Add a Pin under a Rack for a team
 // @route   POST /api/team-locations/racks/:rackId/pins
-// @access  Private (Team owner or ADMIN)
+// @access  Private (ADMIN only)
 const addPin = async (req, res, next) => {
   try {
-    const rackDoc = await TeamStorageLocation.findById(req.params.rackId);
+    const rackDoc = await teamLocationRepository.findRackById(req.params.rackId);
     if (!rackDoc) {
       return res.status(404).json({ success: false, message: 'Rack location not found.' });
     }
@@ -404,30 +335,35 @@ const addPin = async (req, res, next) => {
       });
     }
 
-    rackDoc.pins.push({
+    const updatedRack = await teamLocationRepository.addPinToRack({
+      rackId: rackDoc._id,
       code: cleanCode,
-      normalizedCode: cleanCode.toUpperCase(),
       active: true,
+      userId: req.user._id,
     });
-    rackDoc.updatedBy = req.user._id;
-    await rackDoc.save();
 
     logInfo('RACK_LOCATION', 'Storage bin/pin added', {
       operation: 'CREATE_PIN',
-      team: rackDoc.owningTeam,
-      rackName: rackDoc.name,
+      team: updatedRack.owningTeam,
+      rackName: updatedRack.name,
       pinCode: cleanCode,
       actorId: req.user ? String(req.user._id) : null,
     });
 
     res.status(201).json({
       success: true,
-      message: `${subLabel} '${cleanCode}' added under ${rackDoc.name}.`,
-      rack: rackDoc,
+      message: `${subLabel} '${cleanCode}' added under ${updatedRack.name}.`,
+      rack: updatedRack,
     });
   } catch (err) {
     if (err.statusCode) {
       return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
+    if (isUniqueConstraintError(err)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Duplicate Pin/Bin under this Rack.',
+      });
     }
     next(err);
   }
@@ -435,10 +371,10 @@ const addPin = async (req, res, next) => {
 
 // @desc    Edit Pin code or disable an unused Pin
 // @route   PATCH /api/team-locations/racks/:rackId/pins/:pinId
-// @access  Private (Team owner or ADMIN)
+// @access  Private (ADMIN only)
 const updatePin = async (req, res, next) => {
   try {
-    const rackDoc = await TeamStorageLocation.findById(req.params.rackId);
+    const rackDoc = await teamLocationRepository.findRackById(req.params.rackId);
     if (!rackDoc) {
       return res.status(404).json({ success: false, message: 'Rack location not found.' });
     }
@@ -446,7 +382,7 @@ const updatePin = async (req, res, next) => {
     resolveLocationTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
     const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
-    const pinDoc = rackDoc.pins.id(req.params.pinId);
+    const pinDoc = (rackDoc.pins || []).find((p) => String(p._id) === String(req.params.pinId));
     if (!pinDoc) {
       return res.status(404).json({ success: false, message: `${subLabel} not found under this Rack.` });
     }
@@ -455,8 +391,9 @@ const updatePin = async (req, res, next) => {
     const oldCode = pinDoc.code;
     const oldCombo = `${rackDoc.normalizedName}::${pinDoc.normalizedCode}`;
 
+    let nextActive;
     if (active === false && pinDoc.active !== false) {
-      const { pinCounts } = await getOccupancyMaps(rackDoc.owningTeam);
+      const { pinCounts } = await teamInventoryRepository.getOccupancyMaps(rackDoc.owningTeam);
       const count = pinCounts.get(oldCombo) || 0;
       if (count > 0) {
         return res.status(400).json({
@@ -464,86 +401,54 @@ const updatePin = async (req, res, next) => {
           message: `Cannot disable ${subLabel} '${oldCode}' in ${rackDoc.name}: ${count} component balance(s) are currently assigned to this ${subLabel}. Relocate them first.`,
         });
       }
-      pinDoc.active = false;
+      nextActive = false;
     } else if (active === true) {
-      pinDoc.active = true;
+      nextActive = true;
     }
 
-    let renamed = false;
+    let nextCode;
     if (code !== undefined && String(code).trim() !== oldCode) {
-      const nextCode = String(code).trim();
-      if (!nextCode || nextCode.toUpperCase() === 'LOCATION PENDING') {
+      const candidateCode = String(code).trim();
+      if (!candidateCode || candidateCode.toUpperCase() === 'LOCATION PENDING') {
         return res.status(400).json({
           success: false,
           message: `A valid non-empty ${subLabel} number/code is required.`,
         });
       }
-      const dup = rackDoc.pins.find(
-        (p) => p.normalizedCode === nextCode.toUpperCase() && String(p._id) !== String(pinDoc._id)
+      const dup = (rackDoc.pins || []).find(
+        (p) => p.normalizedCode === candidateCode.toUpperCase() && String(p._id) !== String(pinDoc._id)
       );
       if (dup) {
         return res.status(409).json({
           success: false,
-          message: `${subLabel} '${nextCode}' already exists under Rack '${rackDoc.name}'.`,
+          message: `${subLabel} '${candidateCode}' already exists under Rack '${rackDoc.name}'.`,
         });
       }
-      pinDoc.code = nextCode;
-      pinDoc.normalizedCode = nextCode.toUpperCase();
-      renamed = true;
+      nextCode = candidateCode;
     }
 
-    rackDoc.updatedBy = req.user._id;
-    await rackDoc.save();
-
-    if (renamed) {
-      const affected = await TeamInventory.find({
-        owningTeam: rackDoc.owningTeam,
-        rack: rackDoc.name,
-        pin: oldCode,
-        locationStatus: 'ASSIGNED',
-      });
-      const now = new Date();
-      for (const bal of affected) {
-        bal.pin = pinDoc.code;
-        bal.bin = pinDoc.code;
-        bal.assignedLocation = `${rackDoc.name} / ${pinDoc.code}`;
-        bal.locationHistory.push({
-          action: 'PIN_RENAMED',
-          fromRack: rackDoc.name,
-          fromPin: oldCode,
-          toRack: rackDoc.name,
-          toPin: pinDoc.code,
-          remarks: `${subLabel} renamed under ${rackDoc.name} (${rackDoc.owningTeam})`,
-          changedBy: req.user._id,
-          changedByName: req.user.name,
-          changedAt: now,
-        });
-        await bal.save();
-      }
-      await StockTransaction.updateMany(
-        {
-          destinationTeam: rackDoc.owningTeam,
-          destinationRack: rackDoc.name,
-          destinationPin: oldCode,
-          type: { $in: [TRANSACTION_TYPES.TRANSFER_IN, TRANSACTION_TYPES.OUTWARD] },
-        },
-        { $set: { destinationPin: pinDoc.code } }
-      );
-    }
+    const { rack: updatedRack, pin: updatedPin, renamed } = await teamLocationRepository.updatePinAndSyncBalances({
+      rackId: rackDoc._id,
+      pinId: pinDoc._id,
+      code: nextCode,
+      active: nextActive,
+      user: req.user,
+      subLabel,
+    });
 
     logInfo('RACK_LOCATION', 'Storage bin/pin updated', {
       operation: renamed ? 'PIN_RENAMED' : 'UPDATE_PIN',
-      team: rackDoc.owningTeam,
-      rackName: rackDoc.name,
-      pinCode: pinDoc.code,
-      active: pinDoc.active,
+      team: updatedRack.owningTeam,
+      rackName: updatedRack.name,
+      pinCode: updatedPin.code,
+      active: updatedPin.active,
       actorId: req.user ? String(req.user._id) : null,
     });
 
     res.json({
       success: true,
-      message: `${subLabel} '${pinDoc.code}' updated under ${rackDoc.name}.`,
-      rack: rackDoc,
+      message: `${subLabel} '${updatedPin.code}' updated under ${updatedRack.name}.`,
+      rack: updatedRack,
     });
   } catch (err) {
     if (err.statusCode) {
@@ -555,10 +460,10 @@ const updatePin = async (req, res, next) => {
 
 // @desc    Delete an empty Pin under a Rack
 // @route   DELETE /api/team-locations/racks/:rackId/pins/:pinId
-// @access  Private (Team owner or ADMIN)
+// @access  Private (ADMIN only)
 const deletePin = async (req, res, next) => {
   try {
-    const rackDoc = await TeamStorageLocation.findById(req.params.rackId);
+    const rackDoc = await teamLocationRepository.findRackById(req.params.rackId);
     if (!rackDoc) {
       return res.status(404).json({ success: false, message: 'Rack location not found.' });
     }
@@ -566,12 +471,12 @@ const deletePin = async (req, res, next) => {
     resolveLocationTeamScope(req, rackDoc.owningTeam, { isWrite: true });
 
     const subLabel = rackDoc.owningTeam === 'WIP_PROTO' ? 'Bin' : 'Pin';
-    const pinDoc = rackDoc.pins.id(req.params.pinId);
+    const pinDoc = (rackDoc.pins || []).find((p) => String(p._id) === String(req.params.pinId));
     if (!pinDoc) {
       return res.status(404).json({ success: false, message: `${subLabel} not found under this Rack.` });
     }
 
-    const { pinCounts } = await getOccupancyMaps(rackDoc.owningTeam);
+    const { pinCounts } = await teamInventoryRepository.getOccupancyMaps(rackDoc.owningTeam);
     const count = pinCounts.get(`${rackDoc.normalizedName}::${pinDoc.normalizedCode}`) || 0;
     if (count > 0) {
       return res.status(400).json({
@@ -580,9 +485,11 @@ const deletePin = async (req, res, next) => {
       });
     }
 
-    pinDoc.deleteOne();
-    rackDoc.updatedBy = req.user._id;
-    await rackDoc.save();
+    const updatedRack = await teamLocationRepository.deletePinFromRack({
+      rackId: rackDoc._id,
+      pinId: pinDoc._id,
+      userId: req.user._id,
+    });
 
     logInfo('RACK_LOCATION', 'Storage bin/pin deleted', {
       operation: 'DELETE_PIN',
@@ -595,7 +502,7 @@ const deletePin = async (req, res, next) => {
     res.json({
       success: true,
       message: `${subLabel} '${pinDoc.code}' deleted from ${rackDoc.name}.`,
-      rack: rackDoc,
+      rack: updatedRack,
     });
   } catch (err) {
     if (err.statusCode) {

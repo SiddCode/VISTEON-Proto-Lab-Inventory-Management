@@ -50,7 +50,7 @@ const sanitizeMeta = (value, depth = 0, seen = new WeakSet()) => {
     if (depth >= MAX_DEPTH) return '[MaxDepth]';
     seen.add(value);
 
-    // Mongoose ObjectId-like objects
+    // Handle custom object IDs with toHexString cleanly
     if (typeof value.toHexString === 'function') {
       return value.toHexString();
     }

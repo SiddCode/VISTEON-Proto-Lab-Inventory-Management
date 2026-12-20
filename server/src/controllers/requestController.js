@@ -1,12 +1,11 @@
-const ComponentRequest = require('../models/ComponentRequest');
-const InventoryRecord = require('../models/InventoryRecord');
+const requestRepository = require('../repositories/requestRepository');
+const inventoryRepository = require('../repositories/inventoryRepository');
 const {
   WIP_ROLES,
   WIP_TEAMS,
   ROLE_TO_TEAM,
   REQUEST_STATUSES,
 } = require('../config/constants');
-const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
 const { createTeamNotification } = require('./notificationController');
 const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
 const { logInfo } = require('../config/logger');
@@ -19,196 +18,6 @@ const generateRequestId = () => {
   const ts = Date.now().toString().slice(-5);
   const rand = Math.floor(100 + Math.random() * 900);
   return `REQ-${yy}${mm}${dd}-${ts}-${rand}`;
-};
-
-/**
- * Ensures any legacy single-item request created before the parent+items schema
- * has its equivalent single line item in `requestDoc.items`.
- */
-const ensureItemsInitialized = async (requestDoc, saveIfChanged = false) => {
-  if (!requestDoc) return requestDoc;
-  if ((!requestDoc.items || requestDoc.items.length === 0) && requestDoc.inventoryRecord) {
-    requestDoc.items = [
-      {
-        inventoryRecord: requestDoc.inventoryRecord,
-        partNumber: requestDoc.partNumber || 'UNKNOWN',
-        mpn: requestDoc.mpn || 'N/A',
-        trackingId: requestDoc.trackingId || 'N/A',
-        barcode: requestDoc.barcode || '',
-        program: requestDoc.program || 'N/A',
-        rack: requestDoc.rack || '',
-        bin: requestDoc.bin || '',
-        storageBox: requestDoc.storageBox || '',
-        requestedQuantity: requestDoc.requestedQuantity || 1,
-        acceptedQuantity: requestDoc.acceptedQuantity || 0,
-        issuedQuantity: requestDoc.issuedQuantity || 0,
-        status: requestDoc.status || REQUEST_STATUSES.PENDING,
-        rejectionReason: requestDoc.rejectionReason || '',
-        flaRemarks: requestDoc.flaRemarks || '',
-        reviewedBy: requestDoc.reviewedBy || null,
-        reviewedByName: requestDoc.reviewedByName || '',
-        reviewedAt: requestDoc.reviewedAt || null,
-        issuedBy: requestDoc.issuedBy || null,
-        issuedByName: requestDoc.issuedByName || '',
-        issuedAt: requestDoc.issuedAt || null,
-        issueHistory: requestDoc.issueHistory || [],
-      },
-    ];
-    requestDoc.itemCount = 1;
-    if (saveIfChanged && typeof requestDoc.save === 'function') {
-      await requestDoc.save();
-    }
-  }
-  return requestDoc;
-};
-
-/**
- * Recomputes parent ComponentRequest aggregate quantities and overall status
- * deterministically from all child items[].
- */
-const recomputeParentFromItems = (requestDoc) => {
-  const items = requestDoc.items || [];
-  if (items.length === 0) return requestDoc;
-
-  let reqSum = 0;
-  let accSum = 0;
-  let issSum = 0;
-
-  let hasPending = false;
-  let hasAccepted = false;
-  let hasPartial = false;
-  let hasIssued = false;
-  let hasRejected = false;
-  let hasCancelled = false;
-
-  for (const item of items) {
-    reqSum += item.requestedQuantity || 0;
-    accSum += item.acceptedQuantity || 0;
-    issSum += item.issuedQuantity || 0;
-
-    switch (item.status) {
-      case REQUEST_STATUSES.PENDING:
-        hasPending = true;
-        break;
-      case REQUEST_STATUSES.ACCEPTED:
-        hasAccepted = true;
-        break;
-      case REQUEST_STATUSES.PARTIALLY_ISSUED:
-        hasPartial = true;
-        break;
-      case REQUEST_STATUSES.ISSUED:
-        hasIssued = true;
-        break;
-      case REQUEST_STATUSES.REJECTED:
-        hasRejected = true;
-        break;
-      case REQUEST_STATUSES.CANCELLED:
-        hasCancelled = true;
-        break;
-      default:
-        break;
-    }
-  }
-
-  requestDoc.itemCount = items.length;
-  requestDoc.requestedQuantity = reqSum;
-  requestDoc.acceptedQuantity = accSum;
-  requestDoc.issuedQuantity = issSum;
-
-  if (hasAccepted || hasPartial || hasPending) {
-    requestDoc.status = (hasAccepted || hasPartial)
-      ? REQUEST_STATUSES.ACCEPTED
-      : REQUEST_STATUSES.PENDING;
-  } else if (hasIssued) {
-    requestDoc.status = REQUEST_STATUSES.ISSUED;
-  } else if (hasRejected && !hasCancelled) {
-    requestDoc.status = REQUEST_STATUSES.REJECTED;
-  } else if (hasCancelled) {
-    requestDoc.status = REQUEST_STATUSES.CANCELLED;
-  }
-
-  return requestDoc;
-};
-
-const populateRequestQuery = (query) =>
-  query
-    .populate('inventoryRecord', 'partNumber mpn trackingId barcode program availableQuantity minStockThreshold rack bin storageBox trackingMode')
-    .populate('items.inventoryRecord', 'partNumber mpn trackingId barcode program availableQuantity minStockThreshold rack bin storageBox trackingMode')
-    .populate('requestedBy', 'name email team')
-    .populate('reviewedBy', 'name email team')
-    .populate('issuedBy', 'name email team');
-
-/**
- * Hydrates populated `inventoryRecord` and `items[].inventoryRecord` on request documents
- * with the live combined FLA Central stock across all active lots sharing each Part Number.
- */
-const attachCombinedPartStock = async (requestDocs) => {
-  const list = Array.isArray(requestDocs) ? requestDocs : [requestDocs];
-  if (list.length === 0) return list;
-
-  const partSet = new Set();
-  for (const r of list) {
-    if (!r) continue;
-    if (r.inventoryRecord?.partNumber) partSet.add(String(r.inventoryRecord.partNumber).trim().toUpperCase());
-    if (r.partNumber && !r.isBulk) partSet.add(String(r.partNumber).trim().toUpperCase());
-    for (const it of r.items || []) {
-      const pn = it.inventoryRecord?.partNumber || it.partNumber;
-      if (pn) partSet.add(String(pn).trim().toUpperCase());
-    }
-  }
-
-  const partSumMap = new Map();
-  const partCountMap = new Map();
-  if (partSet.size > 0) {
-    const agg = await InventoryRecord.aggregate([
-      { $match: { active: true, partNumber: { $in: Array.from(partSet) } } },
-      {
-        $group: {
-          _id: '$partNumber',
-          totalAvailable: { $sum: '$availableQuantity' },
-          lotCount: { $sum: 1 },
-        },
-      },
-    ]);
-    for (const row of agg) {
-      const k = String(row._id || '').trim().toUpperCase();
-      partSumMap.set(k, row.totalAvailable || 0);
-      partCountMap.set(k, row.lotCount || 1);
-    }
-  }
-
-  const hydratedList = list.map((doc) => {
-    if (!doc) return doc;
-    const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
-    if (obj.inventoryRecord && typeof obj.inventoryRecord === 'object') {
-      const k = String(obj.inventoryRecord.partNumber || obj.partNumber || '').trim().toUpperCase();
-      if (partSumMap.has(k)) {
-        obj.inventoryRecord.availableQuantity = partSumMap.get(k);
-        obj.inventoryRecord.recordCount = partCountMap.get(k) || 1;
-        if ((partCountMap.get(k) || 1) > 1) {
-          obj.inventoryRecord.storageBox = `Multiple FLA Lots (${partCountMap.get(k)})`;
-        }
-      }
-    }
-    if (Array.isArray(obj.items)) {
-      obj.items = obj.items.map((it) => {
-        if (it.inventoryRecord && typeof it.inventoryRecord === 'object') {
-          const k = String(it.inventoryRecord.partNumber || it.partNumber || '').trim().toUpperCase();
-          if (partSumMap.has(k)) {
-            it.inventoryRecord.availableQuantity = partSumMap.get(k);
-            it.inventoryRecord.recordCount = partCountMap.get(k) || 1;
-            if ((partCountMap.get(k) || 1) > 1) {
-              it.inventoryRecord.storageBox = `Multiple FLA Lots (${partCountMap.get(k)})`;
-            }
-          }
-        }
-        return it;
-      });
-    }
-    return obj;
-  });
-
-  return Array.isArray(requestDocs) ? hydratedList : hydratedList[0];
 };
 
 /**
@@ -292,11 +101,8 @@ const submitValidatedRequest = async ({
     });
   }
 
-  // Query real-time MongoDB inventory records (never trust frontend stock numbers)
-  const dbRecords = await InventoryRecord.find({
-    _id: { $in: normalizedInputs.map((x) => x.inventoryRecordId) },
-    active: true,
-  });
+  // Query live SQL Server inventory records (never trust frontend stock numbers)
+  const dbRecords = await inventoryRepository.findActiveByIds(normalizedInputs.map((x) => x.inventoryRecordId));
   const dbMap = new Map(dbRecords.map((rec) => [String(rec._id), rec]));
 
   // Aggregate combined FLA Central availability across all active lots sharing each Part Number
@@ -305,7 +111,7 @@ const submitValidatedRequest = async ({
   );
   const allLotsForParts =
     inputPartNumbers.length > 0
-      ? await InventoryRecord.find({ partNumber: { $in: inputPartNumbers }, active: true }).lean()
+      ? await inventoryRepository.findActiveByPartNumbers(inputPartNumbers)
       : [];
   const partAvailabilityMap = new Map();
   for (const lot of allLotsForParts) {
@@ -405,17 +211,16 @@ const submitValidatedRequest = async ({
     .sort()
     .join('|');
 
-  const recentPending = await ComponentRequest.find({
-    requestingTeam: authenticatedTeam,
-    status: REQUEST_STATUSES.PENDING,
-    requestedAt: { $gte: fiveSecondsAgo },
-  }).lean();
+  const recentPending = await requestRepository.findRecentPendingByTeam(authenticatedTeam, fiveSecondsAgo);
 
   for (const cand of recentPending) {
     const candSig =
       cand.items && cand.items.length > 0
-        ? cand.items.map((b) => `${String(b.inventoryRecord)}:${b.requestedQuantity}`).sort().join('|')
-        : `${String(cand.inventoryRecord)}:${cand.requestedQuantity}`;
+        ? cand.items
+            .map((b) => `${String(b.inventoryRecord?._id || b.inventoryRecord)}:${b.requestedQuantity}`)
+            .sort()
+            .join('|')
+        : `${String(cand.inventoryRecord?._id || cand.inventoryRecord)}:${cand.requestedQuantity}`;
     if (candSig === signature) {
       const err = new Error(`Duplicate submission prevented. Request ${cand.requestId} was already submitted moments ago.`);
       err.statusCode = 409;
@@ -427,40 +232,36 @@ const submitValidatedRequest = async ({
   const uniquePrograms = Array.from(new Set(builtItems.map((b) => b.program)));
   const isSingle = builtItems.length === 1 && !isBulkFlag;
 
-  const newRequest = await ComponentRequest.create({
-    requestId: generateRequestId(),
-    isBulk: isBulkFlag || builtItems.length > 1,
-    requestSource,
-    uploadedFilename: uploadedFilename ? String(uploadedFilename).trim() : '',
-    itemCount: builtItems.length,
-    items: builtItems,
-    inventoryRecord: builtItems.length === 1 ? builtItems[0].inventoryRecord : null,
-    partNumber:
-      builtItems.length === 1
-        ? builtItems[0].partNumber
-        : `${builtItems.slice(0, 2).map((b) => b.partNumber).join(', ')}${builtItems.length > 2 ? ` +${builtItems.length - 2} more` : ''}`,
-    mpn: builtItems.length === 1 ? builtItems[0].mpn : `BULK (${builtItems.length} ITEMS)`,
-    trackingId: builtItems.length === 1 ? builtItems[0].trackingId : `MULTI-${builtItems.length}`,
-    barcode: builtItems.length === 1 ? builtItems[0].barcode : '',
-    program: uniquePrograms.join(', '),
-    rack: builtItems.length === 1 ? builtItems[0].rack : '',
-    bin: builtItems.length === 1 ? builtItems[0].bin : '',
-    storageBox: builtItems.length === 1 ? builtItems[0].storageBox : 'MULTIPLE',
-    requestingTeam: authenticatedTeam,
-    requestedQuantity: totalRequested,
-    acceptedQuantity: 0,
-    issuedQuantity: 0,
-    requiredDate: parsedDate,
-    purpose: purpose ? String(purpose).trim() : '',
-    status: REQUEST_STATUSES.PENDING,
-    requestedBy: req.user._id,
-    requestedByName: req.user.name,
-    requestedAt: new Date(),
+  const newRequest = await requestRepository.createRequestTransactional({
+    headerData: {
+      requestId: generateRequestId(),
+      isBulk: isBulkFlag || builtItems.length > 1,
+      requestSource,
+      uploadedFilename: uploadedFilename ? String(uploadedFilename).trim() : '',
+      itemCount: builtItems.length,
+      inventoryRecord: builtItems.length === 1 ? builtItems[0].inventoryRecord : null,
+      partNumber:
+        builtItems.length === 1
+          ? builtItems[0].partNumber
+          : `${builtItems.slice(0, 2).map((b) => b.partNumber).join(', ')}${builtItems.length > 2 ? ` +${builtItems.length - 2} more` : ''}`,
+      mpn: builtItems.length === 1 ? builtItems[0].mpn : `BULK (${builtItems.length} ITEMS)`,
+      trackingId: builtItems.length === 1 ? builtItems[0].trackingId : `MULTI-${builtItems.length}`,
+      barcode: builtItems.length === 1 ? builtItems[0].barcode : '',
+      program: uniquePrograms.join(', '),
+      rack: builtItems.length === 1 ? builtItems[0].rack : '',
+      bin: builtItems.length === 1 ? builtItems[0].bin : '',
+      storageBox: builtItems.length === 1 ? builtItems[0].storageBox : 'MULTIPLE',
+      requestingTeam: authenticatedTeam,
+      requestedQuantity: totalRequested,
+      requiredDate: parsedDate,
+      purpose: purpose ? String(purpose).trim() : '',
+      requestedBy: req.user._id,
+      requestedByName: req.user.name,
+    },
+    itemsData: builtItems,
   });
 
-  const populated = await populateRequestQuery(ComponentRequest.findById(newRequest._id));
-  const hydrated = populated ? await attachCombinedPartStock(populated) : newRequest;
-  return { newRequest: hydrated, isSingle };
+  return { newRequest, isSingle };
 };
 
 // @desc    Submit a single or multi-item component request (WIP teams only)
@@ -582,81 +383,20 @@ const getRequests = async (req, res, next) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
     const isWip = WIP_ROLES.includes(req.user.role);
     const userTeam = req.user.team || ROLE_TO_TEAM[req.user.role];
 
-    if (isWip) {
-      // Security enforcement: WIP teams can ONLY view their own team's requests
-      query.requestingTeam = userTeam;
-    } else if (team && team !== 'ALL') {
-      query.requestingTeam = team;
-    }
-
-    if (status && status !== 'ALL') {
-      query.status = status;
-    }
-
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim(), 'i');
-      query.$or = [
-        { requestId: searchRegex },
-        { partNumber: searchRegex },
-        { mpn: searchRegex },
-        { trackingId: searchRegex },
-        { program: searchRegex },
-        { purpose: searchRegex },
-        { uploadedFilename: searchRegex },
-        { 'items.partNumber': searchRegex },
-        { 'items.mpn': searchRegex },
-        { 'items.trackingId': searchRegex },
-        { 'items.barcode': searchRegex },
-        { 'items.program': searchRegex },
-      ];
-    }
-
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const baseScopeQuery = isWip ? { requestingTeam: userTeam } : {};
-
-    const [requestsRaw, totalItems, statusCountsAgg] = await Promise.all([
-      populateRequestQuery(
-        ComponentRequest.find(query)
-          .sort({ requestedAt: -1 })
-          .skip(skip)
-          .limit(limitNum)
-      ),
-      ComponentRequest.countDocuments(query),
-      ComponentRequest.aggregate([
-        { $match: baseScopeQuery },
-        { $group: { _id: '$status', count: { $sum: 1 } } },
-      ]),
-    ]);
-
-    const requestsRawItems = [];
-    for (const r of requestsRaw) {
-      await ensureItemsInitialized(r, false);
-      requestsRawItems.push(r);
-    }
-    const requests = await attachCombinedPartStock(requestsRawItems);
-
-    const statusCounts = {
-      ALL: 0,
-      PENDING: 0,
-      ACCEPTED: 0,
-      REJECTED: 0,
-      ISSUED: 0,
-      CANCELLED: 0,
-    };
-    statusCountsAgg.forEach((entry) => {
-      if (entry._id === REQUEST_STATUSES.PARTIALLY_ISSUED) {
-        statusCounts.ACCEPTED += entry.count;
-      } else if (statusCounts[entry._id] !== undefined) {
-        statusCounts[entry._id] = entry.count;
-      }
-      statusCounts.ALL += entry.count;
+    const { requests, statusCounts, totalItems } = await requestRepository.findRequests({
+      isWip,
+      userTeam,
+      requestingTeam: team,
+      status,
+      q,
+      page: pageNum,
+      limit: limitNum,
     });
 
     res.json({
@@ -680,7 +420,7 @@ const getRequests = async (req, res, next) => {
 // @access  Private
 const getRequestById = async (req, res, next) => {
   try {
-    const requestDoc = await populateRequestQuery(ComponentRequest.findById(req.params.id));
+    const requestDoc = await requestRepository.findById(req.params.id);
 
     if (!requestDoc) {
       return res.status(404).json({
@@ -697,12 +437,9 @@ const getRequestById = async (req, res, next) => {
       });
     }
 
-    await ensureItemsInitialized(requestDoc, false);
-    const hydrated = await attachCombinedPartStock(requestDoc);
-
     res.json({
       success: true,
-      request: hydrated,
+      request: requestDoc,
     });
   } catch (err) {
     next(err);
@@ -714,7 +451,7 @@ const getRequestById = async (req, res, next) => {
 // @access  Private (ADMIN, FLA)
 const acceptRequest = async (req, res, next) => {
   try {
-    const requestDoc = await ComponentRequest.findById(req.params.id);
+    const requestDoc = await requestRepository.findById(req.params.id);
     if (!requestDoc) {
       return res.status(404).json({
         success: false,
@@ -722,15 +459,13 @@ const acceptRequest = async (req, res, next) => {
       });
     }
 
-    await ensureItemsInitialized(requestDoc, false);
-
     const { acceptedQuantity, flaRemarks, items: itemDecisions } = req.body || {};
     const now = new Date();
+    const itemUpdates = [];
 
-    // Case 1: Granular per-item approval / rejection payload
     if (Array.isArray(itemDecisions) && itemDecisions.length > 0) {
       for (const decision of itemDecisions) {
-        const targetItem = requestDoc.items.id(decision.itemId);
+        const targetItem = (requestDoc.items || []).find((it) => String(it._id) === String(decision.itemId));
         if (!targetItem) {
           return res.status(404).json({
             success: false,
@@ -752,9 +487,16 @@ const acceptRequest = async (req, res, next) => {
               message: `Mandatory rejection reason required when rejecting ${targetItem.partNumber}.`,
             });
           }
-          targetItem.status = REQUEST_STATUSES.REJECTED;
-          targetItem.acceptedQuantity = 0;
-          targetItem.rejectionReason = String(decision.rejectionReason).trim();
+          itemUpdates.push({
+            itemId: targetItem._id,
+            status: REQUEST_STATUSES.REJECTED,
+            acceptedQuantity: 0,
+            rejectionReason: String(decision.rejectionReason).trim(),
+            flaRemarks: decision.flaRemarks ? String(decision.flaRemarks).trim() : null,
+            reviewedBy: req.user._id,
+            reviewedByName: req.user.name,
+            reviewedAt: now,
+          });
         } else {
           if (targetItem.status !== REQUEST_STATUSES.PENDING) {
             return res.status(400).json({
@@ -779,18 +521,20 @@ const acceptRequest = async (req, res, next) => {
             });
           }
 
-          targetItem.status = REQUEST_STATUSES.ACCEPTED;
-          targetItem.acceptedQuantity = qtyToAccept;
+          itemUpdates.push({
+            itemId: targetItem._id,
+            status: REQUEST_STATUSES.ACCEPTED,
+            acceptedQuantity: qtyToAccept,
+            rejectionReason: '',
+            flaRemarks: decision.flaRemarks ? String(decision.flaRemarks).trim() : null,
+            reviewedBy: req.user._id,
+            reviewedByName: req.user.name,
+            reviewedAt: now,
+          });
         }
-
-        if (decision.flaRemarks) targetItem.flaRemarks = String(decision.flaRemarks).trim();
-        targetItem.reviewedBy = req.user._id;
-        targetItem.reviewedByName = req.user.name;
-        targetItem.reviewedAt = now;
       }
     } else {
-      // Case 2: Whole-request / accept all pending items
-      const pendingItems = requestDoc.items.filter((it) => it.status === REQUEST_STATUSES.PENDING);
+      const pendingItems = (requestDoc.items || []).filter((it) => it.status === REQUEST_STATUSES.PENDING);
       if (pendingItems.length === 0) {
         return res.status(400).json({
           success: false,
@@ -817,48 +561,57 @@ const acceptRequest = async (req, res, next) => {
           });
         }
 
-        single.status = REQUEST_STATUSES.ACCEPTED;
-        single.acceptedQuantity = qtyToAccept;
-        single.reviewedBy = req.user._id;
-        single.reviewedByName = req.user.name;
-        single.reviewedAt = now;
-        if (flaRemarks) single.flaRemarks = String(flaRemarks).trim();
+        itemUpdates.push({
+          itemId: single._id,
+          status: REQUEST_STATUSES.ACCEPTED,
+          acceptedQuantity: qtyToAccept,
+          rejectionReason: '',
+          flaRemarks: flaRemarks ? String(flaRemarks).trim() : null,
+          reviewedBy: req.user._id,
+          reviewedByName: req.user.name,
+          reviewedAt: now,
+        });
       } else {
         for (const item of pendingItems) {
-          item.status = REQUEST_STATUSES.ACCEPTED;
-          item.acceptedQuantity = item.requestedQuantity;
-          item.reviewedBy = req.user._id;
-          item.reviewedByName = req.user.name;
-          item.reviewedAt = now;
-          if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
+          itemUpdates.push({
+            itemId: item._id,
+            status: REQUEST_STATUSES.ACCEPTED,
+            acceptedQuantity: item.requestedQuantity,
+            rejectionReason: '',
+            flaRemarks: flaRemarks ? String(flaRemarks).trim() : null,
+            reviewedBy: req.user._id,
+            reviewedByName: req.user.name,
+            reviewedAt: now,
+          });
         }
       }
     }
 
-    if (flaRemarks) requestDoc.flaRemarks = String(flaRemarks).trim();
-    requestDoc.reviewedBy = req.user._id;
-    requestDoc.reviewedByName = req.user.name;
-    requestDoc.reviewedAt = now;
-    recomputeParentFromItems(requestDoc);
-    await requestDoc.save();
-
-    const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
-    const hydrated = populated ? await attachCombinedPartStock(populated) : requestDoc;
+    const updatedDoc = await requestRepository.updateRequestItemsAndParentTransactional({
+      reqId: requestDoc._id,
+      itemUpdates,
+      parentUpdates: {
+        ...(flaRemarks ? { flaRemarks: String(flaRemarks).trim() } : {}),
+        reviewedBy: req.user._id,
+        reviewedByName: req.user.name,
+        reviewedAt: now,
+      },
+    });
 
     logInfo('REQUEST', 'Component request accepted', {
       operation: 'ACCEPT_REQUEST',
-      requestId: requestDoc.requestId,
-      partNumber: requestDoc.partNumber,
-      quantityChange: requestDoc.acceptedQuantity,
+      requestId: updatedDoc.requestId,
+      partNumber: updatedDoc.partNumber,
+      quantityChange: updatedDoc.acceptedQuantity,
       sourceTeam: 'FLA',
-      destinationTeam: requestDoc.requestingTeam,
+      destinationTeam: updatedDoc.requestingTeam,
       actorId: req.user ? String(req.user._id) : null,
     });
 
     res.json({
       success: true,
-      message: `Request ${requestDoc.requestId} reviewed (${requestDoc.acceptedQuantity} total units approved). Ready for physical issue.`,
-      request: hydrated,
+      message: `Request ${updatedDoc.requestId} reviewed (${updatedDoc.acceptedQuantity} total units approved). Ready for physical issue.`,
+      request: updatedDoc,
     });
   } catch (err) {
     next(err);
@@ -870,7 +623,7 @@ const acceptRequest = async (req, res, next) => {
 // @access  Private (ADMIN, FLA)
 const decideRequestItem = async (req, res, next) => {
   try {
-    const requestDoc = await ComponentRequest.findById(req.params.id);
+    const requestDoc = await requestRepository.findById(req.params.id);
     if (!requestDoc) {
       return res.status(404).json({
         success: false,
@@ -878,9 +631,7 @@ const decideRequestItem = async (req, res, next) => {
       });
     }
 
-    await ensureItemsInitialized(requestDoc, false);
-
-    const targetItem = requestDoc.items.id(req.params.itemId);
+    const targetItem = (requestDoc.items || []).find((it) => String(it._id) === String(req.params.itemId));
     if (!targetItem) {
       return res.status(404).json({
         success: false,
@@ -891,6 +642,7 @@ const decideRequestItem = async (req, res, next) => {
     const { action = 'ACCEPT', acceptedQuantity, rejectionReason, flaRemarks } = req.body || {};
     const act = String(action).toUpperCase();
     const now = new Date();
+    let itemUpdate;
 
     if (act === 'REJECT') {
       if (targetItem.issuedQuantity > 0) {
@@ -905,9 +657,16 @@ const decideRequestItem = async (req, res, next) => {
           message: 'A mandatory rejection reason must be provided.',
         });
       }
-      targetItem.status = REQUEST_STATUSES.REJECTED;
-      targetItem.acceptedQuantity = 0;
-      targetItem.rejectionReason = String(rejectionReason).trim();
+      itemUpdate = {
+        itemId: targetItem._id,
+        status: REQUEST_STATUSES.REJECTED,
+        acceptedQuantity: 0,
+        rejectionReason: String(rejectionReason).trim(),
+        flaRemarks: flaRemarks ? String(flaRemarks).trim() : null,
+        reviewedBy: req.user._id,
+        reviewedByName: req.user.name,
+        reviewedAt: now,
+      };
     } else if (act === 'ACCEPT') {
       if (targetItem.status !== REQUEST_STATUSES.PENDING) {
         return res.status(400).json({
@@ -931,8 +690,16 @@ const decideRequestItem = async (req, res, next) => {
           message: `Approved quantity must be between 1 and ${targetItem.requestedQuantity}.`,
         });
       }
-      targetItem.status = REQUEST_STATUSES.ACCEPTED;
-      targetItem.acceptedQuantity = qtyToAccept;
+      itemUpdate = {
+        itemId: targetItem._id,
+        status: REQUEST_STATUSES.ACCEPTED,
+        acceptedQuantity: qtyToAccept,
+        rejectionReason: '',
+        flaRemarks: flaRemarks ? String(flaRemarks).trim() : null,
+        reviewedBy: req.user._id,
+        reviewedByName: req.user.name,
+        reviewedAt: now,
+      };
     } else {
       return res.status(400).json({
         success: false,
@@ -940,34 +707,30 @@ const decideRequestItem = async (req, res, next) => {
       });
     }
 
-    if (flaRemarks) targetItem.flaRemarks = String(flaRemarks).trim();
-    targetItem.reviewedBy = req.user._id;
-    targetItem.reviewedByName = req.user.name;
-    targetItem.reviewedAt = now;
-
-    requestDoc.reviewedBy = req.user._id;
-    requestDoc.reviewedByName = req.user.name;
-    requestDoc.reviewedAt = now;
-    recomputeParentFromItems(requestDoc);
-    await requestDoc.save();
-
-    const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
-    const hydrated = populated ? await attachCombinedPartStock(populated) : requestDoc;
+    const updatedDoc = await requestRepository.updateRequestItemsAndParentTransactional({
+      reqId: requestDoc._id,
+      itemUpdates: [itemUpdate],
+      parentUpdates: {
+        reviewedBy: req.user._id,
+        reviewedByName: req.user.name,
+        reviewedAt: now,
+      },
+    });
 
     logInfo('REQUEST', 'Component request line-item decision recorded', {
       operation: act === 'ACCEPT' ? 'ACCEPT_REQUEST_ITEM' : 'REJECT_REQUEST_ITEM',
-      requestId: requestDoc.requestId,
+      requestId: updatedDoc.requestId,
       partNumber: targetItem.partNumber,
-      quantityChange: act === 'ACCEPT' ? targetItem.acceptedQuantity : 0,
+      quantityChange: act === 'ACCEPT' ? itemUpdate.acceptedQuantity : 0,
       sourceTeam: 'FLA',
-      destinationTeam: requestDoc.requestingTeam,
+      destinationTeam: updatedDoc.requestingTeam,
       actorId: req.user ? String(req.user._id) : null,
     });
 
     res.json({
       success: true,
-      message: `${targetItem.partNumber} ${act === 'ACCEPT' ? `approved (${targetItem.acceptedQuantity} units)` : 'rejected'} in ${requestDoc.requestId}.`,
-      request: hydrated,
+      message: `${targetItem.partNumber} ${act === 'ACCEPT' ? `approved (${itemUpdate.acceptedQuantity} units)` : 'rejected'} in ${updatedDoc.requestId}.`,
+      request: updatedDoc,
     });
   } catch (err) {
     next(err);
@@ -988,7 +751,7 @@ const rejectRequest = async (req, res, next) => {
       });
     }
 
-    const requestDoc = await ComponentRequest.findById(req.params.id);
+    const requestDoc = await requestRepository.findById(req.params.id);
     if (!requestDoc) {
       return res.status(404).json({
         success: false,
@@ -996,9 +759,7 @@ const rejectRequest = async (req, res, next) => {
       });
     }
 
-    await ensureItemsInitialized(requestDoc, false);
-
-    const rejectableItems = requestDoc.items.filter(
+    const rejectableItems = (requestDoc.items || []).filter(
       (it) =>
         it.status === REQUEST_STATUSES.PENDING ||
         (it.status === REQUEST_STATUSES.ACCEPTED && (it.issuedQuantity || 0) === 0)
@@ -1014,40 +775,42 @@ const rejectRequest = async (req, res, next) => {
     const now = new Date();
     const cleanReason = String(rejectionReason).trim();
 
-    for (const item of rejectableItems) {
-      item.status = REQUEST_STATUSES.REJECTED;
-      item.acceptedQuantity = 0;
-      item.rejectionReason = cleanReason;
-      if (flaRemarks) item.flaRemarks = String(flaRemarks).trim();
-      item.reviewedBy = req.user._id;
-      item.reviewedByName = req.user.name;
-      item.reviewedAt = now;
-    }
+    const itemUpdates = rejectableItems.map((item) => ({
+      itemId: item._id,
+      status: REQUEST_STATUSES.REJECTED,
+      acceptedQuantity: 0,
+      rejectionReason: cleanReason,
+      flaRemarks: flaRemarks ? String(flaRemarks).trim() : null,
+      reviewedBy: req.user._id,
+      reviewedByName: req.user.name,
+      reviewedAt: now,
+    }));
 
-    requestDoc.rejectionReason = cleanReason;
-    if (flaRemarks) requestDoc.flaRemarks = String(flaRemarks).trim();
-    requestDoc.reviewedBy = req.user._id;
-    requestDoc.reviewedByName = req.user.name;
-    requestDoc.reviewedAt = now;
-
-    recomputeParentFromItems(requestDoc);
-    await requestDoc.save();
-
-    const populated = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
+    const updatedDoc = await requestRepository.updateRequestItemsAndParentTransactional({
+      reqId: requestDoc._id,
+      itemUpdates,
+      parentUpdates: {
+        rejectionReason: cleanReason,
+        ...(flaRemarks ? { flaRemarks: String(flaRemarks).trim() } : {}),
+        reviewedBy: req.user._id,
+        reviewedByName: req.user.name,
+        reviewedAt: now,
+      },
+    });
 
     logInfo('REQUEST', 'Component request rejected', {
       operation: 'REJECT_REQUEST',
-      requestId: requestDoc.requestId,
-      partNumber: requestDoc.partNumber,
+      requestId: updatedDoc.requestId,
+      partNumber: updatedDoc.partNumber,
       sourceTeam: 'FLA',
-      destinationTeam: requestDoc.requestingTeam,
+      destinationTeam: updatedDoc.requestingTeam,
       actorId: req.user ? String(req.user._id) : null,
     });
 
     res.json({
       success: true,
-      message: `Request ${requestDoc.requestId} rejected.`,
-      request: populated || requestDoc,
+      message: `Request ${updatedDoc.requestId} rejected.`,
+      request: updatedDoc,
     });
   } catch (err) {
     next(err);
@@ -1061,7 +824,7 @@ const issueRequestComponents = async (req, res, next) => {
   try {
     const { issueQuantity, remarks, items: requestedIssueItems, issueAllRemaining } = req.body || {};
 
-    let requestDoc = await ComponentRequest.findById(req.params.id);
+    let requestDoc = await requestRepository.findById(req.params.id);
     if (!requestDoc) {
       return res.status(404).json({
         success: false,
@@ -1069,10 +832,6 @@ const issueRequestComponents = async (req, res, next) => {
       });
     }
 
-    // Ensure legacy single requests have items[0] saved in MongoDB so CAS update operates uniformly
-    await ensureItemsInitialized(requestDoc, true);
-
-    // Destination MUST ALWAYS come strictly from authenticated request record (WIP PROTO / WIP VIPRA / WIP WARRANTY)
     const destinationTeam = requestDoc.requestingTeam;
     if (!WIP_TEAMS.includes(destinationTeam)) {
       return res.status(400).json({
@@ -1081,7 +840,7 @@ const issueRequestComponents = async (req, res, next) => {
       });
     }
 
-    const actionableItems = requestDoc.items.filter(
+    const actionableItems = (requestDoc.items || []).filter(
       (it) =>
         (it.status === REQUEST_STATUSES.ACCEPTED || it.status === REQUEST_STATUSES.PARTIALLY_ISSUED) &&
         (it.acceptedQuantity || 0) - (it.issuedQuantity || 0) > 0
@@ -1097,7 +856,6 @@ const issueRequestComponents = async (req, res, next) => {
       });
     }
 
-    // Build normalized list of { itemId, issueQuantity, remarks } to process
     let targetEntries = [];
     if (Array.isArray(requestedIssueItems) && requestedIssueItems.length > 0) {
       const seenItemIds = new Set();
@@ -1111,7 +869,7 @@ const issueRequestComponents = async (req, res, next) => {
         }
         seenItemIds.add(idStr);
 
-        const targetItem = requestDoc.items.id(idStr);
+        const targetItem = (requestDoc.items || []).find((it) => String(it._id) === idStr);
         if (!targetItem) {
           return res.status(404).json({
             success: false,
@@ -1185,7 +943,6 @@ const issueRequestComponents = async (req, res, next) => {
         },
       ];
     } else {
-      // Bulk request with no explicit item list -> issue all remaining approved items
       targetEntries = actionableItems.map((targetItem) => ({
         targetItem,
         parsedIssueQty: (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0),
@@ -1200,194 +957,46 @@ const issueRequestComponents = async (req, res, next) => {
 
     for (const entry of targetEntries) {
       const { targetItem, parsedIssueQty, itemRemarks } = entry;
-      const expectedIssuedQty = targetItem.issuedQuantity || 0;
-
-      // Pre-check live FLA Central stock across the primary record and any sibling active lots of the same Part Number
-      const partLots = await InventoryRecord.find({
-        partNumber: String(targetItem.partNumber || '').trim().toUpperCase(),
-        active: true,
-      }).sort({ lastInwardDate: 1, createdAt: 1, _id: 1 });
-
-      const orderedLots = [];
-      const primaryLot = partLots.find((l) => String(l._id) === String(targetItem.inventoryRecord));
-      if (primaryLot && (primaryLot.availableQuantity || 0) > 0) {
-        orderedLots.push(primaryLot);
-      }
-      for (const lot of partLots) {
-        if (String(lot._id) === String(targetItem.inventoryRecord)) continue;
-        if ((lot.availableQuantity || 0) > 0) {
-          orderedLots.push(lot);
-        }
-      }
-
-      if (partLots.length === 0) {
-        failedItems.push({
-          itemId: String(targetItem._id),
-          partNumber: targetItem.partNumber,
-          statusCode: 404,
-          message: `Linked inventory record for ${targetItem.partNumber} no longer exists or is inactive.`,
-        });
-        continue;
-      }
-
-      const combinedAvailable = orderedLots.reduce((s, l) => s + (l.availableQuantity || 0), 0);
-      if (combinedAvailable < parsedIssueQty) {
-        failedItems.push({
-          itemId: String(targetItem._id),
-          partNumber: targetItem.partNumber,
-          statusCode: 400,
-          availableQuantity: combinedAvailable,
-          remainingAccepted: (targetItem.acceptedQuantity || 0) - expectedIssuedQty,
-          message: `Insufficient stock in FLA Central Inventory for ${targetItem.partNumber}! Requested issue: ${parsedIssueQty}, Currently Available: ${combinedAvailable}.`,
-        });
-        continue;
-      }
-
-      // DOUBLE-CLICK & CONCURRENCY GUARD: Optimistic CAS lock on the exact embedded line item!
-      const claimedDoc = await ComponentRequest.findOneAndUpdate(
-        {
-          _id: requestDoc._id,
-          items: {
-            $elemMatch: {
-              _id: targetItem._id,
-              issuedQuantity: expectedIssuedQty,
-              status: { $in: [REQUEST_STATUSES.ACCEPTED, REQUEST_STATUSES.PARTIALLY_ISSUED] },
-            },
-          },
-        },
-        {
-          $inc: {
-            'items.$.issuedQuantity': parsedIssueQty,
-            issuedQuantity: parsedIssueQty,
-          },
-        },
-        { new: true }
-      );
-
-      if (!claimedDoc) {
-        failedItems.push({
-          itemId: String(targetItem._id),
-          partNumber: targetItem.partNumber,
-          statusCode: 409,
-          message: `Duplicate or concurrent issue prevented for ${targetItem.partNumber}: quantity already claimed or issued.`,
-        });
-        continue;
-      }
-
-      // ATOMIC TRANSFER across eligible lots of this Part Number until parsedIssueQty is fulfilled
-      const lotResults = [];
-      let remainingToAllocate = parsedIssueQty;
-      let committedQty = 0;
-      let transferError = null;
-
-      for (const lot of orderedLots) {
-        if (remainingToAllocate <= 0) break;
-        const take = Math.min(lot.availableQuantity || 0, remainingToAllocate);
-        if (take <= 0) continue;
-
-        try {
-          const singleRes = await executeAtomicTeamTransfer({
-            inventoryRecordId: lot._id,
-            sourceTeam: 'FLA',
+      try {
+        const { updatedRequest, primaryResult, updatedItemStatus } =
+          await requestRepository.issueSingleRequestItemTransactional({
+            reqDoc: requestDoc,
+            targetItem,
+            parsedIssueQty,
             destinationTeam,
-            quantity: take,
+            itemRemarks,
+            globalNote,
             user: req.user,
-            requestDoc,
-            remarks: itemRemarks,
+            now,
           });
-          lotResults.push({ lot, take, transferResult: singleRes });
-          remainingToAllocate -= take;
-          committedQty += take;
-        } catch (err) {
-          transferError = err;
-          break;
-        }
+        requestDoc = updatedRequest;
+
+        issuedItems.push({
+          itemId: String(targetItem._id),
+          partNumber: targetItem.partNumber,
+          mpn: targetItem.mpn,
+          issuedQuantity: parsedIssueQty,
+          status: updatedItemStatus,
+          transferId: primaryResult.transferId,
+          sourceTransaction: primaryResult.sourceTransaction,
+          destinationTransaction: primaryResult.destinationTransaction,
+          destinationBalance: primaryResult.destinationBalance,
+          sourceBalance: primaryResult.sourceBalance,
+          masterRecord: primaryResult.masterRecord,
+        });
+      } catch (err) {
+        failedItems.push({
+          itemId: String(targetItem._id),
+          partNumber: targetItem.partNumber,
+          statusCode: err.statusCode || 400,
+          availableQuantity: err.availableQuantity,
+          remainingAccepted: (targetItem.acceptedQuantity || 0) - (targetItem.issuedQuantity || 0),
+          message: err.message || `Failed to issue stock for ${targetItem.partNumber}.`,
+        });
       }
-
-      if (remainingToAllocate > 0 || lotResults.length === 0) {
-        const rollbackDelta = parsedIssueQty - committedQty;
-        if (rollbackDelta > 0) {
-          await ComponentRequest.updateOne(
-            { _id: requestDoc._id, 'items._id': targetItem._id },
-            {
-              $inc: {
-                'items.$.issuedQuantity': -rollbackDelta,
-                issuedQuantity: -rollbackDelta,
-              },
-            }
-          );
-        }
-
-        if (committedQty === 0) {
-          failedItems.push({
-            itemId: String(targetItem._id),
-            partNumber: targetItem.partNumber,
-            statusCode: transferError?.statusCode || 400,
-            availableQuantity: transferError?.availableQuantity ?? combinedAvailable,
-            message: transferError?.message || `Failed to issue stock for ${targetItem.partNumber}.`,
-          });
-          continue;
-        }
-      }
-
-      const primaryResult = lotResults[0].transferResult;
-      const actualIssuedForItem = committedQty;
-
-      // Record successful transfer immediately in ComponentRequest so no partial-batch loss can occur
-      const freshDoc = await ComponentRequest.findById(requestDoc._id);
-      const updatedItem = freshDoc.items.id(targetItem._id);
-      const isItemFull = (updatedItem.issuedQuantity || 0) >= (updatedItem.acceptedQuantity || 0);
-
-      updatedItem.status = isItemFull
-        ? REQUEST_STATUSES.ISSUED
-        : REQUEST_STATUSES.ACCEPTED;
-      updatedItem.issuedBy = req.user._id;
-      updatedItem.issuedByName = req.user.name;
-      updatedItem.issuedAt = now;
-      if (itemRemarks) {
-        updatedItem.flaRemarks = itemRemarks;
-      }
-      for (const { take, transferResult } of lotResults) {
-        const histEntry = {
-          transaction: transferResult.sourceTransaction._id,
-          transactionId: transferResult.sourceTransaction.transactionId,
-          quantity: take,
-          remarks: itemRemarks,
-          issuedBy: req.user._id,
-          issuedByName: req.user.name,
-          issuedAt: now,
-        };
-        updatedItem.issueHistory.push(histEntry);
-        freshDoc.issueHistory.push(histEntry);
-      }
-
-      freshDoc.issuedBy = req.user._id;
-      freshDoc.issuedByName = req.user.name;
-      freshDoc.issuedAt = now;
-      if (globalNote) {
-        freshDoc.flaRemarks = globalNote;
-      }
-      recomputeParentFromItems(freshDoc);
-      await freshDoc.save();
-
-      requestDoc = freshDoc;
-      issuedItems.push({
-        itemId: String(updatedItem._id),
-        partNumber: updatedItem.partNumber,
-        mpn: updatedItem.mpn,
-        issuedQuantity: actualIssuedForItem,
-        status: updatedItem.status,
-        transferId: primaryResult.transferId,
-        sourceTransaction: primaryResult.sourceTransaction,
-        destinationTransaction: primaryResult.destinationTransaction,
-        destinationBalance: primaryResult.destinationBalance,
-        sourceBalance: primaryResult.sourceBalance,
-        masterRecord: primaryResult.masterRecord,
-      });
     }
 
-    const populatedFinal = await populateRequestQuery(ComponentRequest.findById(requestDoc._id));
-    const hydratedFinal = populatedFinal ? await attachCombinedPartStock(populatedFinal) : requestDoc;
+    const hydratedFinal = await requestRepository.findById(requestDoc._id);
 
     if (issuedItems.length === 0) {
       const firstFail = failedItems[0] || { statusCode: 400, message: 'No items could be issued.' };
@@ -1397,25 +1006,26 @@ const issueRequestComponents = async (req, res, next) => {
         availableQuantity: firstFail.availableQuantity,
         remainingAccepted: firstFail.remainingAccepted,
         failedItems,
-        request: hydratedFinal,
+        request: hydratedFinal || requestDoc,
       });
     }
 
     const firstSuccess = issuedItems[0];
     const totalNowIssued = issuedItems.reduce((acc, x) => acc + x.issuedQuantity, 0);
+    const finalReq = hydratedFinal || requestDoc;
 
     const summaryMsg =
       failedItems.length > 0
         ? `Issued ${issuedItems.length} component(s) (${totalNowIssued} units) to ${destinationTeam}; ${failedItems.length} item(s) could not be issued.`
-        : issuedItems.length === 1 && !requestDoc.isBulk
-          ? requestDoc.status === REQUEST_STATUSES.ISSUED
-            ? `Transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Request ${requestDoc.requestId} is now fully ISSUED.`
-            : `Partially transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Remaining: ${requestDoc.acceptedQuantity - requestDoc.issuedQuantity} units.`
+        : issuedItems.length === 1 && !finalReq.isBulk
+          ? finalReq.status === REQUEST_STATUSES.ISSUED
+            ? `Transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Request ${finalReq.requestId} is now fully ISSUED.`
+            : `Partially transferred ${firstSuccess.issuedQuantity} units to ${destinationTeam} (${firstSuccess.transferId}). Remaining: ${finalReq.acceptedQuantity - finalReq.issuedQuantity} units.`
           : `Transferred ${issuedItems.length} component(s) (${totalNowIssued} total units) to ${destinationTeam} Inventory.`;
 
     logInfo('TRANSFER', 'Request components physically issued between teams', {
       operation: 'ISSUE_TRANSFER',
-      requestId: requestDoc.requestId,
+      requestId: finalReq.requestId,
       transferId: firstSuccess.transferId,
       componentId: firstSuccess.masterRecord?._id ? String(firstSuccess.masterRecord._id) : null,
       partNumber: issuedItems.map((x) => x.masterRecord?.partNumber).filter(Boolean).join(', '),
@@ -1431,10 +1041,9 @@ const issueRequestComponents = async (req, res, next) => {
       partialFailure: failedItems.length > 0,
       message: summaryMsg,
       transferId: firstSuccess.transferId,
-      request: hydratedFinal,
+      request: finalReq,
       issuedItems,
       failedItems,
-      // Single-item convenience properties preserved for backward compatibility
       item: firstSuccess.masterRecord,
       sourceBalance: firstSuccess.sourceBalance,
       destinationBalance: firstSuccess.destinationBalance,
@@ -1458,7 +1067,7 @@ const cancelRequest = async (req, res, next) => {
       });
     }
 
-    const requestDoc = await ComponentRequest.findById(req.params.id);
+    const requestDoc = await requestRepository.findById(req.params.id);
     if (!requestDoc) {
       return res.status(404).json({
         success: false,
@@ -1473,8 +1082,6 @@ const cancelRequest = async (req, res, next) => {
         message: 'You are not authorized to cancel another team\'s request.',
       });
     }
-
-    await ensureItemsInitialized(requestDoc, true);
 
     if (requestDoc.status === REQUEST_STATUSES.CANCELLED) {
       return res.status(400).json({
@@ -1513,38 +1120,13 @@ const cancelRequest = async (req, res, next) => {
     const cleanReason = String(rawReason).trim().slice(0, 500);
     const now = new Date();
 
-    // Atomic conditional update prevents concurrent cancellation + stock issue race conditions
-    // and guarantees duplicate cancellation calls cannot both succeed.
-    const updatedDoc = await ComponentRequest.findOneAndUpdate(
-      {
-        _id: requestDoc._id,
-        status: { $in: [REQUEST_STATUSES.PENDING, REQUEST_STATUSES.ACCEPTED] },
-        issuedQuantity: { $not: { $gt: 0 } },
-        items: { $not: { $elemMatch: { issuedQuantity: { $gt: 0 } } } },
-      },
-      {
-        $set: {
-          status: REQUEST_STATUSES.CANCELLED,
-          acceptedQuantity: 0,
-          cancellationReason: cleanReason,
-          cancelledAt: now,
-          cancelledBy: req.user._id,
-          cancelledByName: req.user.name,
-          cancelledByTeam: userTeam,
-          'items.$[cancellable].status': REQUEST_STATUSES.CANCELLED,
-          'items.$[cancellable].acceptedQuantity': 0,
-        },
-      },
-      {
-        arrayFilters: [
-          {
-            'cancellable.status': { $in: [REQUEST_STATUSES.PENDING, REQUEST_STATUSES.ACCEPTED] },
-            'cancellable.issuedQuantity': { $not: { $gt: 0 } },
-          },
-        ],
-        new: true,
-      }
-    );
+    const updatedDoc = await requestRepository.cancelRequestAtomicTransactional({
+      reqId: requestDoc._id,
+      cleanReason,
+      user: req.user,
+      userTeam,
+      now,
+    });
 
     if (!updatedDoc) {
       return res.status(409).json({
@@ -1553,7 +1135,6 @@ const cancelRequest = async (req, res, next) => {
       });
     }
 
-    // Notify FLA whenever a WIP request is cancelled (no stock mutation or transaction created)
     const notifInfo = buildCancellationNotificationData({
       requestDoc: updatedDoc,
       actorUser: req.user,
@@ -1578,8 +1159,6 @@ const cancelRequest = async (req, res, next) => {
       customMessage: notifInfo.message,
     });
 
-    const populated = await populateRequestQuery(ComponentRequest.findById(updatedDoc._id));
-
     logInfo('REQUEST', 'Component request cancelled', {
       operation: 'CANCEL_REQUEST',
       requestId: updatedDoc.requestId,
@@ -1592,7 +1171,7 @@ const cancelRequest = async (req, res, next) => {
     res.json({
       success: true,
       message: `Request ${updatedDoc.requestId} cancelled successfully.`,
-      request: populated || updatedDoc,
+      request: updatedDoc,
     });
   } catch (err) {
     next(err);

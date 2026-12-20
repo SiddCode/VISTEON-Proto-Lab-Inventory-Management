@@ -1,6 +1,6 @@
-const InventoryRecord = require('../models/InventoryRecord');
-const TeamInventory = require('../models/TeamInventory');
-const Settings = require('../models/Settings');
+const inventoryRepository = require('../repositories/inventoryRepository');
+const teamInventoryRepository = require('../repositories/teamInventoryRepository');
+const settingsRepository = require('../repositories/settingsRepository');
 const { PREDEFINED_PROGRAMS, WIP_ROLES } = require('../config/constants');
 const { mergeKnownPrograms } = require('../utils/programHelper');
 
@@ -16,7 +16,7 @@ const computeAvailabilityStatus = (availableQuantity, minStockThreshold) => {
   return 'Available';
 };
 
-// @desc    Search real-time component availability across MongoDB inventory (aggregated per Part Number)
+// @desc    Search real-time component availability across SQL Server inventory (aggregated per Part Number)
 // @route   GET /api/availability
 // @access  Private (ADMIN, FLA, WIP_PROTO, WIP_VIPRA, WIP_WARRANTY)
 const checkAvailability = async (req, res, next) => {
@@ -31,59 +31,24 @@ const checkAvailability = async (req, res, next) => {
       limit = 10,
     } = req.query;
 
-    const baseQuery = { active: true };
-    if (program && program !== 'ALL') {
-      baseQuery.program = program;
-    }
-
-    const projection =
-      '_id partNumber mpn trackingId barcode program poNumber availableQuantity minStockThreshold trackingMode lastInwardDate createdAt';
-
-    let matchedPartNumbersSet = null;
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      const matchedHits = await InventoryRecord.find(
-        {
-          ...baseQuery,
-          $or: [
-            { partNumber: searchRegex },
-            { mpn: searchRegex },
-            { trackingId: searchRegex },
-            { barcode: searchRegex },
-          ],
-        },
-        'partNumber'
-      ).lean();
-
-      matchedPartNumbersSet = new Set(
-        matchedHits.map((r) => String(r.partNumber || '').trim().toUpperCase()).filter(Boolean)
-      );
-      if (matchedPartNumbersSet.size === 0) {
-        baseQuery.partNumber = { $in: [] };
-      } else {
-        baseQuery.partNumber = { $in: Array.from(matchedPartNumbersSet) };
-      }
-    }
-
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
 
     const [matchingRecords, allProgramsRaw, settingsDoc] = await Promise.all([
-      InventoryRecord.find(baseQuery, projection).lean(),
-      InventoryRecord.distinct('program', { active: true }),
-      Settings.findOne().select('allowedPrograms').lean(),
+      inventoryRepository.findAvailabilityInputs({ q, program }),
+      inventoryRepository.getDistinctPrograms(),
+      settingsRepository.getSettings(),
     ]);
 
     const isWip = WIP_ROLES.includes(req.user?.role);
     const recordIds = matchingRecords.map((r) => r._id);
-    const balanceQuery =
+    const teamBalances =
       recordIds.length === 0
-        ? null
-        : isWip
-        ? { inventoryRecord: { $in: recordIds }, owningTeam: req.user.role, active: true }
-        : { inventoryRecord: { $in: recordIds }, active: true };
+        ? []
+        : await teamInventoryRepository.findByInventoryRecordIds(recordIds, {
+            owningTeam: isWip ? req.user.role : null,
+          });
 
-    const teamBalances = balanceQuery ? await TeamInventory.find(balanceQuery).lean() : [];
     const breakdownByRecordId = new Map();
     teamBalances.forEach((b) => {
       const idStr = String(b.inventoryRecord);

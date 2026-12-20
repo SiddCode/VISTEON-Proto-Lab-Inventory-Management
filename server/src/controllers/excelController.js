@@ -1,14 +1,13 @@
-const InventoryRecord = require('../models/InventoryRecord');
-const TeamInventory = require('../models/TeamInventory');
-const StockTransaction = require('../models/StockTransaction');
-const Settings = require('../models/Settings');
+const stream = require('stream');
+const ExcelJS = require('exceljs');
+const inventoryRepository = require('../repositories/inventoryRepository');
+const stockTransactionRepository = require('../repositories/stockTransactionRepository');
+const settingsRepository = require('../repositories/settingsRepository');
 const {
   TRANSACTION_TYPES,
   DEFAULT_PROGRAM,
   PREDEFINED_PROGRAMS,
-  PREDEFINED_RACKS,
   TRACKING_MODES,
-  WIP_TEAMS,
 } = require('../config/constants');
 const { getActiveFlaRackNamesSet, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const {
@@ -21,7 +20,7 @@ const {
   generateTxnId,
   generateGuaranteedUniqueBarcode,
 } = require('./inventoryController');
-const { logInfo, logWarn, logError } = require('../config/logger');
+const { logInfo, logWarn } = require('../config/logger');
 
 // Helper to parse location string into rack & bin
 const parseLocation = (locStr) => {
@@ -50,15 +49,13 @@ const normalizeHeader = (h) => {
 };
 
 // Parse workbook buffer from ExcelJS
-const readRowsFromBuffer = async (buffer, mimetype = '') => {
+const readRowsFromBuffer = async (buffer) => {
   const workbook = new ExcelJS.Workbook();
 
   // Try loading as xlsx / csv
   try {
     await workbook.xlsx.load(buffer);
   } catch (xlsxErr) {
-    // If not xlsx, try csv
-    const stream = require('stream');
     const bufferStream = new stream.PassThrough();
     bufferStream.end(buffer);
     await workbook.csv.read(bufferStream);
@@ -75,9 +72,7 @@ const readRowsFromBuffer = async (buffer, mimetype = '') => {
 
   // Find header row (the first row with text)
   worksheet.eachRow((row, rowNumber) => {
-    const values = row.values;
     if (Object.keys(headerMap).length === 0) {
-      // Analyze potential header row
       const tempMap = {};
       row.eachCell((cell, colNumber) => {
         const val = String(cell.value || '').trim();
@@ -92,12 +87,10 @@ const readRowsFromBuffer = async (buffer, mimetype = '') => {
         headerMap = tempMap;
       }
     } else if (rowNumber > headerRowIndex) {
-      // Data row
       const rowData = { _rowNumber: rowNumber };
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
         let cellVal = cell.value;
         if (cellVal !== null && typeof cellVal === 'object') {
-          // Rich text or formula
           cellVal = cellVal.text || cellVal.result || '';
         }
         rowData[colNumber] = cellVal !== null && cellVal !== undefined ? String(cellVal).trim() : '';
@@ -178,7 +171,7 @@ const previewImport = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please upload an Excel or CSV file' });
     }
 
-    const { rawRows, headerMap, worksheetTitle } = await readRowsFromBuffer(req.file.buffer, req.file.mimetype);
+    const { rawRows, headerMap, worksheetTitle } = await readRowsFromBuffer(req.file.buffer);
 
     if (rawRows.length === 0) {
       return res.status(400).json({
@@ -187,13 +180,9 @@ const previewImport = async (req, res, next) => {
       });
     }
 
-    // Existing database identifiers, saved programs, and active custom FLA racks
     const [existingRecords, settingsDoc, activeFlaRacksSet, activeFlaRackLabels] = await Promise.all([
-      InventoryRecord.find(
-        { active: true },
-        'trackingId barcode partNumber mpn availableQuantity minStockThreshold rack bin storageBox'
-      ),
-      Settings.findOne().select('allowedPrograms').lean(),
+      inventoryRepository.findAllActiveForExport({ sortBy: 'partNumber', sortOrder: 'asc' }),
+      settingsRepository.getSettings(),
       getActiveFlaRackNamesSet(),
       getActiveFlaRackLabels(),
     ]);
@@ -220,7 +209,6 @@ const previewImport = async (req, res, next) => {
       const row = mapRowToPart(raw, headerMap);
       const rowErrors = [];
 
-      // Required validations (Tracking ID is optional; never fabricate placeholders)
       if (!row.partNumber) {
         rowErrors.push('Part Number is required');
       }
@@ -228,7 +216,6 @@ const previewImport = async (req, res, next) => {
         rowErrors.push('MPN is required');
       }
 
-      // Program check (defaults to 'Not Assigned' if blank; allows predefined & saved custom programs)
       if (!row.program || row.program.toLowerCase() === DEFAULT_PROGRAM.toLowerCase()) {
         row.program = DEFAULT_PROGRAM;
       } else {
@@ -242,7 +229,6 @@ const previewImport = async (req, res, next) => {
         }
       }
 
-      // Destination check (required: WIP PROTO, WIP VIPRA, WIP WARRANTY)
       try {
         const destInfo = resolveWipDestination(row.destination, { required: true });
         row.destination = destInfo.destinationTeamLabel;
@@ -254,27 +240,22 @@ const previewImport = async (req, res, next) => {
         rowErrors.push(destErr.message);
       }
 
-      // Tracking Mode validation
       if (row.trackingMode && !Object.values(TRACKING_MODES).includes(row.trackingMode)) {
         rowErrors.push(`Invalid Tracking Mode '${row.trackingMode}'. Allowed: ${Object.values(TRACKING_MODES).join(', ')}`);
       }
 
-      // Rack validation (active configured FLA racks)
       if (!row.rack || !activeFlaRacksSet.has(row.rack)) {
         rowErrors.push(`Invalid or inactive Rack '${row.rack || 'Missing'}'. Allowed options: ${activeFlaRackLabels.join(', ')}`);
       }
 
-      // Quantity validation
       if (isNaN(row.quantity) || row.quantity < 0) {
         rowErrors.push(`Invalid quantity '${row.quantity}'. Must be non-negative number.`);
       }
 
-      // Threshold validation
       if (isNaN(row.minStockThreshold) || row.minStockThreshold < 0) {
         rowErrors.push(`Invalid threshold '${row.minStockThreshold}'. Must be non-negative number.`);
       }
 
-      // Duplicate Tracking ID within file check
       if (row.trackingId) {
         if (fileTrackingSet.has(row.trackingId)) {
           duplicateRowsInFileCount++;
@@ -284,7 +265,6 @@ const previewImport = async (req, res, next) => {
         }
       }
 
-      // Duplicate Barcode within file & database check (if barcode given)
       if (row.barcode) {
         if (fileBarcodeSet.has(row.barcode)) {
           rowErrors.push(`Duplicate Barcode '${row.barcode}' appears multiple times in file`);
@@ -300,7 +280,6 @@ const previewImport = async (req, res, next) => {
         }
       }
 
-      // Database Conflict / Existing check
       let status = 'NEW';
       if (row.trackingId && existingTrackingMap.has(row.trackingId)) {
         status = 'EXISTING_DB';
@@ -349,7 +328,7 @@ const previewImport = async (req, res, next) => {
         existingRecords: existingRecordsCount,
         duplicateRowsInFile: duplicateRowsInFileCount,
       },
-      previewRows: parsedRows.slice(0, 50), // Send first 50 for interactive UI preview
+      previewRows: parsedRows.slice(0, 50),
       allRows: parsedRows,
       errors,
     });
@@ -358,7 +337,7 @@ const previewImport = async (req, res, next) => {
   }
 };
 
-// @desc    Execute validated import into MongoDB
+// @desc    Execute validated import into SQL Server
 // @route   POST /api/inventory/import/confirm
 // @access  Private
 const executeImport = async (req, res, next) => {
@@ -373,10 +352,9 @@ const executeImport = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'No rows provided to import' });
     }
 
-    // Load existing barcodes, saved programs, and active FLA custom racks
     const [existingBarcodesDocs, settingsDoc, activeFlaRacksSet, activeFlaRackLabels] = await Promise.all([
-      InventoryRecord.find({}, 'barcode'),
-      Settings.findOne().select('allowedPrograms').lean(),
+      inventoryRepository.getAllBarcodesAndTrackings(),
+      settingsRepository.getSettings(),
       getActiveFlaRackNamesSet(),
       getActiveFlaRackLabels(),
     ]);
@@ -385,7 +363,6 @@ const executeImport = async (req, res, next) => {
       existingBarcodesDocs.map((d) => (d.barcode ? d.barcode.toUpperCase() : '')).filter(Boolean)
     );
     const batchTrackingSeen = new Set();
-    const batchNotificationsSummary = new Map();
 
     let importedCount = 0;
     let updatedCount = 0;
@@ -407,7 +384,11 @@ const executeImport = async (req, res, next) => {
 
         if (!row.partNumber || !row.mpn) {
           failedCount++;
-          failureDetails.push({ rowNumber: row.rowNumber, trackingId: row.trackingId || '', reason: 'Missing required fields (Part Number, MPN)' });
+          failureDetails.push({
+            rowNumber: row.rowNumber,
+            trackingId: row.trackingId || '',
+            reason: 'Missing required fields (Part Number, MPN)',
+          });
           continue;
         }
 
@@ -494,92 +475,44 @@ const executeImport = async (req, res, next) => {
 
         // Check existing by Tracking ID (only when Tracking ID is supplied)
         const existing = cleanTrackingId
-          ? await InventoryRecord.findOne({ trackingId: cleanTrackingId })
+          ? await inventoryRepository.findByTrackingId(cleanTrackingId)
           : null;
 
         if (existing) {
-          // NEVER overwrite existing.barcode during stock updates or imports
           if (effectiveMode === 'SKIP_DUPLICATES') {
             skippedCount++;
             continue;
           } else if (effectiveMode === 'UPDATE_METADATA') {
-            // Update permitted metadata only — DO NOT ALTER STOCK OR BARCODE!
-            existing.rack = cleanRack;
-            existing.bin = cleanBin;
-            existing.storageBox = combinedLoc;
-            existing.minStockThreshold = parsedThreshold;
-            if (row.supplierName !== undefined && cleanSupplierName) existing.supplierName = cleanSupplierName;
-            if (row.poNumber !== undefined) existing.poNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
-            if (row.remarks) existing.remarks = row.remarks.trim();
-            existing.updatedBy = req.user?._id;
-            await existing.save();
-            await TeamInventory.updateOne(
-              { inventoryRecord: existing._id, owningTeam: 'FLA' },
-              { $set: { rack: cleanRack, bin: cleanBin, assignedLocation: combinedLoc } }
-            );
+            const metaUpdates = {
+              rack: cleanRack,
+              bin: cleanBin,
+              minStockThreshold: parsedThreshold,
+            };
+            if (row.supplierName !== undefined && cleanSupplierName) metaUpdates.supplierName = cleanSupplierName;
+            if (row.poNumber !== undefined) metaUpdates.poNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
+            if (row.remarks) metaUpdates.remarks = row.remarks.trim();
+            await inventoryRepository.updateInventoryMetadataTransactional(existing._id, metaUpdates, req.user);
             updatedCount++;
             continue;
           } else if (effectiveMode === 'IMPORT_AS_INWARD_RECEIPT') {
-            // Record genuine inward receipt transaction if qty > 0 — preserve existing barcode
             if (parsedQty > 0) {
               const receiptTimestamp = new Date();
-              const updated = await InventoryRecord.findOneAndUpdate(
-                { _id: existing._id },
-                {
-                  $inc: { availableQuantity: parsedQty },
-                  $set: {
-                    rack: cleanRack,
-                    bin: cleanBin,
-                    storageBox: combinedLoc,
-                    lastInwardDate: receiptTimestamp,
-                    updatedBy: req.user?._id,
-                  },
+              await stockTransactionRepository.receiveAdditionalStockTransactional({
+                inventoryRecordId: existing._id,
+                parsedQty,
+                setFields: {
+                  rack: cleanRack,
+                  bin: cleanBin,
                 },
-                { new: true }
-              );
-
-              await TeamInventory.findOneAndUpdate(
-                { inventoryRecord: updated._id, owningTeam: 'FLA' },
-                {
-                  $inc: { receivedQuantity: parsedQty },
-                  $set: {
-                    availableQuantity: updated.availableQuantity,
-                    rack: cleanRack,
-                    bin: cleanBin,
-                    assignedLocation: combinedLoc,
-                    receivedDate: receiptTimestamp,
-                    lastTransferredBy: req.user?._id,
-                    active: true,
-                  },
-                  $setOnInsert: {
-                    inventoryRecord: updated._id,
-                    owningTeam: 'FLA',
-                  },
-                },
-                { upsert: true }
-              );
-
-              await StockTransaction.create({
-                transactionId: generateTxnId(TRANSACTION_TYPES.INWARD),
-                type: TRANSACTION_TYPES.INWARD,
-                inventoryRecord: updated._id,
-                partNumber: updated.partNumber,
-                mpn: updated.mpn,
-                trackingId: updated.trackingId,
-                barcode: updated.barcode,
-                program: updated.program,
-                rack: cleanRack,
-                bin: cleanBin,
-                storageBox: combinedLoc,
-                quantity: parsedQty,
-                transactionDate: receiptTimestamp,
-                destinationTeam: 'FLA',
+                effectiveDate: receiptTimestamp,
+                supplierName: cleanSupplierName || undefined,
+                poNumber: row.poNumber !== undefined ? row.poNumber : undefined,
                 referenceNumber: 'EXCEL-IMPORT-RECEIPT',
                 remarks: `Stock Receipt imported via Excel: ${row.remarks || 'Batch inward'}`,
-                processedBy: req.user?._id,
-                processedByName: req.user?.name || 'System Operator',
+                txnId: generateTxnId(TRANSACTION_TYPES.INWARD),
+                cleanIdempotencyKey: '',
+                user: req.user,
               });
-
               updatedCount++;
             } else {
               skippedCount++;
@@ -588,7 +521,6 @@ const executeImport = async (req, res, next) => {
           }
         }
 
-        // For new records: verify supplied barcode uniqueness or auto-generate a guaranteed unique Code 128 barcode
         let cleanBarcode = row.barcode ? row.barcode.trim().toUpperCase() : '';
         if (cleanBarcode) {
           if (usedBarcodes.has(cleanBarcode)) {
@@ -606,33 +538,34 @@ const executeImport = async (req, res, next) => {
         }
 
         const cleanPoNumber = row.poNumber ? String(row.poNumber).trim().toUpperCase() : '';
-
         const importTimestamp = new Date();
 
-        // Create new record
-        const newRecord = await InventoryRecord.create({
-          partNumber: cleanPartNumber,
-          mpn: cleanMpn,
-          supplierName: cleanSupplierName,
-          trackingId: cleanTrackingId,
-          barcode: cleanBarcode,
-          program,
-          destinationTeam: destInfo.destinationTeam,
-          destinationTeamLabel: destInfo.destinationTeamLabel,
-          poNumber: cleanPoNumber,
-          trackingMode: cleanTrackingMode,
-          availableQuantity: parsedQty,
-          minStockThreshold: parsedThreshold,
-          rack: cleanRack,
-          bin: cleanBin,
-          storageBox: combinedLoc,
-          remarks: row.remarks ? row.remarks.trim() : 'Imported via Excel Batch',
-          lastInwardDate: importTimestamp,
-          createdBy: req.user?._id,
-          updatedBy: req.user?._id,
+        const newRecord = await inventoryRepository.createInventoryPartTransactional({
+          partData: {
+            partNumber: cleanPartNumber,
+            mpn: cleanMpn,
+            supplierName: cleanSupplierName,
+            trackingId: cleanTrackingId,
+            barcode: cleanBarcode,
+            program,
+            destinationTeam: destInfo.destinationTeam,
+            destinationTeamLabel: destInfo.destinationTeamLabel,
+            poNumber: cleanPoNumber,
+            trackingMode: cleanTrackingMode,
+            availableQuantity: parsedQty,
+            minStockThreshold: parsedThreshold,
+            rack: cleanRack,
+            bin: cleanBin,
+            storageBox: combinedLoc,
+            remarks: row.remarks ? row.remarks.trim() : 'Imported via Excel Batch',
+            lastInwardDate: importTimestamp,
+          },
+          user: req.user,
+          inwardTxnId: parsedQty > 0 ? generateTxnId(TRANSACTION_TYPES.INWARD) : '',
+          inwardReference: 'EXCEL-INITIAL-IMPORT',
+          inwardRemarks: 'Initial stock from Excel upload',
         });
 
-        // Create persistent notification for the destination WIP team (deduplicated per record)
         await createTeamNotification({
           inventoryRecord: newRecord,
           actorUser: req.user,
@@ -640,53 +573,6 @@ const executeImport = async (req, res, next) => {
           destinationTeamLabel: destInfo.destinationTeamLabel,
           dedupeKey: `fla-inward:${cleanTrackingId || newRecord._id}`,
         });
-        batchNotificationsSummary.set(
-          destInfo.destinationTeamLabel,
-          (batchNotificationsSummary.get(destInfo.destinationTeamLabel) || 0) + 1
-        );
-
-        // Create FLA Central Inventory balance
-        await TeamInventory.create({
-          inventoryRecord: newRecord._id,
-          owningTeam: 'FLA',
-          availableQuantity: parsedQty,
-          receivedQuantity: parsedQty,
-          assignedLocation: combinedLoc,
-          rack: cleanRack,
-          pin: cleanBin,
-          bin: cleanBin,
-          locationStatus: 'ASSIGNED',
-          locationAssignedAt: importTimestamp,
-          locationAssignedBy: req.user?._id,
-          locationAssignedByName: req.user?.name || 'FLA',
-          receivedDate: importTimestamp,
-          lastTransferredBy: req.user?._id,
-          active: true,
-        });
-
-        // Create initial INWARD movement if qty > 0
-        if (parsedQty > 0) {
-          await StockTransaction.create({
-            transactionId: generateTxnId(TRANSACTION_TYPES.INWARD),
-            type: TRANSACTION_TYPES.INWARD,
-            inventoryRecord: newRecord._id,
-            partNumber: cleanPartNumber,
-            mpn: cleanMpn,
-            trackingId: cleanTrackingId,
-            barcode: cleanBarcode,
-            program,
-            rack: cleanRack,
-            bin: cleanBin,
-            storageBox: combinedLoc,
-            quantity: parsedQty,
-            transactionDate: importTimestamp,
-            destinationTeam: 'FLA',
-            referenceNumber: 'EXCEL-INITIAL-IMPORT',
-            remarks: 'Initial stock from Excel upload',
-            processedBy: req.user?._id,
-            processedByName: req.user?.name || 'System Operator',
-          });
-        }
 
         importedCount++;
       } catch (rowErr) {
@@ -740,34 +626,15 @@ const executeImport = async (req, res, next) => {
 const exportPrimaryExcel = async (req, res, next) => {
   try {
     const { q, program, rack, bin, stockStatus } = req.query;
-    const query = { active: true };
-
-    if (q && q.trim()) {
-      const searchRegex = new RegExp(q.trim(), 'i');
-      query.$or = [
-        { partNumber: searchRegex },
-        { mpn: searchRegex },
-        { trackingId: searchRegex },
-        { barcode: searchRegex },
-        { rack: searchRegex },
-        { bin: searchRegex },
-      ];
-    }
-    if (program && program !== 'ALL') query.program = program;
-    if (rack && rack !== 'ALL') query.rack = rack.toUpperCase().trim();
-    if (bin && bin !== 'ALL') query.bin = bin.toUpperCase().trim();
-
-    if (stockStatus === 'IN_STOCK') {
-      query.availableQuantity = { $gt: 0 };
-    } else if (stockStatus === 'LOW_STOCK') {
-      query.$expr = {
-        $and: [{ $gt: ['$availableQuantity', 0] }, { $lte: ['$availableQuantity', '$minStockThreshold'] }],
-      };
-    } else if (stockStatus === 'OUT_OF_STOCK') {
-      query.availableQuantity = 0;
-    }
-
-    const items = await InventoryRecord.find(query).sort({ program: 1, partNumber: 1 });
+    const items = await inventoryRepository.findAllActiveForExport({
+      q,
+      program,
+      rack,
+      bin,
+      stockStatus,
+      sortBy: 'program',
+      sortOrder: 'asc',
+    });
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'VISTEON Inventory SaaS';
@@ -779,8 +646,6 @@ const exportPrimaryExcel = async (req, res, next) => {
       pageSetup: { fitToPage: true, orientation: 'landscape' },
     });
 
-    // Exact 8 columns as requested in user specification:
-    // 1. S.no, 2. Part Number, 3. MPN, 4. Tracking, 5. Program, 6. Qty, 7. Location, 8. Remark
     worksheet.columns = [
       { header: 'S.no', key: 'sno', width: 8 },
       { header: 'Part Number', key: 'partNumber', width: 22 },
@@ -792,14 +657,13 @@ const exportPrimaryExcel = async (req, res, next) => {
       { header: 'Remark', key: 'remark', width: 35 },
     ];
 
-    // Header styling - Visteon Corporate Orange #F58220
     const headerRow = worksheet.getRow(1);
     headerRow.height = 28;
     headerRow.eachCell((cell) => {
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: 'FFF58220' }, // Visteon Orange
+        fgColor: { argb: 'FFF58220' },
       };
       cell.font = {
         name: 'Segoe UI',
@@ -817,7 +681,6 @@ const exportPrimaryExcel = async (req, res, next) => {
       };
     });
 
-    // Populate data rows
     items.forEach((item, index) => {
       const row = worksheet.addRow({
         sno: index + 1,
@@ -837,7 +700,6 @@ const exportPrimaryExcel = async (req, res, next) => {
           vertical: 'middle',
           horizontal: colNumber === 1 || colNumber === 6 ? 'center' : 'left',
         };
-        // Explicit text formatting for alphanumeric columns to preserve leading zeros
         if (colNumber === 2 || colNumber === 3 || colNumber === 4) {
           cell.numFmt = '@';
         }
@@ -846,7 +708,6 @@ const exportPrimaryExcel = async (req, res, next) => {
         };
       });
 
-      // Subtle alternate zebra row
       if (index % 2 === 1) {
         row.eachCell((cell) => {
           cell.fill = {
@@ -875,7 +736,7 @@ const exportPrimaryExcel = async (req, res, next) => {
 // @access  Private
 const exportEnhancedExcel = async (req, res, next) => {
   try {
-    const items = await InventoryRecord.find({ active: true }).sort({ program: 1, partNumber: 1 });
+    const items = await inventoryRepository.findAllActiveForExport({ sortBy: 'program', sortOrder: 'asc' });
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'VISTEON Inventory SaaS';
@@ -904,7 +765,7 @@ const exportEnhancedExcel = async (req, res, next) => {
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: 'FF20252B' }, // Visteon Charcoal
+        fgColor: { argb: 'FF20252B' },
       };
       cell.font = { name: 'Segoe UI', bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
       cell.alignment = { vertical: 'middle', horizontal: 'left' };
@@ -941,7 +802,7 @@ const exportEnhancedExcel = async (req, res, next) => {
   }
 };
 
-// @desc    Download demo bulk upload sample workbook (.xlsx) without modifying MongoDB
+// @desc    Download bulk upload sample workbook (.xlsx) without modifying database
 // @route   GET /api/inventory/import/sample
 // @access  Private
 const downloadSampleImportExcel = async (req, res, next) => {
@@ -976,7 +837,7 @@ const downloadSampleImportExcel = async (req, res, next) => {
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: 'FFF58220' }, // Visteon Orange
+        fgColor: { argb: 'FFF58220' },
       };
       cell.font = {
         name: 'Segoe UI',

@@ -1,8 +1,7 @@
-const mongoose = require('mongoose');
+const { connectDB, closeDB, executeQuery, sql } = require('./src/config/db');
 const { executeAtomicTeamTransfer } = require('./src/utils/atomicTransfer');
-const TeamInventory = require('./src/models/TeamInventory');
-const InventoryRecord = require('./src/models/InventoryRecord');
-const StockTransaction = require('./src/models/StockTransaction');
+const inventoryRepository = require('./src/repositories/inventoryRepository');
+const teamInventoryRepository = require('./src/repositories/teamInventoryRepository');
 
 const BASE_URL = 'http://127.0.0.1:5000/api';
 
@@ -247,10 +246,16 @@ async function runTests() {
 
   // 8. Failed transfer rolls back BOTH source deduction and destination addition cleanly
   console.log('👉 [8] Testing Failed Transfer Atomic Rollback (Direct DB Check)...');
-  await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/visteon_inventory');
-  const flaBefore = await TeamInventory.findOne({ inventoryRecord: part._id, owningTeam: 'FLA' }).lean();
-  const warrantyBefore = await TeamInventory.findOne({ inventoryRecord: part._id, owningTeam: 'WIP_WARRANTY' }).lean();
-  const txnsBeforeCount = await StockTransaction.countDocuments({ inventoryRecord: part._id });
+  await connectDB();
+  const flaBalancesBefore = await teamInventoryRepository.findByInventoryRecordIds([part._id], { owningTeam: 'FLA' });
+  const warrantyBalancesBefore = await teamInventoryRepository.findByInventoryRecordIds([part._id], { owningTeam: 'WIP_WARRANTY' });
+  const flaBefore = flaBalancesBefore[0];
+  const warrantyBefore = warrantyBalancesBefore[0];
+  const txnCountResBefore = await executeQuery(
+    'SELECT COUNT(1) AS cnt FROM dbo.StockTransactions WHERE inventory_record_id = @id',
+    { id: { type: sql.UniqueIdentifier, value: part._id } }
+  );
+  const txnsBeforeCount = Number(txnCountResBefore.recordset[0]?.cnt || 0);
 
   let rollbackCaught = false;
   try {
@@ -272,19 +277,23 @@ async function runTests() {
   }
   assert(rollbackCaught, 'Simulated failure triggered during atomic transfer');
 
-  const flaAfter = await TeamInventory.findOne({ inventoryRecord: part._id, owningTeam: 'FLA' }).lean();
-  const masterAfter = await InventoryRecord.findById(part._id).lean();
-  const warrantyAfter = await TeamInventory.findOne({ inventoryRecord: part._id, owningTeam: 'WIP_WARRANTY' }).lean();
-  const txnsAfterCount = await StockTransaction.countDocuments({ inventoryRecord: part._id });
+  const flaAfter = (await teamInventoryRepository.findByInventoryRecordIds([part._id], { owningTeam: 'FLA' }))[0];
+  const masterAfter = await inventoryRepository.findById(part._id);
+  const warrantyAfter = (await teamInventoryRepository.findByInventoryRecordIds([part._id], { owningTeam: 'WIP_WARRANTY' }))[0];
+  const txnCountResAfter = await executeQuery(
+    'SELECT COUNT(1) AS cnt FROM dbo.StockTransactions WHERE inventory_record_id = @id',
+    { id: { type: sql.UniqueIdentifier, value: part._id } }
+  );
+  const txnsAfterCount = Number(txnCountResAfter.recordset[0]?.cnt || 0);
 
   assert(
     flaAfter.availableQuantity === flaBefore.availableQuantity &&
       masterAfter.availableQuantity === flaBefore.availableQuantity &&
-      warrantyAfter.availableQuantity === warrantyBefore.availableQuantity &&
+      (warrantyAfter?.availableQuantity || 0) === (warrantyBefore?.availableQuantity || 0) &&
       txnsAfterCount === txnsBeforeCount,
-    `Complete rollback verified: FLA stayed ${flaAfter.availableQuantity}, WARRANTY stayed ${warrantyAfter.availableQuantity}, transactions unchanged (${txnsAfterCount})`
+    `Complete rollback verified: FLA stayed ${flaAfter.availableQuantity}, WARRANTY stayed ${warrantyAfter?.availableQuantity || 0}, transactions unchanged (${txnsAfterCount})`
   );
-  await mongoose.disconnect();
+  await closeDB();
   console.log('');
 
   // 12. Consolidated Reports & Dashboard verification (no double-counting)
@@ -425,7 +434,7 @@ async function runTests() {
 runTests().catch(async (err) => {
   console.error('\n❌ TEST FAILED:', err);
   try {
-    await mongoose.disconnect();
+    await closeDB();
   } catch {}
   process.exit(1);
 });
