@@ -1,6 +1,7 @@
 const stockTransactionRepository = require('../repositories/stockTransactionRepository');
 const { getTeamInventoryTotals } = require('../repositories/teamInventoryRepository');
 const { TRANSACTION_TYPES, PREDEFINED_PROGRAMS, INVENTORY_TEAMS } = require('../config/constants');
+const { formatIstDateTime, getTodayISTDateString } = require('../utils/dateTime');
 
 // @desc    Get outward transactions report with filters & metrics
 // @route   GET /api/reports/outward
@@ -108,7 +109,7 @@ const exportOutwardCsv = async (req, res, next) => {
 
     const rows = transactions.map((t) => [
       escapeCsv(t.transactionId),
-      escapeCsv(new Date(t.transactionDate).toISOString().replace('T', ' ').substring(0, 19)),
+      escapeCsv(formatIstDateTime(t.transactionDate)),
       escapeCsv(t.partNumber),
       escapeCsv(t.mpn),
       escapeCsv(t.trackingId),
@@ -125,7 +126,7 @@ const exportOutwardCsv = async (req, res, next) => {
 
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 
-    const filename = `Visteon_Outward_Report_${new Date().toISOString().split('T')[0]}.csv`;
+    const filename = `Visteon_Outward_Report_${getTodayISTDateString()}.csv`;
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

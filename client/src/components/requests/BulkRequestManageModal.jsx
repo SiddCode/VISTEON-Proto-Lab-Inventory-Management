@@ -3,6 +3,7 @@ import Modal from '../common/Modal';
 import { requestService } from '../../services/requestService';
 import { useNotification } from '../../context/NotificationContext';
 import { RequestStatusBadge, TeamBadge, ProgramBadge } from '../common/Badge';
+import { formatDateIST } from '../../utils/dateTime';
 import {
   MODAL_TABLE_SCROLL_CONTAINER,
   TH_STICKY_TOP,
@@ -256,7 +257,7 @@ export default function BulkRequestManageModal({ isOpen, onClose, request: initi
               <div className="text-[11px] text-gray-500 mt-0.5 flex flex-wrap items-center gap-1.5">
                 <span>
                   {items.length} Components · Required Date:{' '}
-                  <strong className="text-gray-800">{new Date(reqData.requiredDate).toLocaleDateString()}</strong>
+                  <strong className="text-gray-800">{formatDateIST(reqData.requiredDate)}</strong>
                 </span>
                 {reqData.uploadedFilename && (
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-gray-300 text-gray-700 font-mono text-[10px]">

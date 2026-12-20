@@ -20,6 +20,7 @@ const {
   generateTxnId,
   generateGuaranteedUniqueBarcode,
 } = require('./inventoryController');
+const { formatDateIST } = require('../utils/dateTime');
 const { logInfo, logWarn } = require('../config/logger');
 
 // Helper to parse location string into rack & bin
@@ -786,7 +787,7 @@ const exportEnhancedExcel = async (req, res, next) => {
         bin: item.bin,
         storageBox: item.storageBox,
         remarks: item.remarks,
-        lastInwardDate: new Date(item.lastInwardDate).toLocaleDateString(),
+        lastInwardDate: formatDateIST(item.lastInwardDate),
       });
     });
 

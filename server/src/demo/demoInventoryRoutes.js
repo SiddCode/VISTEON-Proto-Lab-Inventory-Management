@@ -34,8 +34,8 @@ const {
   resolveProgramSelection,
   resolveWipDestination,
   resolveOutwardDestination,
-  resolveInwardTimestamp,
 } = require('../utils/programHelper');
+const { getAuthoritativeServerNow } = require('../utils/dateTime');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1315,7 +1315,6 @@ const createDemoInventoryRouters = () => {
       minStockThreshold,
       remarks = '',
       referenceNumber = '',
-      inwardDate,
       idempotencyKey,
     } = req.body;
     const parsedQty = Number(quantity);
@@ -1401,8 +1400,8 @@ const createDemoInventoryRouters = () => {
     if (bin && bin.trim()) record.bin = bin.trim().toUpperCase();
     record.storageBox = `${record.rack} / ${record.bin}`;
 
-    const now = new Date();
-    const effectiveDate = resolveInwardTimestamp(inwardDate);
+    const now = getAuthoritativeServerNow();
+    const effectiveDate = now;
     const previousQuantity = Number(record.availableQuantity) || 0;
     const newQuantity = previousQuantity + parsedQty;
     record.availableQuantity = newQuantity;
@@ -1592,7 +1591,6 @@ const createDemoInventoryRouters = () => {
       supplierName = '',
       supplierLocation = '',
       remarks = '',
-      outwardDate,
       idempotencyKey = '',
     } = req.body;
 

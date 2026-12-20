@@ -1,27 +1,5 @@
 const { ROLE_TO_TEAM, REQUEST_STATUSES } = require('../config/constants');
-
-const istDateFormatter = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata',
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-});
-
-const istTimeFormatter = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: true,
-});
-
-const formatIstDateTime = (dateVal) => {
-  const d = new Date(dateVal);
-  if (isNaN(d.getTime())) return 'N/A';
-  const datePart = istDateFormatter.format(d);
-  const timePart = `${istTimeFormatter.format(d).toUpperCase()} IST`;
-  return `${datePart}, ${timePart}`;
-};
+const { formatIstDateTime } = require('./dateTime');
 
 /**
  * Builds consistent FLA notification metadata and message for a cancelled request

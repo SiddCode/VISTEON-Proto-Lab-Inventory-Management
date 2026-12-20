@@ -4,6 +4,7 @@ import { requestService } from '../services/requestService';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { RequestStatusBadge, TeamBadge } from '../components/common/Badge';
+import { formatDateIST } from '../utils/dateTime';
 import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import { SkeletonRow } from '../components/common/LoadingSpinner';
@@ -263,7 +264,7 @@ export default function MyRequestsPage() {
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-bold text-blue-700">{r.acceptedQuantity || 0}</td>
                       <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">{r.issuedQuantity || 0}</td>
-                      <td className="py-3 px-3 text-gray-600">{new Date(r.requestedAt).toLocaleDateString()}</td>
+                      <td className="py-3 px-3 text-gray-600">{formatDateIST(r.requestedAt)}</td>
                       <td className="py-3 px-3 max-w-[220px] truncate text-rose-700 font-medium" title={r.status === 'CANCELLED' ? (r.cancellationReason || 'Cancelled by team') : (rejectionSummary || r.flaRemarks)}>
                         {r.status === 'CANCELLED' ? (
                           <span className="text-gray-600 font-medium">

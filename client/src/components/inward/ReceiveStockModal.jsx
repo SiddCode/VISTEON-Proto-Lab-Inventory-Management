@@ -5,11 +5,11 @@ import { teamInventoryService } from '../../services/teamInventoryService';
 import { useNotification } from '../../context/NotificationContext';
 import { ProgramBadge } from '../common/Badge';
 import { buildFlaRackOptions, getBinsForFlaRack, CUSTOM_BIN_OPTION } from '../../utils/flaInwardConfig';
-import { ArrowDownToLine, Package, MapPin } from 'lucide-react';
+import { getTodayISTDateInput } from '../../utils/dateTime';
+import { ArrowDownToLine, Package, MapPin, Lock } from 'lucide-react';
 
 export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) {
   const { notifySuccess, notifyError } = useNotification();
-  const getTodayDate = () => new Date().toISOString().split('T')[0];
 
   const [quantity, setQuantity] = useState('');
   const [rack, setRack] = useState('');
@@ -20,7 +20,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
   const [flaRacks, setFlaRacks] = useState(null);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [remarks, setRemarks] = useState('');
-  const [inwardDate, setInwardDate] = useState(getTodayDate());
+  const [inwardDate, setInwardDate] = useState(() => getTodayISTDateInput());
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -70,6 +70,7 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
       setQuantity('');
       setReferenceNumber('');
       setRemarks('');
+      setInwardDate(getTodayISTDateInput());
       setError('');
       setIdempotencyKey(
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -305,14 +306,17 @@ export default function ReceiveStockModal({ isOpen, onClose, part, onSuccess }) 
 
           {/* Inward Date */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1">
-              Receipt Date
+            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
+              Receipt Date (IST)
+              <Lock className="w-3 h-3 text-gray-400" />
             </label>
             <input
               type="date"
               value={inwardDate}
-              onChange={(e) => setInwardDate(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F58220] transition-all"
+              readOnly
+              disabled
+              title="System-controlled IST receipt date (read-only)"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-gray-100 text-gray-600 cursor-not-allowed"
             />
           </div>
         </div>

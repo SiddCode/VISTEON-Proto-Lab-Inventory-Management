@@ -3,20 +3,15 @@ import Modal from '../common/Modal';
 import { requestService } from '../../services/requestService';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
+import { getTodayISTDateInput } from '../../utils/dateTime';
 import { Send, PackageCheck, AlertCircle, Lock } from 'lucide-react';
 
 export default function SubmitRequestModal({ isOpen, onClose, component, onSuccess }) {
   const { user } = useAuth();
   const { notifySuccess, notifyError } = useNotification();
 
-  const getDefaultRequiredDate = () => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().split('T')[0];
-  };
-
   const [requestedQuantity, setRequestedQuantity] = useState('1');
-  const [requiredDate, setRequiredDate] = useState(getDefaultRequiredDate());
+  const [requiredDate, setRequiredDate] = useState(() => getTodayISTDateInput());
   const [purpose, setPurpose] = useState('');
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -24,7 +19,7 @@ export default function SubmitRequestModal({ isOpen, onClose, component, onSucce
   useEffect(() => {
     if (isOpen && component) {
       setRequestedQuantity('1');
-      setRequiredDate(getDefaultRequiredDate());
+      setRequiredDate(getTodayISTDateInput());
       setPurpose('');
       setErrors({});
     }
@@ -155,21 +150,18 @@ export default function SubmitRequestModal({ isOpen, onClose, component, onSucce
             </div>
 
             <div>
-              <label className="block font-bold text-gray-700 uppercase tracking-wide mb-1">
-                Required Date <span className="text-red-500">*</span>
+              <label className="block font-bold text-gray-700 uppercase tracking-wide mb-1 flex items-center gap-1">
+                Required Date (IST) <span className="text-red-500">*</span>
+                <Lock className="w-3 h-3 text-gray-400" />
               </label>
               <input
                 type="date"
                 value={requiredDate}
-                onChange={(e) => {
-                  setRequiredDate(e.target.value);
-                  if (errors.requiredDate) setErrors((p) => ({ ...p, requiredDate: null }));
-                }}
-                className={`w-full px-3 py-2 text-sm rounded-lg border bg-white ${
-                  errors.requiredDate ? 'border-red-500 bg-red-50/30' : 'border-gray-300'
-                } focus:outline-none focus:ring-2 focus:ring-[#F58220]`}
+                readOnly
+                disabled
+                title="System-controlled IST date (read-only)"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-gray-100 text-gray-600 cursor-not-allowed"
               />
-              {errors.requiredDate && <p className="text-[11px] text-red-600 mt-1">{errors.requiredDate}</p>}
             </div>
           </div>
 

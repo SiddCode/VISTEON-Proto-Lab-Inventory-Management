@@ -51,17 +51,6 @@ const errorHandler = (err, req, res, _next) => {
     });
   }
 
-  // Zod validation error
-  if (err?.name === 'ZodError') {
-    const messages = (err.errors || []).map((e) => `${e.path.join('.')}: ${e.message}`);
-    return res.status(400).json({
-      success: false,
-      requestId,
-      message: messages.join(', '),
-      errors: messages,
-    });
-  }
-
   const isProd = process.env.NODE_ENV === 'production';
   const safeClientMessage =
     statusCode >= 500 && isProd

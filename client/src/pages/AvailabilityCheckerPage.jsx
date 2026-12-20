@@ -16,6 +16,7 @@ import {
   TH_FROZEN_ACTIONS_RIGHT,
   TD_FROZEN_ACTIONS_RIGHT,
 } from '../utils/tableSticky';
+import { getTodayISTDateInput } from '../utils/dateTime';
 import {
   Search,
   RefreshCw,
@@ -30,15 +31,10 @@ import {
   X,
   Upload,
   Download,
+  Lock,
 } from 'lucide-react';
 
 const WIP_ROLES = ['WIP_PROTO', 'WIP_VIPRA', 'WIP_WARRANTY'];
-
-const getDefaultRequiredDate = () => {
-  const d = new Date();
-  d.setDate(d.getDate() + 3);
-  return d.toISOString().split('T')[0];
-};
 
 export default function AvailabilityCheckerPage() {
   const { user } = useAuth();
@@ -72,7 +68,7 @@ export default function AvailabilityCheckerPage() {
   // Bulk Request Cart state: [{ component, requestedQuantity }]
   const [cart, setCart] = useState([]);
   const [cartExpanded, setCartExpanded] = useState(true);
-  const [requiredDate, setRequiredDate] = useState(getDefaultRequiredDate);
+  const [requiredDate, setRequiredDate] = useState(() => getTodayISTDateInput());
   const [purpose, setPurpose] = useState('');
   const [submittingBulk, setSubmittingBulk] = useState(false);
   const bulkSubmitLockRef = useRef(false);
@@ -480,15 +476,18 @@ export default function AvailabilityCheckerPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-gray-700 mb-1">
-                    Required Date <span className="text-red-500">*</span>
+                  <label className="block text-[11px] font-bold uppercase text-gray-700 mb-1 flex items-center gap-1">
+                    Required Date (IST) <span className="text-red-500">*</span>
+                    <Lock className="w-3 h-3 text-gray-400" />
                   </label>
                   <input
                     type="date"
                     required
                     value={requiredDate}
-                    onChange={(e) => setRequiredDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220] focus:bg-white"
+                    readOnly
+                    disabled
+                    title="System-controlled IST date (read-only)"
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-100 text-gray-600 border border-gray-300 rounded-lg cursor-not-allowed"
                   />
                 </div>
 

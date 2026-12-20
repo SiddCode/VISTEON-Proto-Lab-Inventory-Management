@@ -1,15 +1,13 @@
 import React from 'react';
 import Modal from '../common/Modal';
 import { RequestStatusBadge, TeamBadge, ProgramBadge } from '../common/Badge';
+import { formatDateIST, formatDateTimeIST } from '../../utils/dateTime';
 import { FileText, Clock, CheckCircle2, XCircle, ArrowUpFromLine, AlertTriangle, FileSpreadsheet, Ban } from 'lucide-react';
 
 export default function RequestDetailsModal({ isOpen, onClose, request }) {
   if (!request) return null;
 
-  const formatDT = (dt) => {
-    if (!dt) return '—';
-    return new Date(dt).toLocaleString();
-  };
+  const formatDT = (dt) => formatDateTimeIST(dt);
 
   const items = request.items && request.items.length > 0 ? request.items : [];
   const isBulkView = request.isBulk || items.length > 1;
@@ -25,7 +23,7 @@ export default function RequestDetailsModal({ isOpen, onClose, request }) {
               <div className="font-mono font-black text-sm text-[#20252B]">{request.requestId}</div>
               <div className="text-[11px] text-gray-500 flex flex-wrap items-center gap-1.5">
                 <span>
-                  Submitted {formatDT(request.requestedAt)} · Required {new Date(request.requiredDate).toLocaleDateString()}
+                  Submitted {formatDT(request.requestedAt)} · Required {formatDateIST(request.requiredDate)}
                 </span>
                 {request.uploadedFilename && (
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-gray-300 text-gray-700 font-mono text-[10px]">
@@ -123,7 +121,7 @@ export default function RequestDetailsModal({ isOpen, onClose, request }) {
             </div>
             <div>
               <span className="text-[10px] font-bold uppercase text-gray-400 block">Required Date</span>
-              <span className="font-semibold text-gray-800">{new Date(request.requiredDate).toLocaleDateString()}</span>
+              <span className="font-semibold text-gray-800">{formatDateIST(request.requiredDate)}</span>
             </div>
           </div>
         )}

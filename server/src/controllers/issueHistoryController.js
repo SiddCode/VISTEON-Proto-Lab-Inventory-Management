@@ -6,36 +6,7 @@ const {
   INVENTORY_TEAM_LABELS,
   TEAM_DISPLAY_TO_KEY,
 } = require('../config/constants');
-
-const istDateFormatter = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata',
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-});
-
-const istTimeFormatter = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: true,
-});
-
-const formatIstParts = (dateVal) => {
-  const d = new Date(dateVal);
-  if (isNaN(d.getTime())) {
-    return { issuedAtUtc: null, issueDateIst: '—', issueTimeIst: '—', issueDateTimeIst: '—' };
-  }
-  const issueDateIst = istDateFormatter.format(d);
-  const issueTimeIst = `${istTimeFormatter.format(d).toUpperCase()} IST`;
-  return {
-    issuedAtUtc: d.toISOString(),
-    issueDateIst,
-    issueTimeIst,
-    issueDateTimeIst: `${issueDateIst}, ${issueTimeIst}`,
-  };
-};
+const { formatIstParts } = require('../utils/dateTime');
 
 const serializeIssueRecord = (txn, fallbackBalanceMap = new Map()) => {
   const bal =

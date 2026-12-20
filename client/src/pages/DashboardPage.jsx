@@ -542,7 +542,7 @@ export default function DashboardPage() {
                     <td className="py-2 px-3 text-right font-mono font-bold">
                       {rq.requestedQuantity} / <span className="text-emerald-700">{rq.issuedQuantity || 0}</span>
                     </td>
-                    <td className="py-2 px-3 text-gray-600">{new Date(rq.requiredDate).toLocaleDateString()}</td>
+                    <td className="py-2 px-3 text-gray-600">{formatDateIST(rq.requiredDate)}</td>
                     <td className="py-2 px-3 text-center"><RequestStatusBadge status={rq.status} /></td>
                   </tr>
                 ))}

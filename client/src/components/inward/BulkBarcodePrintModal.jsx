@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import Modal from '../common/Modal';
 import BarcodeRenderer from '../common/BarcodeRenderer';
 import VisteonLogo from '../common/VisteonLogo';
+import { getTodayISTDateInput } from '../../utils/dateTime';
 import { Printer, CheckSquare } from 'lucide-react';
 
 export default function BulkBarcodePrintModal({ isOpen, onClose, selectedParts = [] }) {
@@ -161,7 +162,7 @@ export default function BulkBarcodePrintModal({ isOpen, onClose, selectedParts =
 
               <div className="flex justify-between text-[7.5px] text-gray-400 mt-1 font-mono pt-1 border-t border-gray-100">
                 <span>Code 128 Alphanumeric</span>
-                <span>{new Date().toISOString().split('T')[0]}</span>
+                <span>{getTodayISTDateInput()}</span>
               </div>
             </div>
           ))}

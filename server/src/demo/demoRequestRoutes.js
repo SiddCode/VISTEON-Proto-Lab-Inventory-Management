@@ -21,6 +21,7 @@ const {
   createDemoTeamNotification,
 } = require('./demoHelpers');
 const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
+const { getAuthoritativeISTCalendarDate } = require('../utils/dateTime');
 const { logInfo } = require('../config/logger');
 
 const upload = multer({
@@ -125,12 +126,8 @@ const createDemoRequestRouter = () => {
       throw err;
     }
 
-    const reqDate = requiredDate ? new Date(requiredDate) : new Date(Date.now() + 2 * 86400 * 1000);
-    if (isNaN(reqDate.getTime())) {
-      const err = new Error('Invalid Required Date supplied.');
-      err.statusCode = 400;
-      throw err;
-    }
+    // Enforce authoritative server IST calendar date (never trust client-submitted requiredDate)
+    const reqDate = getAuthoritativeISTCalendarDate();
 
     const seenIds = new Set();
     const requestItems = [];

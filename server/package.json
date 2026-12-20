@@ -18,11 +18,9 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "jsonwebtoken": "^9.0.2",
-    "morgan": "^1.10.0",
     "mssql": "^12.8.9",
     "multer": "^2.5.0",
-    "winston": "^3.19.0",
-    "zod": "^3.24.1"
+    "winston": "^3.19.0"
   },
   "optionalDependencies": {
     "winston-winlog4": "^3.2.2"

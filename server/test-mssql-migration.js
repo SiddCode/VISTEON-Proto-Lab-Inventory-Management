@@ -465,6 +465,23 @@ const testControllerExportsAndJwtAuthContract = () => {
       !('demo' in verified),
     'Standardized JWT claims (sub, iss, aud, jti, role, team) active for SQL Server auth mode'
   );
+
+  // Verify centralized IST date utility
+  const {
+    getTodayISTDateString,
+    getAuthoritativeISTCalendarDate,
+    formatDateIST,
+    formatIstDateTime,
+  } = require('./src/utils/dateTime');
+  const istStr = getTodayISTDateString();
+  const istCal = getAuthoritativeISTCalendarDate();
+  assert(
+    /^\d{4}-\d{2}-\d{2}$/.test(istStr) &&
+      istCal.toISOString().startsWith(istStr) &&
+      formatDateIST(istCal) !== '—' &&
+      formatIstDateTime(new Date()).includes('IST'),
+    `Centralized IST date utility returns authoritative IST date (${istStr}) without UTC midnight drift`
+  );
 };
 
 const runLiveSqlVerification = async () => {

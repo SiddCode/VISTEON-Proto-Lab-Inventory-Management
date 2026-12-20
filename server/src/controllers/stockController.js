@@ -15,8 +15,8 @@ const { executeAtomicTeamTransfer } = require('../utils/atomicTransfer');
 const {
   resolveOutwardDestination,
   resolveWipDestination,
-  resolveInwardTimestamp,
 } = require('../utils/programHelper');
+const { getAuthoritativeServerNow } = require('../utils/dateTime');
 const { isValidFlaRack, getActiveFlaRackLabels } = require('../utils/flaRackHelper');
 const { createTeamNotification } = require('./notificationController');
 const { logInfo } = require('../config/logger');
@@ -41,7 +41,6 @@ const receiveStock = async (req, res, next) => {
       minStockThreshold,
       remarks,
       referenceNumber,
-      inwardDate,
       idempotencyKey,
     } = req.body;
 
@@ -84,7 +83,8 @@ const receiveStock = async (req, res, next) => {
       });
     }
 
-    const effectiveDate = resolveInwardTimestamp(inwardDate);
+    // Always use authoritative server timestamp (never trust client-submitted inwardDate)
+    const effectiveDate = getAuthoritativeServerNow();
 
     // Build non-destructive updates (preserve existing rack/bin defaults unless explicitly changed)
     const setFields = {};

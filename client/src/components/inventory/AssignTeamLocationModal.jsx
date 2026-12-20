@@ -3,6 +3,7 @@ import Modal from '../common/Modal';
 import { teamInventoryService } from '../../services/teamInventoryService';
 import { useNotification } from '../../context/NotificationContext';
 import { TeamBadge } from '../common/Badge';
+import { formatDateTimeIST } from '../../utils/dateTime';
 import { MapPin, History, AlertCircle } from 'lucide-react';
 
 export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSuccess }) {
@@ -267,7 +268,7 @@ export default function AssignTeamLocationModal({ isOpen, onClose, balance, onSu
                   </div>
                   <div className="text-right text-[10px] text-gray-400 whitespace-nowrap">
                     <div>{h.changedByName || 'System'}</div>
-                    <div>{new Date(h.changedAt).toLocaleString()}</div>
+                    <div>{formatDateTimeIST(h.changedAt)}</div>
                   </div>
                 </div>
               ))}

@@ -4,6 +4,7 @@ import { requestService } from '../../services/requestService';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { TeamBadge } from '../common/Badge';
+import { getTodayISTDateInput } from '../../utils/dateTime';
 import {
   FileSpreadsheet,
   Upload,
@@ -15,13 +16,8 @@ import {
   Trash2,
   GitMerge,
   RefreshCw,
+  Lock,
 } from 'lucide-react';
-
-const getDefaultRequiredDate = () => {
-  const d = new Date();
-  d.setDate(d.getDate() + 3);
-  return d.toISOString().split('T')[0];
-};
 
 function StatusBadge({ status }) {
   const map = {
@@ -90,12 +86,14 @@ export default function BulkRequestUploadModal({ isOpen, onClose, onSuccess }) {
 
   const [previewData, setPreviewData] = useState(null);
   const [rows, setRows] = useState([]);
-  const [requiredDate, setRequiredDate] = useState(getDefaultRequiredDate);
+  const [requiredDate, setRequiredDate] = useState(() => getTodayISTDateInput());
   const [purpose, setPurpose] = useState('');
   const [confirmAck, setConfirmAck] = useState(true);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      setRequiredDate(getTodayISTDateInput());
+    } else {
       setSelectedFile(null);
       setPreviewData(null);
       setRows([]);
@@ -497,15 +495,18 @@ export default function BulkRequestUploadModal({ isOpen, onClose, onSuccess }) {
             {/* Confirmation Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 p-4 rounded-xl border border-gray-200">
               <div>
-                <label className="block text-[10px] font-bold uppercase text-gray-700 mb-1">
-                  Required Date <span className="text-red-500">*</span>
+                <label className="block text-[10px] font-bold uppercase text-gray-700 mb-1 flex items-center gap-1">
+                  Required Date (IST) <span className="text-red-500">*</span>
+                  <Lock className="w-3 h-3 text-gray-400" />
                 </label>
                 <input
                   type="date"
                   required
                   value={requiredDate}
-                  onChange={(e) => setRequiredDate(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
+                  readOnly
+                  disabled
+                  title="System-controlled IST date (read-only)"
+                  className="w-full px-3 py-2 text-xs bg-gray-100 text-gray-600 border border-gray-300 rounded-lg cursor-not-allowed"
                 />
               </div>
               <div>

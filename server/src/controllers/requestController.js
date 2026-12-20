@@ -8,6 +8,7 @@ const {
 } = require('../config/constants');
 const { createTeamNotification } = require('./notificationController');
 const { buildCancellationNotificationData } = require('../utils/requestCancelHelper');
+const { getAuthoritativeISTCalendarDate } = require('../utils/dateTime');
 const { logInfo } = require('../config/logger');
 
 const generateRequestId = () => {
@@ -53,18 +54,8 @@ const submitValidatedRequest = async ({
     throw err;
   }
 
-  if (!requiredDate) {
-    const err = new Error('Required Date is mandatory.');
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const parsedDate = new Date(requiredDate);
-  if (isNaN(parsedDate.getTime())) {
-    const err = new Error('Please provide a valid Required Date.');
-    err.statusCode = 400;
-    throw err;
-  }
+  // Enforce authoritative server IST calendar date (never allow client-side date manipulation)
+  const parsedDate = getAuthoritativeISTCalendarDate();
 
   // Validate item structure & reject duplicate component IDs in the same request
   const seenIds = new Set();

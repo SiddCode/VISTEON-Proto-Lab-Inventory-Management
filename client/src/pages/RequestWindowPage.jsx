@@ -4,6 +4,7 @@ import { requestService } from '../services/requestService';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { ProgramBadge, RequestStatusBadge, TeamBadge } from '../components/common/Badge';
+import { formatDateIST } from '../utils/dateTime';
 import Pagination from '../components/common/Pagination';
 import EmptyState from '../components/common/EmptyState';
 import Modal from '../components/common/Modal';
@@ -412,10 +413,10 @@ export default function RequestWindowPage() {
                     </td>
                     <td className="py-3 px-4"><ProgramBadge program={r.program?.split(',')[0]?.trim()} /></td>
                     <td className="py-3 px-4 text-gray-600">
-                      {new Date(r.requiredDate).toLocaleDateString()}
+                      {formatDateIST(r.requiredDate)}
                     </td>
                     <td className="py-3 px-4 text-gray-600">
-                      {new Date(r.requestedAt).toLocaleDateString()}
+                      {formatDateIST(r.requestedAt)}
                     </td>
                     <td className="py-3 px-4 font-mono text-gray-600">{r.mpn}</td>
                     <td className={`${TD_FROZEN_ACTIONS_RIGHT} bg-white group-hover:bg-gray-50 py-3 px-2 sm:px-4 text-center`}>
