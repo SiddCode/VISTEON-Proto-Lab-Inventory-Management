@@ -417,7 +417,7 @@ export default function AvailabilityCheckerPage() {
           {cart.length === 0 ? (
             <div className="px-5 py-4 text-xs text-gray-500 flex items-center justify-between">
               <span>
-                Enter quantities in the availability table below and click <strong>Add to Request</strong> to bundle multiple components into one parent Request ID.
+                Enter quantities in the availability table below and click <strong>Queue to Request</strong> to bundle multiple components into one parent Request ID.
               </span>
             </div>
           ) : (
@@ -445,15 +445,9 @@ export default function AvailabilityCheckerPage() {
                           {component.availableQuantity}
                         </td>
                         <td className="py-2.5 px-3 text-center">
-                          <input
-                            type="number"
-                            min={1}
-                            max={component.availableQuantity}
-                            step={1}
-                            value={requestedQuantity}
-                            onChange={(e) => handleUpdateCartQty(component._id, e.target.value)}
-                            className="w-24 px-2 py-1 text-center font-mono font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F58220]"
-                          />
+                          <span className="inline-block w-24 px-2 py-1 text-center font-mono font-bold text-[#20252B] bg-gray-100 border border-gray-200 rounded-lg select-none" title="Change quantity in the availability table below">
+                            {requestedQuantity}
+                          </span>
                         </td>
                         <td className="py-2.5 px-3"><ProgramBadge program={component.program} /></td>
                         <td className="py-2.5 px-3 font-mono text-[#F58220] font-semibold">{component.trackingId}</td>
@@ -763,14 +757,14 @@ export default function AvailabilityCheckerPage() {
                                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                     : 'bg-[#F58220] hover:bg-[#DF7215] text-white'
                                 }`}
-                                title="Add or update quantity in Bulk Request Cart"
+                                title="Queue or update quantity in Bulk Request Cart"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                                 <span className="hidden sm:inline">
-                                  {cartEntry ? `Update (${cartEntry.requestedQuantity})` : 'Add to Request'}
+                                  {cartEntry ? `Update (${cartEntry.requestedQuantity})` : 'Queue to Request'}
                                 </span>
                                 <span className="sm:hidden">
-                                  {cartEntry ? `(${cartEntry.requestedQuantity})` : 'Add'}
+                                  {cartEntry ? `(${cartEntry.requestedQuantity})` : 'Queue'}
                                 </span>
                               </button>
                               <button
